@@ -10,7 +10,7 @@ const PLATFORM_CARDS = [
   ['instagram', 'Instagram', '/auth/meta/start'],
   ['threads', 'Threads', '/auth/threads/start'],
   ['tiktok', 'TikTok', '/auth/tiktok/start'],
-  ['youtube', 'YouTube', null],
+  ['youtube', 'YouTube', '/auth/youtube/start'],
   ['linkedin', 'LinkedIn', null],
   ['x', 'X', null],
   ['telegram', 'Telegram', null],
