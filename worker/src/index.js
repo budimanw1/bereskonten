@@ -4,7 +4,7 @@ const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'fac
 const MAX_RETRIES = 3;
 const RETRY_DELAYS_MS = [30_000, 120_000, 600_000];
 const ENDPOINTS = [
-  'GET /health', 'GET /v1/openapi.json', 'GET /v1/me',
+  'GET /health', 'GET /v1/openapi.json', 'GET /v1/me', 'GET /v1/accounts',
   'GET /v1/destinations', 'POST /v1/destinations', 'GET /v1/destinations/{id}', 'DELETE /v1/destinations/{id}', 'POST /v1/destinations/{id}/test',
   'GET /v1/posts', 'POST /v1/posts', 'GET /v1/posts/{id}', 'PATCH /v1/posts/{id}', 'DELETE /v1/posts/{id}',
   'POST /v1/posts/{id}/schedule', 'POST /v1/posts/{id}/publish-now', 'POST /v1/posts/{id}/cancel',
@@ -537,6 +537,11 @@ export default {
 
       if (path === '/v1/me' && method === 'GET') return json({ name: 'BeresKonten', timezone: 'Asia/Jakarta', platforms: PLATFORMS });
 
+      if (path === '/v1/accounts' && method === 'GET') {
+        await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT, open_id TEXT, access_token TEXT, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT)').run();
+        const { results } = await env.DB.prepare('SELECT id, platform, open_id, scope, expires_at, created_at FROM connections ORDER BY created_at').all();
+        return json({ data: results });
+      }
       if (path === '/v1/destinations' && method === 'GET') {
         const { results } = await env.DB.prepare('SELECT * FROM destinations ORDER BY created_at').all();
         return json({ data: results.map(publicDestination) });
