@@ -260,7 +260,63 @@ export default {
           <li>YouTube, LinkedIn, X, Telegram, Discord, Pinterest.</li>
           <li>API langganan: cek paket, tagihan QRIS, webhook pembayaran.</li>
         </ul>
-        <p><a href="/dashboard">Buka dashboard</a></p>`);
+        <p><a href="/dashboard">Buka dashboard</a> · <a href="/docs/checklist">Checklist fitur</a> · <a href="/docs/api-reference">API reference</a> · <a href="/docs/changelog">Changelog</a></p>`);
+
+      if (path === '/docs/changelog') return page('Changelog BeresKonten', `
+        <p><a href="/docs">← Dokumentasi</a></p>
+        <h2>29 Desember 2026</h2>
+        <ul>
+          <li>Dashboard pindah ke bereskonten.pages.dev, UI baru sidebar + kartu statistik.</li>
+          <li>Tipe akun Creator, Bisnis, Developer bisa diganti di dashboard.</li>
+          <li>Dokumentasi, changelog, dan API reference diterbitkan.</li>
+          <li>Login TikTok Sandbox + posting foto Direct Post/draf, privasi Hanya saya.</li>
+          <li>Izin TikTok ditambah: profil, statistik, video publik.</li>
+          <li>Tabel database diperbaiki, antrean dan koneksi dashboard data asli.</li>
+          <li>Backend Cloudflare Worker + D1 + cron tiap menit live, REST API dasar.</li>
+          <li>Logo dan favicon resmi dipasang.</li>
+        </ul>`);
+      if (path === '/docs/api-reference') return page('API Reference BeresKonten', `
+        <p><a href="/docs">← Dokumentasi</a> · OpenAPI: <a href="/v1/openapi.json">/v1/openapi.json</a></p>
+        <h2>Sudah ada</h2>
+        <ul>
+          <li>GET /health</li><li>GET /v1/openapi.json</li><li>GET /v1/me</li>
+          <li>GET|POST /v1/destinations, GET|DELETE /v1/destinations/{id}, POST /v1/destinations/{id}/test</li>
+          <li>GET|POST /v1/posts, GET|PATCH|DELETE /v1/posts/{id}</li>
+          <li>POST /v1/posts/{id}/schedule, /publish-now, /cancel</li>
+          <li>GET /v1/deliveries, POST /v1/deliveries/{id}/retry, /mark-done</li>
+          <li>GET /v1/insights/summary</li>
+        </ul>
+        <h2>Akan dibangun</h2>
+        <ul>
+          <li>Akun: daftar, putus, kuota terbit, info kreator TikTok, musik TikTok.</li>
+          <li>Media: upload, dari URL, chunked, pustaka.</li>
+          <li>Komentar & statistik per akun/post, feed Threads.</li>
+          <li>Inbox DM, otomasi kata kunci, balasan tersimpan.</li>
+          <li>Ide, link pendek + klik, workspace/profile, anggota tim.</li>
+          <li>Connect link, headless connect, webhook, API key per akun, rate limit.</li>
+          <li>MCP server, node n8n.</li>
+          <li>Langganan: cek paket, tagihan QRIS, webhook pembayaran.</li>
+        </ul>`);
+      if (path === '/docs/checklist') return page('Checklist Fitur BeresKonten', `
+        <p><a href="/docs">← Dokumentasi</a> · Dicek satu per satu dari struktur docs.tebar.app, ditulis ulang dengan kata sendiri.</p>
+        <h2>Panduan</h2><ul>
+          <li>✅ Pengenalan, mulai cepat (dashboard + login TikTok)</li>
+          <li>⬜ Paket & batas</li><li>✅ Buat post, antrean</li>
+          <li>⬜ Kalender geser, ide, media, link pendek</li>
+          <li>⬜ Komentar, feed, inbox DM, otomasi, AI agent</li>
+          <li>🟡 Statistik (akun TikTok ada, per post belum)</li>
+          <li>🟡 Akun (TikTok ada, Meta menyusul)</li>
+          <li>⬜ Workspace, anggota tim, pengaturan</li>
+          <li>⬜ Hubungkan AI, contoh prompt, n8n</li>
+          <li>⬜ Batasan, kualitas video, keamanan, bantuan</li></ul>
+        <h2>Platform</h2><ul>
+          <li>✅ TikTok</li><li>⬜ Instagram, Threads, Fanspage (adapter siap)</li>
+          <li>⬜ YouTube, LinkedIn, X, Telegram, Discord, Pinterest</li></ul>
+        <h2>Developer</h2><ul>
+          <li>✅ REST API dasar, OpenAPI, API reference, changelog</li>
+          <li>⬜ API key per akun, webhook, rate limit, error docs</li>
+          <li>⬜ Profile, connect link, headless connect, MCP, n8n</li></ul>`);
+
       if (path === '/privacy') return page('Kebijakan Privasi', '<p>BeresKonten hanya memakai data yang diperlukan untuk menjadwalkan dan menerbitkan konten yang Anda buat sendiri: isi konten, jadwal, dan token akses platform yang Anda sambungkan. Token disimpan terenkripsi sebagai secret dan tidak dijual atau dibagikan ke pihak lain. Konten hanya diterbitkan ke akun yang Anda sambungkan dan Anda setujui. Anda dapat mencabut akses kapan saja dari pengaturan platform terkait dan meminta penghapusan data melalui halaman ini. Kami tidak meminta kata sandi akun media sosial Anda.</p>');
       if (path === '/terms') return page('Syarat Layanan', '<p>Dengan memakai BeresKonten Anda setuju hanya menerbitkan konten yang Anda miliki haknya, mematuhi aturan tiap platform, dan meninjau konten sebelum tayang. Layanan disediakan apa adanya selama masa pengembangan; ketersediaan fitur tiap platform mengikuti izin resmi platform tersebut.</p>');
 
