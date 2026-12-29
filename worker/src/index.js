@@ -766,7 +766,7 @@ async function handleRequest(request, env) {
         try {
           const { destination, pageId, token, metaToken } = await facebookContext(env, url.searchParams.get('destination_id'));
           const limit = Math.min(Number(url.searchParams.get('limit')) || 10, 50);
-          const feed = await graphGetFallback(`https://graph.facebook.com/v21.0/${pageId}/feed?fields=id,message,created_time,permalink_url,comments.limit(50){id,message,from{id,name},created_time,like_count,comment_count}&limit=${limit}`, token, metaToken);
+          const feed = await graphGetFallback(`https://graph.facebook.com/v21.0/${pageId}/published_posts?fields=id,message,created_time,permalink_url,comments.limit(50){id,message,from{id,name},created_time,like_count,comment_count}&limit=${limit}`, token, metaToken);
           const data = [];
           for (const post of feed.data || []) for (const c of post.comments?.data || []) data.push({ id: c.id, post_id: post.id, post_message: post.message || null, permalink_url: post.permalink_url || null, message: c.message, from: c.from || null, created_time: c.created_time, like_count: c.like_count || 0, reply_count: c.comment_count || 0, destination_id: destination.id, platform: 'facebook' });
           return json({ data });
@@ -1003,7 +1003,7 @@ async function handleRequest(request, env) {
         try {
           const { destination, pageId, token, metaToken } = await facebookContext(env, accInsights[1] === 'facebook' ? null : accInsights[1]);
           const page = await graphGetFallback(`https://graph.facebook.com/v21.0/${pageId}?fields=id,name,username,about,description,category,category_list,link,website,phone,emails,location{city,country},followers_count,fan_count,talking_about_count,were_here_count,overall_star_rating,rating_count,picture{url},cover{source},is_published,verification_status`, token, metaToken);
-          const feed = await graphGetFallback(`https://graph.facebook.com/v21.0/${pageId}/feed?fields=id,message,created_time,permalink_url,shares,likes.summary(true),comments.summary(true)&limit=25`, token, metaToken);
+          const feed = await graphGetFallback(`https://graph.facebook.com/v21.0/${pageId}/published_posts?fields=id,message,created_time,permalink_url,shares,likes.summary(true),comments.summary(true)&limit=25`, token, metaToken);
           const posts = (feed.data || []).map(post => ({ id: post.id, message: post.message || null, created_time: post.created_time, permalink_url: post.permalink_url || null, likes: post.likes?.summary?.total_count || 0, comments: post.comments?.summary?.total_count || 0, shares: post.shares?.count || 0 }));
           let pageInsights = null, pageInsightsError = null;
           try {
