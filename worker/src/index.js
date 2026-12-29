@@ -652,7 +652,7 @@ export default {
       const tokenUrl = 'https://graph.facebook.com/v21.0/oauth/access_token?client_id=' + (env.META_APP_ID || '1602644126258566') + '&redirect_uri=' + encodeURIComponent(redirect) + '&client_secret=' + (env.META_APP_SECRET || '') + '&code=' + code;
       const res = await fetch(tokenUrl); const data = await res.json();
       if (!data.access_token) return page('Meta gagal', '<p>' + JSON.stringify(data) + '</p>');
-      await ensureConnections(env);
+      await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT, open_id TEXT, access_token TEXT, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT)').run();
       await env.DB.prepare('INSERT INTO connections (id, platform, access_token, refresh_token, open_id, scope, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(crypto.randomUUID(), 'meta', data.access_token, '', '', '', Date.now() + 5184000000, now()).run();
       return page('Meta tersambung', '<p>Akun Meta tersambung ke BeresKonten.</p><p><a href="/dashboard">Ke dashboard</a></p>');
     }
