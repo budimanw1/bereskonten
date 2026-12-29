@@ -295,6 +295,14 @@ export default {
             <p><button type="submit">Terbitkan sekarang</button></p></form>`);
         }
         if (path === '/demo/publish' && method === 'POST') {
+          for (const sql of [
+            'ALTER TABLE destinations ADD COLUMN chat_id TEXT',
+            'ALTER TABLE destinations ADD COLUMN username TEXT',
+            'ALTER TABLE posts ADD COLUMN media_url TEXT',
+            'ALTER TABLE posts ADD COLUMN caption_variants TEXT NOT NULL DEFAULT \'{}\'',
+            'ALTER TABLE deliveries ADD COLUMN provider_message_id TEXT',
+            'ALTER TABLE deliveries ADD COLUMN error TEXT',
+          ]) { try { await env.DB.prepare(sql).run(); } catch {} }
           const form = await request.formData();
           const caption = String(form.get('caption') || '').slice(0, 2200);
           const mediaUrl = String(form.get('media_url') || '');
