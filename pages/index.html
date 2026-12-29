@@ -1,1 +1,1321 @@
-<!doctype html><html lang="id"><head><meta charset="utf-8"><title>BeresKonten</title></head><body><p>Memuat BeresKonten…</p></body></html>
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1C2C50">
+<meta name="description" content="Atur jadwal TikTok, Instagram, Threads, dan Facebook Fanspage dari satu kalender BeresKonten. Mulai gratis, lalu bayar via QRIS tanpa kartu kredit.">
+<meta property="og:title" content="BeresKonten — Konten tayang, urusan beres.">
+<meta property="og:description" content="Siapkan satu draf, sesuaikan untuk empat platform, lalu atur kapan kontenmu tayang.">
+<meta property="og:locale" content="id_ID">
+<meta property="og:type" content="website">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect x='1' y='1' width='38' height='38' rx='11' fill='%231c2c50'/%3E%3Cpath d='M11 8H21Q34 8 27 19Q36 32 21 32H11Z' fill='white'/%3E%3Cpath d='M16 14L25 20L16 26Z' fill='%23ec4380'/%3E%3C/svg%3E">
+<title>BeresKonten — Konten tayang, urusan beres.</title>
+<style>
+:root{
+  --navy:#1C2C50;--pink:#EC4380;--ink:#162748;--dim:#53617b;--line:#e1e6ef;
+  --berry:#ba275d;--blush:#fff0f5;--sky:#f5f8fd;--white:#fff;
+  --wrap:73rem;--bar:4.75rem;--round:1.35rem;--gutter:clamp(1.15rem,4.9vw,5rem);
+  font-family:ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  color:var(--navy);background:white;scroll-behavior:smooth;scroll-padding-top:calc(var(--bar) + 1.25rem);
+  -webkit-text-size-adjust:100%;text-size-adjust:100%;font-synthesis:none;
+}
+*{box-sizing:border-box}
+body,h1,h2,h3,p,ul,figure,pre,fieldset,legend{margin:0;padding:0}
+body{min-width:0;font-size:1rem;line-height:1.6;-webkit-font-smoothing:antialiased}
+::selection{color:var(--navy);background:#ffd7e5}
+a{color:inherit;text-decoration:none}
+button,select,textarea,input{font:inherit;color:inherit}
+button,select,summary{cursor:pointer}
+button{padding:0;background:none;border:0}
+button:disabled{cursor:default;opacity:.42}
+svg{display:block;flex-shrink:0}
+ul{list-style:none}
+[hidden]{display:none!important}
+:focus-visible{outline:3px solid #1260c9;outline-offset:4px;border-radius:.35rem}
+.on-dark :focus-visible{outline-color:#ffde79}
+.sr,.skip:not(:focus){position:absolute;width:1px;height:1px;overflow:hidden;white-space:nowrap;clip-path:inset(50%)}
+.skip:focus{position:fixed;left:.75rem;top:.75rem;z-index:99;color:white;background:var(--navy);padding:.8rem 1rem}
+.icon{height:1.35em;width:1.35em;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round}
+.brand{display:inline-flex;align-items:center;gap:.48rem;font-weight:815;font-size:1.4rem;letter-spacing:-.052em;line-height:1.2}
+.brand svg{width:2.35rem;height:2.55rem}
+.container{width:min(var(--wrap),100% - 2 * var(--gutter));margin-inline:auto}
+.center{text-align:center}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:.62rem;font-size:1rem;line-height:1.3;
+  padding:.9rem 1.4rem;min-height:3.3rem;border:1px solid transparent;border-radius:.85rem;font-weight:680;
+  letter-spacing:-.017em;transition:background .2s,transform .2s,box-shadow .2s,border-color .2s}
+.btn:hover{transform:translateY(-2px)}
+.btn:active{transform:translateY(0)}
+.navy{background:var(--navy);color:white}
+.navy:hover{background:#293f6d;box-shadow:0 6px 18px #172e5721}
+.primary{background:#d52868;color:white;box-shadow:0 6px 15px #ec438029}
+.primary:hover{background:#bb1f59;box-shadow:0 8px 22px #ec438045}
+.secondary{border-color:#cfd6e1;background:white;box-shadow:0 2px 3px #1c2c5006}
+.secondary:hover{background:#fafbff;border-color:#7281a2}
+.text-link{font-weight:700;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:.24em}
+a.text-link:hover,.nav-links a:hover,.login:hover,footer li a:hover{color:var(--berry)}
+/* Pengumuman dan navigasi */
+.notice{display:flex;align-items:center;justify-content:center;gap:.6rem;padding:.55rem var(--gutter);
+  background:#ffedf4;font-size:.875rem;line-height:1.5;font-weight:500;text-align:center}
+.notice strong{font-weight:740}
+.notice .icon{color:var(--berry);transform:rotate(-12deg)}
+.notice a{margin-left:.45rem;color:var(--berry);white-space:nowrap}
+header{position:sticky;top:0;z-index:20;background:#fffffffa;border-bottom:1px solid #e8ebf3}
+.nav-shell,.nav-links,.nav-actions{display:flex;align-items:center}
+.nav-shell{height:var(--bar);justify-content:space-between;gap:1.5rem}
+.nav-actions{gap:1.5rem}
+.nav-links{gap:clamp(1.25rem,2.15vw,2.1rem)}
+.nav-links a,.login{font-weight:560;font-size:.9375rem;line-height:1.35;padding:.85rem 0;letter-spacing:-.015em;transition:color .2s}
+.login{font-weight:650}
+.nav-actions .btn{min-height:2.75rem;font-size:.9375rem;padding:.76rem 1.22rem;border-radius:.76rem}
+.menu-trigger,.mobile-login{display:none}
+/* Hero */
+.hero{position:relative;isolation:isolate;overflow:clip;padding:clamp(3rem,4vw,4.25rem) 0 4.8rem;
+  background:radial-gradient(ellipse 45% 47% at 10% 69%,#ffe0ebc4,transparent),
+  radial-gradient(ellipse 55% 52% at 91% 66%,#dde5ffcf,transparent),
+  linear-gradient(#fff 6%,#fffbfd 38%,#f8f6ff 79%,#fff 100%)}
+.hero:before{position:absolute;inset:0;z-index:-2;content:"";
+  background-image:radial-gradient(#7d719b24 .95px,transparent 1.2px);background-size:21px 21px;
+  mask-image:linear-gradient(transparent 3%,#000 38%,#000 72%,transparent 98%)}
+.hero-intro{position:relative;max-width:77rem;margin-inline:auto}
+.hero h1{font-size:clamp(4rem,6.45vw,5.9rem);font-weight:820;line-height:1.015;letter-spacing:-.059em;
+  margin:auto;padding-inline:.7rem;text-wrap:balance}
+.hero h1 span{display:block;color:var(--pink)}
+.hero-copy{color:#4c5a74;font-size:clamp(1.06rem,1.42vw,1.22rem);line-height:1.57;
+  letter-spacing:-.013em;max-width:36em;margin:1.42rem auto 0;text-wrap:balance}
+.hero-actions{display:flex;align-items:center;justify-content:center;gap:.9rem;margin-top:1.75rem}
+.hero-actions .btn{padding-inline:1.55rem}
+.hero-actions .primary{background:var(--navy);box-shadow:0 6px 15px #1c2c5024}
+.hero-actions .primary:hover{background:#2a406d;box-shadow:0 7px 20px #1c2c5030}
+.hero-actions .secondary .icon{color:var(--pink);stroke-width:2}
+.hero-note{display:flex;align-items:center;justify-content:center;gap:1.35rem;font-size:.875rem;font-weight:500;color:var(--dim);margin-top:1.1rem}
+.hero-note span{display:inline-flex;align-items:center;gap:.35rem}
+.hero-note .icon{stroke-width:2.7;color:#17916c;width:1.1em;height:1.1em}
+.orbit{position:absolute;inset:0;pointer-events:none;z-index:-1}
+.platform{position:absolute;display:grid;place-items:center;width:clamp(4.25rem,6.15vw,5.5rem);aspect-ratio:1;
+  background:white;border-radius:26%;box-shadow:0 15px 32px -9px #1c2c502a,0 3px 7px #1c2c500c,inset 0 0 0 1px #1928500b;transform:rotate(var(--tilt))}
+.platform svg{width:63%;height:63%}
+.p-ig{left:10%;top:6%;--tilt:-13deg}
+.p-tt{left:16%;top:61%;--tilt:12deg}
+.p-th{right:10.5%;top:6%;--tilt:12deg}
+.p-fb{right:7.5%;top:61%;--tilt:-10deg}
+.flight{position:absolute;top:2%;width:25%;height:94%;overflow:visible}
+.flight path{vector-effect:non-scaling-stroke}
+.flight-left{left:0}
+.flight-right{right:0}
+.rays{position:absolute;width:.66em;height:.66em;right:-.64em;top:-.03em}
+.hero-title{position:relative;width:fit-content;max-width:100%;margin:auto;font-size:clamp(4rem,6.45vw,5.9rem)}
+/* Kalender contoh */
+.demo-shell{position:relative;max-width:69rem;margin:2.95rem auto 0;width:calc(100% - 2 * var(--gutter));
+  background:#ffffff8a;border:1.5px solid #fff;padding:.54rem;border-radius:1.78rem;
+  box-shadow:0 28px 65px -32px #33365940,0 6px 20px #414f7b0a}
+.demo{border:1px solid #dfe2ef;background:white;border-radius:1.25rem;overflow:hidden;text-align:left}
+.demo-head,.demo-title,.week-nav,.demo-actions,.demo-foot,.demo-tag,.post-meta,.status,.post-top{display:flex;align-items:center}
+.demo-head{justify-content:space-between;min-height:5.25rem;gap:1rem;padding:1rem 1.55rem}
+.demo-title{gap:.65rem}
+.demo-title h2{font-size:1.18rem;line-height:1.3;letter-spacing:-.035em;font-weight:750}
+.demo-title .icon{font-size:1.1rem;color:var(--pink);stroke-width:2}
+.week-nav{gap:.65rem;justify-content:center}
+.week-nav button{display:grid;place-items:center;border-radius:.52rem;border:1px solid var(--line);width:2rem;height:2rem;font-size:.8rem}
+.week-nav button:hover:not(:disabled),.select-wrap:hover{background:var(--sky);border-color:#a9b7d1}
+.week-label{font-size:.92rem;font-weight:660;min-width:8.5rem;text-align:center;letter-spacing:-.01em}
+.demo-actions{gap:.75rem}
+.select-wrap{position:relative;border:1px solid #d8dfeb;border-radius:.65rem;background:#fff}
+.select-wrap .icon{position:absolute;top:50%;transform:translateY(-50%);width:1.03rem;height:1.03rem;pointer-events:none}
+.select-wrap .icon:first-child{left:.72rem}
+.select-wrap .icon:last-child{right:.55rem}
+.select-wrap select{display:block;width:100%;appearance:none;background:transparent;border:0;
+  font-size:.85rem;line-height:1.35;font-weight:560;border-radius:inherit;min-height:2.36rem;padding:0 1.85rem 0 2.2rem}
+.demo-create{font-size:.875rem;font-weight:650;gap:.35rem;min-height:2.5rem;border-radius:.65rem;padding:.45rem .9rem;box-shadow:none}
+.demo-create .icon{stroke-width:2.3}
+.week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border-top:1px solid var(--line);background:#fcfdff}
+.day+.day{border-left:1px solid var(--line)}
+.day{min-height:17.6rem}
+.day.today{background:#fff6fa}
+.date{font-size:.875rem;font-weight:570;color:#59657e;border-bottom:1px solid var(--line);min-height:3.25rem;
+  display:flex;align-items:center;justify-content:center;gap:.45rem;background:white}
+.date b{font-weight:720;color:var(--navy)}
+.today .date{background:#fff2f7;color:var(--berry)}
+.today .date b{display:grid;place-items:center;background:#ce2a68;color:white;border-radius:50%;width:1.8rem;height:1.8rem}
+.events{display:grid;gap:.55rem;padding:.65rem .5rem}
+.post{position:relative;display:block;text-align:left;background:#fff;border-radius:.76rem;padding:.58rem;width:100%;
+  border:1px solid #dee4ee;box-shadow:0 2px 6px #21325308;transition:box-shadow .2s,border-color .2s,transform .2s;min-width:0}
+.post:hover{border-color:#e994b4;box-shadow:0 4px 12px #78556b19;transform:translateY(-2px)}
+.post-top{justify-content:space-between;margin-bottom:.52rem}
+.post-meta{gap:.36rem;font-size:.79rem;line-height:1.35;color:#384762;font-weight:650;font-variant-numeric:tabular-nums}
+.post-meta svg{width:1.16rem;height:1.16rem}
+.post-top>.icon{width:.98rem;height:.98rem;color:#667590}
+.thumb{border-radius:.47rem;overflow:hidden;width:100%;aspect-ratio:1.28;display:block}
+.thumb svg{width:100%;height:100%;object-fit:cover}
+.post-name{display:block;font-size:.81rem;margin:.49rem 0 .3rem;line-height:1.45;font-weight:650;white-space:nowrap;
+  text-overflow:ellipsis;overflow:hidden;letter-spacing:-.016em}
+.status{gap:.31rem;font-size:.75rem;line-height:1.5;color:#576988;font-weight:550}
+.status:before{content:"";width:.42rem;height:.42rem;background:#6a8ceb;border-radius:50%}
+.status.done{color:#14795c}
+.status.done:before{background:#25af82}
+.empty{min-height:5.65rem;width:100%;border-radius:.65rem;border:1px dashed #b8c6da;
+  display:grid;place-items:center;color:#6c7f9e;background:#fff8}
+.empty:hover{background:var(--blush);color:var(--berry);border-color:var(--pink)}
+.demo-foot{justify-content:space-between;gap:.75rem;flex-wrap:wrap;border-top:1px solid var(--line);padding:1rem 1.5rem;
+  font-size:.84rem;font-weight:480;color:var(--dim)}
+.demo-tag{gap:.5rem}
+.demo-tag .icon{color:var(--berry)}
+.demo-foot strong{color:var(--navy);font-weight:650}
+/* Dialog untuk mencoba jadwal */
+dialog{width:min(90%,27rem);padding:1.65rem;border:1px solid var(--line);border-radius:1.35rem;
+  box-shadow:0 24px 92px #08143138;color:var(--navy);max-height:90dvh;overscroll-behavior:contain}
+dialog::backdrop{background:#101e3c80}
+body:has(dialog[open]){overflow:hidden}
+.dialog-title{display:flex;justify-content:space-between;align-items:center;gap:1rem}
+.dialog-title h2{font-size:1.35rem;letter-spacing:-.035em;line-height:1.28;overflow-wrap:anywhere}
+.close{display:grid;place-items:center;width:2.5rem;height:2.5rem;border-radius:50%;background:var(--sky);flex-shrink:0}
+.close:hover{background:#e5eaf5}
+.dialog-note{color:var(--dim);font-size:.925rem;margin:.75rem 0 1rem}
+dialog label{display:block;font-size:.91rem;font-weight:650}
+.form-row{display:grid;grid-template-columns:1.4fr 1fr;gap:.8rem;margin-block:.85rem}
+dialog label>*{display:block;margin-top:.25rem;width:100%;border-radius:.65rem;border:1px solid #bdc8dc;min-width:0;
+  padding:.6rem;background:white;font-weight:450;font-size:1rem;min-height:2.95rem;appearance:none}
+dialog label{min-width:0}
+dialog select{background:white url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='10'%3E%3Cpath d='m1 2 6 6 6-6' fill='none' stroke='%231c2c50' stroke-width='2'/%3E%3C/svg%3E") no-repeat right .8rem center;padding-right:2rem}
+dialog textarea{resize:vertical;min-height:5.4rem}
+dialog .btn{margin-top:1.25rem;width:100%}
+#post-detail .thumb{width:min(11rem,70%);margin:1.4rem auto}
+#post-detail p{margin:.85rem 0;overflow-wrap:anywhere}
+#post-detail .post-meta{font-size:.94rem;margin-top:1.1rem}
+#post-detail .post-meta svg{width:1.35rem;height:1.35rem}
+/* Konten utama */
+.section{padding-block:clamp(4rem,7.5vw,6.8rem)}
+.heading{margin-bottom:clamp(2rem,4.1vw,3.4rem)}
+.heading h2,.final-cta h2{font-size:clamp(2rem,3.35vw,3rem);line-height:1.13;letter-spacing:-.049em;font-weight:785;text-wrap:balance}
+.heading.center h2{max-width:21em;margin-inline:auto}
+.eyebrow{color:var(--berry);font-size:.875rem;font-weight:780;letter-spacing:.09em;text-transform:uppercase;margin-bottom:.72rem}
+.heading h2+p,.final-cta p{font-size:1.09rem;color:var(--dim);margin-top:1rem;line-height:1.6;letter-spacing:-.01em;text-wrap:pretty}
+h3{font-weight:730;font-size:1.28rem;line-height:1.3;letter-spacing:-.03em}
+h3+p:not(.price){margin-top:.65rem;color:var(--dim);line-height:1.65;text-wrap:pretty}
+.steps{padding-top:clamp(2rem,4vw,3.5rem)}
+.step-grid,.feature-grid,.account-grid,.plans{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1.35rem}
+.step-grid{position:relative;list-style:none;padding:0;margin:0 0 2rem;gap:2rem;text-align:center}
+.step-grid li{position:relative;isolation:isolate;padding:0 .7rem}
+.step-grid li:not(:last-child):after{content:"";position:absolute;z-index:-1;top:2.25rem;left:calc(50% + 4.25rem);
+  width:calc(100% - 6.5rem);height:1.65rem;border-top:2px dashed #d1d7e4;border-radius:50%}
+.step-grid li:nth-child(2):after{transform:rotate(180deg);top:1rem}
+.step-icon{position:relative;display:grid;place-items:center;margin:0 auto 1.45rem;width:4.65rem;height:4.65rem;border-radius:1.45rem;
+  background:#ffe5ef;transform:rotate(-6deg);color:#ba275d}
+.step-icon .icon{width:2.35rem;height:2.35rem;stroke-width:1.8}
+.step-grid li:nth-child(2) .step-icon{transform:rotate(5deg);background:#e9eaff;color:#4758ab}
+.step-grid li:nth-child(3) .step-icon{transform:rotate(-5deg);background:#fff1ca;color:#9d5e0a}
+.step-icon span{position:absolute;right:-.6rem;top:-.6rem;display:grid;place-items:center;background:var(--navy);color:white;
+  font-size:.84rem;font-weight:730;line-height:1;width:1.95rem;height:1.95rem;border:3px solid white;border-radius:50%}
+.step-grid p{max-width:32ch;margin-inline:auto}
+.try-demo{display:inline-flex;align-items:center;min-height:2.75rem;color:var(--berry)}
+.features{background:var(--sky)}
+.feature-grid article,.account-grid article,.plan{background:white;border-radius:var(--round);border:1px solid var(--line)}
+.feature-grid article{padding:clamp(1.4rem,2.4vw,2rem)}
+.tile{display:inline-grid;place-items:center;width:3.05rem;height:3.05rem;border-radius:.96rem;
+  margin-bottom:1.25rem;background:#ffe8f1;color:#c51d5a}
+.tile svg{width:1.56rem;height:1.56rem}
+.feature-grid article:nth-child(2) .tile{background:#e8eefe;color:#4863c8}
+.feature-grid article:nth-child(3) .tile{background:#e2f7f0;color:#187957}
+.feature-grid article:nth-child(4) .tile{background:#fff2d6;color:#9e5d07}
+.feature-grid article:nth-child(5) .tile{background:#efeaff;color:#7254c4}
+.feature-grid article:nth-child(6) .tile{background:#e2f2fc;color:#2b749d}
+.on-dark{background:var(--navy);color:white}
+.on-dark .eyebrow{color:#ffa2c4}
+.on-dark .btn{background:white;color:var(--navy)}
+.on-dark .btn:hover{background:#ffe7f1}
+.api{display:grid;grid-template-columns:1fr minmax(19rem,.92fr);align-items:center;gap:clamp(2rem,5.8vw,6rem);
+  padding:clamp(2rem,4vw,3.4rem);border-radius:var(--round);margin-top:1.35rem;
+  background-image:radial-gradient(ellipse 55% 130% at 95% 100%,#424e82,transparent)}
+.api h3{font-size:clamp(1.7rem,2.6vw,2.15rem);letter-spacing:-.04em;line-height:1.15}
+.api h3+p:not(.price){color:#dce4f6;max-width:48ch;margin-top:.95rem}
+.api .btn{margin-top:1.45rem;min-height:2.8rem;font-size:.94rem;padding:.65rem 1.2rem}
+.api-example{overflow:hidden;border-radius:1rem;border:1px solid #636e94;background:#121f3b;box-shadow:0 18px 35px -20px #0e1936a1}
+.example-top{display:flex;align-items:center;gap:1rem;padding:.8rem 1.2rem;background:#ffffff0b;color:#dfe4fa;font-size:.84rem;font-weight:560}
+.example-top span{display:flex;gap:.35rem}
+.example-top i{display:block;width:.6rem;height:.6rem;border-radius:50%;background:#ff729e}
+.example-top i:nth-child(2){background:#ffd16b}
+.example-top i:nth-child(3){background:#87e3c8}
+pre{padding:1.1rem 1.25rem;font:500 .91rem/1.8 ui-monospace,"SFMono-Regular",Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+code{font:inherit}code b{color:#ff99c0;font-weight:inherit}code em{color:#90e6d2;font-style:normal}
+/* Tipe akun */
+.account-grid article{overflow:hidden;display:flex;flex-direction:column;box-shadow:0 5px 16px -11px #1c2c501a}
+.account-art{display:flex;align-items:center;justify-content:center;padding:.65rem;background-color:#ffeaf2;
+  background-image:radial-gradient(#ffffffa1 1px,transparent 1.3px);background-size:18px 18px}
+.account-grid article:nth-child(2) .account-art{background-color:#fff1cc}
+.account-grid article:nth-child(3) .account-art{background-color:#e9edff}
+.account-art svg{width:min(100%,17.5rem);aspect-ratio:280/158}
+.account-copy{display:flex;flex-direction:column;flex:1;align-items:start;padding:clamp(1.4rem,2.3vw,2rem)}
+.account-copy h3{font-size:1.55rem;letter-spacing:-.04em}
+.account-copy p{margin-bottom:1.38rem}
+.account-copy .text-link{color:var(--berry);display:inline-flex;align-items:center;min-height:2.5rem;margin-bottom:-.4rem}
+.account-copy .checks{margin-bottom:1.35rem;margin-top:auto}
+.checks{display:grid;gap:.64rem;font-size:.94rem;font-weight:500}
+.checks li{display:flex;align-items:baseline;gap:.48rem;line-height:1.53}
+.checks .icon{width:1.14rem;height:1.14rem;position:relative;top:.2rem;stroke-width:2.55;color:#198265}
+/* Harga */
+.pricing{background:linear-gradient(170deg,#fff6fa,#f7f8ff 72%,#f3f6ff)}
+.pricing .heading{margin-bottom:1.75rem}
+.payment{display:flex;justify-content:center;margin-bottom:2.45rem}
+.period{border:1px solid #dfe4ee;display:inline-flex;background:white;gap:.3rem;max-width:100%;border-radius:1rem;padding:.32rem;min-width:0}
+.period label{position:relative;cursor:pointer}
+.period input{inset:0;margin:0;width:100%;height:100%;clip-path:none;cursor:pointer;opacity:0}
+.period label>span{display:flex;align-items:center;justify-content:center;gap:.7rem;padding:.62rem 1.18rem;
+  color:var(--dim);font-size:.94rem;font-weight:680;min-height:2.85rem;height:100%;border-radius:.72rem;transition:color .22s,background .22s}
+.period input:focus-visible+span{outline:3px solid #1260c9;outline-offset:2px}
+.period input:checked+span{background:var(--navy);color:white}
+.period input:not(:checked)+span:hover{background:var(--sky)}
+.period small{font-size:.77rem;font-weight:730;padding:.18rem .54rem;color:#a52051;background:#ffe5ef;border-radius:.5rem}
+.plans{grid-template-columns:repeat(4,minmax(0,1fr));gap:1rem}
+.plan{display:flex;flex-direction:column;padding:1.75rem clamp(1.06rem,1.75vw,1.6rem);box-shadow:0 5px 24px -16px #26396025}
+.featured{border-color:var(--pink);box-shadow:inset 0 0 0 1px var(--pink),0 15px 34px -19px #f244845c}
+.plan h3{font-size:1.25rem}
+.featured h3{color:var(--berry)}
+.price{display:flex;gap:.35rem;align-items:baseline;margin:1.12rem 0 .28rem;flex-wrap:wrap}
+.price strong{font-size:clamp(1.7rem,2.4vw,2.05rem);line-height:1.23;letter-spacing:-.052em;font-weight:770}
+.price span,.price-note{font-size:.87rem;font-weight:480;color:var(--dim)}
+.price-note{margin-bottom:1.35rem}
+.plan .checks{margin-bottom:1.8rem;padding-top:1.35rem;border-top:1px solid var(--line);gap:.77rem;
+  font-size:clamp(.875rem,1.12vw,.94rem)}
+.plan .btn{margin-top:auto;min-height:2.96rem;padding:.76rem 1rem;width:100%;font-size:.94rem}
+.price-bottom{margin-top:2.25rem}
+.price-bottom strong{display:inline-flex;align-items:center;gap:.55rem;font-size:1.1rem;letter-spacing:-.025em}
+.price-bottom p{font-size:.91rem;color:var(--dim);margin:.4rem auto 0;max-width:56rem;text-wrap:balance}
+/* Jawaban, ajakan, dan tautan */
+.faq{display:grid;grid-template-columns:.78fr 1.5fr;gap:clamp(2.4rem,6.5vw,7rem)}
+.faq .heading{margin:0}
+.faq .heading h2{font-size:clamp(2rem,3vw,2.7rem)}
+.faq-list{border-top:1px solid var(--line)}
+details{border-bottom:1px solid var(--line)}
+summary{display:flex;list-style:none;align-items:center;justify-content:space-between;gap:1.3rem;padding:1.35rem 0;
+  font-size:1.08rem;font-weight:660;letter-spacing:-.02em;line-height:1.5}
+summary::-webkit-details-marker{display:none}
+summary:hover,details[open] summary{color:var(--berry)}
+summary .icon{transition:transform .24s;color:var(--berry);width:1.4rem;height:1.4rem}
+details[open] summary .icon{transform:rotate(45deg)}
+details p{margin:-.42rem 2.5rem 1.45rem 0;color:var(--dim);line-height:1.75;text-wrap:pretty}
+.final-cta{position:relative;isolation:isolate;border-radius:1.65rem;overflow:hidden;
+  padding:clamp(3rem,5.6vw,5rem) 17%;background-image:radial-gradient(ellipse 52% 110% at 100% 100%,#45366b,transparent)}
+.final-cta h2{font-size:clamp(1.95rem,3.1vw,2.8rem)}
+.final-cta p{color:#e2e7f4;text-wrap:balance}
+.final-cta .btn{margin-top:1.65rem}
+.final-cta>svg{position:absolute;z-index:-1}
+.send-art{width:22%;left:-2%;top:18%}
+.cta-stars{width:15%;right:2%;bottom:20%}
+.foot-grid{display:grid;grid-template-columns:2.35fr 1fr 1.2fr 1fr;gap:2rem;padding:5rem 0 3.5rem}
+.foot-brand p{margin-top:.55rem;color:var(--dim)}
+.socials{display:flex;align-items:center;gap:.88rem;margin-top:1.25rem}
+.socials svg{width:1.4rem;height:1.4rem}
+footer h2{font-size:1rem;font-weight:720;letter-spacing:-.02em;margin-bottom:.82rem}
+footer li a{display:inline-block;color:var(--dim);font-size:.94rem;padding:.34rem 0}
+.copyright{border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;
+  padding:1.4rem 0 2.3rem;font-size:.88rem;color:var(--dim)}
+.copyright a:hover{text-decoration:underline}
+@keyframes enter{from{opacity:.15;transform:translateY(13px)}to{opacity:1;transform:translateY(0)}}
+@media (prefers-reduced-motion:no-preference){
+  .arrive:not(:focus-within){animation:enter .48s ease-out both}
+}
+@media (min-width:62.01rem) and (max-height:51.25rem){
+  .hero{padding-top:2.1rem}
+  .hero-title,.hero h1{font-size:clamp(4.1rem,9vh,4.65rem)}
+  .hero-copy{margin-top:1.05rem}
+  .hero-actions{margin-top:1.25rem}
+  .demo-shell{margin-top:2.1rem}
+  .hero-note{margin-top:.8rem}
+  .demo-head{min-height:4.5rem}
+}
+@media (max-width:72rem){
+  .plans{grid-template-columns:repeat(2,minmax(0,1fr));max-width:52rem;margin-inline:auto}
+  .plan{padding:1.7rem}.plan .checks{font-size:.95rem}
+  .price strong{font-size:2rem}
+  .account-grid,.feature-grid{gap:1rem}
+  .step-grid{gap:1rem}
+}
+@media (max-width:62rem){
+  .feature-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .account-grid{grid-template-columns:1fr}
+  .account-grid article{display:grid;grid-template-columns:1fr 1.8fr}
+  .account-copy{padding:1.55rem}
+  .account-art svg{max-height:11rem}
+  .step-grid li{padding:0}
+  .api{padding:1.65rem;gap:1.5rem;grid-template-columns:1fr 1fr}
+  .api pre{font-size:.82rem;padding:1rem}
+  .faq{grid-template-columns:1fr;gap:1.8rem}
+  .faq .heading{text-align:center}
+  .foot-grid{grid-template-columns:1.65fr 1fr 1fr 1fr;gap:1.25rem;padding-top:3.5rem}
+  .final-cta{padding-inline:15%}
+  .send-art{left:-5%}.cta-stars{right:0}
+}
+@media (max-width:44rem){
+  .step-grid,.feature-grid,.api,.plans,.account-grid article{grid-template-columns:1fr}
+  .section{padding-block:3.65rem}
+  .steps{padding-top:1.45rem}
+  .heading h2,.faq .heading h2{font-size:clamp(1.8rem,6.6vw,2.35rem)}
+  .eyebrow{font-size:.8rem}
+  .heading h2+p,.final-cta p{font-size:1rem}
+  .step-grid{gap:1.9rem}
+  .step-grid li{display:grid;grid-template-columns:3.4rem 1fr;column-gap:1.3rem;text-align:left;align-items:start}
+  .step-icon{grid-row:1/3;width:3.28rem;height:3.28rem;border-radius:1.08rem;margin-top:.2rem}
+  .step-icon .icon{width:1.78rem;height:1.78rem}
+  .step-icon span{height:1.6rem;width:1.6rem;font-size:.75rem;border-width:2px}
+  .step-grid li:not(:last-child):after{display:none}
+  .step-grid p{max-width:none;margin-inline:0}
+  h3{font-size:1.17rem}
+  h3+p:not(.price){margin-top:.5rem}
+  .feature-grid article{padding:1.35rem;display:grid;column-gap:.85rem;grid-template-columns:auto 1fr;align-items:center}
+  .tile{margin-bottom:0;width:2.5rem;height:2.5rem;border-radius:.82rem}
+  .tile svg{width:1.38rem;height:1.38rem}
+  .feature-grid article p{grid-column:1/-1;margin-top:.8rem}
+  .api{padding:1.38rem;gap:1.5rem;margin-top:1rem}
+  .api pre{font-size:clamp(.75rem,3vw,.86rem);padding:.88rem}
+  .account-grid{gap:1.45rem}.account-art{padding-block:.3rem}
+  .account-copy{padding:1.45rem}
+  .account-copy .checks{margin-bottom:.9rem}
+  .plans{max-width:27rem}
+  .period label>span{padding:.6rem .78rem;gap:.4rem;font-size:.89rem}
+  .period small{font-size:.75rem}
+  .price-bottom p{font-size:.86rem}
+  summary{font-size:1rem;gap:.85rem;padding:1.15rem 0}
+  details p{margin:.04rem .5rem 1.15rem 0}
+  .final-cta{padding:3.5rem 1.35rem 3rem}
+  .final-cta h2{font-size:1.88rem}
+  .send-art{width:5.2rem;left:0;top:0}
+  .cta-stars{width:4rem;right:.1rem;bottom:.5rem}
+  .foot-grid{grid-template-columns:repeat(3,1fr);gap:1.8rem .75rem;padding-block:3.3rem 2.4rem}
+  .foot-brand{grid-column:1/-1}
+  footer h2{font-size:.93rem}
+  footer li a{font-size:.875rem;line-height:1.42;padding-block:.45rem}
+  .copyright{font-size:.81rem}
+}
+@media (max-width:24rem){
+  .period label>span{padding:.52rem;font-size:.83rem}
+  .period small{padding:.13rem .33rem}
+  .payment{margin-bottom:1.8rem}
+  .plan{padding:1.32rem}
+  .api{padding:1.18rem}.api pre{padding:.72rem .5rem}
+  .account-copy{padding:1.22rem}
+  .foot-grid{grid-template-columns:1fr 1fr}
+  .step-grid li{column-gap:.95rem}
+}
+@media (max-width:74rem){
+  .p-tt{left:11%}.p-ig{left:7%}.p-th{right:9%}.p-fb{right:6%}
+  .flight-left{left:-2%}.hero-copy{max-width:min(38em,64%)}
+  .nav-actions{gap:1rem}.post{padding:.45rem}.events{padding:.55rem .35rem}
+  .demo-head{padding-inline:1.1rem}.demo-title h2{font-size:1.1rem}
+  .day{min-height:16rem}
+}
+@media (max-width:62rem){
+  :root{--bar:4.25rem}
+  .nav-links{display:none;position:absolute;left:0;right:0;top:100%;max-height:calc(100dvh - 7.8rem);
+    background:white;border-block:1px solid var(--line);padding:.6rem var(--gutter) 1.1rem;
+    box-shadow:0 16px 20px -18px #1c2c5040;overflow-y:auto}
+  .nav-links.open,.nav-links a{display:block}
+  .nav-links a{font-size:1.05rem}
+  .nav-actions{gap:1.2rem}
+  .menu-trigger{display:grid;place-items:center;min-width:2.75rem;min-height:2.75rem;margin-right:-.65rem}
+  .menu-trigger .icon{width:1.55rem;height:1.55rem}
+  .menu-trigger[aria-expanded=false] svg:last-child,.menu-trigger[aria-expanded=true] svg:first-child{display:none}
+  .hero h1,.hero-title{font-size:clamp(3.45rem,7.5vw,4.25rem)}
+  .hero-copy{max-width:min(65%,33rem);font-size:1.04rem}
+  .platform{width:7.45vw;min-width:3.5rem}
+  .p-tt{left:7%;top:60%}.p-ig{left:5%;top:7%}.p-th{right:6%}.p-fb{right:6%}
+  .flight{height:78%;width:22%;top:6%}
+  .demo-shell{padding:.4rem;width:calc(100% - 2.3rem)}
+  .demo-head{flex-wrap:wrap}
+  .demo-actions{width:100%;justify-content:space-between}
+  .step-grid h3{font-size:1.15rem}
+  .post-top>.icon{display:none}.post .status{font-size:.75rem;gap:.25rem}
+  .post-meta{font-size:.75rem;gap:.22rem}
+  .post-name{font-size:.78rem}
+  .week{overflow-x:auto;overscroll-behavior-inline:contain;grid-template-columns:repeat(7,minmax(7.7rem,1fr));scroll-snap-type:x proximity}
+  .day{scroll-snap-align:start;min-height:14.5rem}
+  .date{min-height:2.9rem}
+  .demo-foot{padding:.85rem 1.05rem}
+  .demo-tag span{display:none}
+}
+@media (max-width:44rem){
+  :root{--bar:4rem}
+  .notice{font-size:.81rem;padding:.55rem .7rem;gap:.33rem}
+  .notice a{margin-left:.25rem}
+  .notice-extra{display:none}
+  .brand{font-size:1.21rem;gap:.32rem}.brand svg{width:2rem;height:2.12rem}
+  .nav-shell{gap:.6rem}
+  .nav-actions{gap:.65rem}
+  .nav-actions .btn{min-height:2.5rem;padding:.6rem .85rem;font-size:.85rem;border-radius:.66rem}
+  .login{display:none}.mobile-login{display:block}
+  .hero{padding-top:2.25rem;padding-bottom:2.75rem}
+  .hero h1,.hero-title{font-size:clamp(2.5rem,9vw,3.65rem)}
+  .rays{width:.56em;height:.56em;right:-.4em;top:-.1em}
+  .hero-intro{display:flex;flex-direction:column;align-items:center}
+  .hero-copy{max-width:30rem;width:90%;margin-top:1.1rem;line-height:1.6;font-size:1rem}
+  .hero-actions{gap:.7rem;margin-top:1.42rem;width:min(92%,25rem)}
+  .hero-actions .btn{font-size:.9rem;gap:.4rem;min-height:3rem;padding:.8rem .9rem;border-radius:.78rem;flex:1}
+  .hero-actions .btn .icon{width:1.18em;height:1.18em}
+  .hero-note{margin-top:.92rem;font-size:.8125rem;gap:1.1rem}
+  .orbit{position:relative;display:flex;align-items:center;justify-content:center;gap:1.25rem;
+    margin-bottom:1.7rem;z-index:0}
+  .platform{position:static;min-width:0;width:clamp(2.6rem,10.8vw,3.4rem);box-shadow:0 7px 17px -6px #1c2c5033,inset 0 0 0 1px #1928500e}
+  .p-tt,.p-th{margin-top:-.6rem}
+  .p-fb{--tilt:12deg}.p-th{--tilt:-9deg}
+  .flight{width:35%;height:115%;top:0;z-index:-1}
+  .flight-left{left:-39%}.flight-right{right:-39%}
+  .demo-shell{margin-top:2rem;width:calc(100% - 1.5rem);padding:.28rem;border-radius:1.3rem}
+  .demo{border-radius:1rem}
+  .demo-head{display:grid;grid-template-columns:1fr auto;gap:.8rem .55rem;padding:.95rem .85rem .8rem}
+  .demo-title{gap:.42rem}
+  .demo-title h2{font-size:1.02rem}
+  .demo-title .icon{font-size:1rem}
+  .demo-actions{display:contents}
+  .demo-create{grid-area:1/2;justify-self:end;font-size:.82rem;min-height:2.35rem;padding:.49rem .68rem}
+  .week-nav{grid-area:2/1;justify-self:start;gap:.33rem}
+  .week-nav button{width:1.85rem;height:2.25rem;border:0;background:var(--sky)}
+  .week-label{font-size:.81rem;min-width:auto;text-wrap:balance}
+  .select-wrap{grid-area:2/2;justify-self:end;width:8rem;min-width:0}
+  .select-wrap select{font-size:.8rem;min-height:2.2rem;padding-left:.54rem;padding-right:1.5rem}
+  .select-wrap .icon:first-child{display:none}.select-wrap .icon:last-child{right:.33rem}
+  .week{grid-template-columns:repeat(7,minmax(8.1rem,36%))}
+  .date{font-size:.84rem}.events{padding:.55rem .37rem}.post{padding:.5rem}
+  .post-top>.icon{display:block}
+  .demo-foot{font-size:.76rem;padding:.8rem;gap:.45rem}
+  .form-row{grid-template-columns:1fr 1fr}
+}
+@media (max-width:27rem){
+  .brand{font-size:1.08rem}.brand svg{width:1.8rem;height:2rem}
+  .nav-actions{gap:.2rem}.nav-actions .btn{font-size:.8rem;padding:.55rem .72rem}
+  .hero-title,.hero h1{font-size:max(2rem,10.4vw)}
+  .hero-copy{font-size:.975rem;max-width:23rem;text-wrap:pretty}
+  .hero-actions{width:92%;gap:.55rem}.hero-actions .btn{font-size:.855rem;padding:.72rem .45rem;gap:.32rem}
+  .hero-note{font-size:.8rem}
+  .demo-title h2{font-size:.93rem}
+  .demo-create{font-size:.78rem;padding:.52rem .59rem}
+  .demo-head{padding:.8rem .6rem;grid-template-columns:minmax(0,1fr) 7.6rem}
+  .select-wrap{width:100%}.week-nav{gap:.15rem}.week-nav button{width:1.55rem}
+  .week-label{font-size:.77rem}
+  .select-wrap select{padding-left:.65rem}
+  .form-row{grid-template-columns:1fr;gap:.8rem}
+}
+@media (max-width:23rem){
+  .nav-shell{width:calc(100% - 1.45rem)}
+  .nav-actions .btn{font-size:.76rem;padding:.55rem .5rem;white-space:nowrap;text-align:center}
+  .menu-trigger{min-width:2.35rem;margin-right:-.4rem}
+  .menu-trigger .icon{width:1.38rem;height:1.38rem}.brand{font-size:1rem;gap:.18rem}
+  .nav-actions{gap:0}.nav-shell{gap:.22rem}.brand svg{width:1.65rem}
+  .hero-actions .btn .icon{display:none}.hero-note{gap:.6rem}
+  .demo-head{grid-template-columns:minmax(0,1fr) auto;gap:.62rem}
+  .demo-title h2{font-size:.86rem}
+  .demo-title .icon,.demo-create .icon{display:none}
+  .select-wrap{width:6.3rem;max-width:6.3rem}.select-wrap select{padding-left:.45rem}
+  .week-label{font-size:.75rem}
+  .notice{font-size:.76rem;padding-inline:.32rem}.notice .icon{display:none}
+  .notice a{display:none}
+  .week-nav{gap:.09rem}
+  .week-nav button{width:1.5rem;flex-shrink:0}
+  .demo-head{gap:.4rem}
+  .demo-foot{font-size:.75rem;padding:.7rem}
+}
+@media (prefers-reduced-motion:reduce){
+  :root{scroll-behavior:auto}
+  *,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}
+  .btn:hover,.post:hover{transform:none}
+}
+@media (forced-colors:active){
+  .btn,button,.date b,.platform,.select-wrap{border:1px solid ButtonText}
+  .period input:checked+span{outline:3px solid Highlight}
+}
+</style>
+<noscript>
+<style>
+  .demo-head,.demo-foot,.period,.menu-trigger{display:none}
+  .demo p{padding:1.25rem}
+  @media(max-width:62rem){
+    header{position:relative}.nav-shell{height:auto;min-height:4rem;flex-wrap:wrap;padding:1rem 0}
+    .nav-links{display:flex;gap:.25rem 1.1rem;flex-wrap:wrap;position:static;order:3;padding:0;border:none;box-shadow:none}
+    .nav-links a{font-size:.95rem;padding:.3rem 0}
+  }
+</style>
+</noscript>
+</head>
+<body id="atas">
+<!-- Simbol vektor untuk identitas merek, platform, dan antarmuka. -->
+<svg width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute;overflow:hidden" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <symbol id="brand" viewBox="0 0 40 42">
+    <path fill="currentColor" d="M3 10a5 5 0 0 1 5-5h15.2C31 5 36 9.3 36 15c0 3.3-1.5 6-4.4 7.8 3.8 1.4 6.1 4.1 6.1 8.1 0 6.2-5 10.1-12.8 10.1H8a5 5 0 0 1-5-5Z"/>
+    <g fill="currentColor" stroke="white" stroke-width="1.8"><rect x="9" y=".6" width="6.6" height="11.5" rx="3.3"/><rect x="22" y=".6" width="6.6" height="11.5" rx="3.3"/></g>
+    <path fill="#ff5893" d="M14.2 17.3q0-2.9 2.6-1.5l11.4 6.9q2.5 1.6 0 3.1l-11.4 6.9q-2.6 1.4-2.6-1.5Z"/>
+  </symbol>
+  <radialGradient id="ig-color" cx="24%" cy="100%" r="110%">
+    <stop stop-color="#ffdf53"/><stop offset=".28" stop-color="#ff772b"/><stop offset=".56" stop-color="#f92265"/><stop offset=".79" stop-color="#c119cb"/><stop offset="1" stop-color="#6744e3"/>
+  </radialGradient>
+  <symbol id="ig" viewBox="0 0 48 48"><rect width="48" height="48" rx="13" fill="url(#ig-color)"/>
+    <g fill="none" stroke="white" stroke-width="3.55"><rect x="8.5" y="8.5" width="31" height="31" rx="9.1"/><circle cx="24" cy="24" r="7.45"/></g><circle cx="33.6" cy="14.5" r="2.2" fill="white"/>
+  </symbol>
+  <path id="music-note" d="M26.5 4h7c.6 6.6 4.1 10.6 10.6 11.6v7a20.3 20.3 0 0 1-10.6-3.9v14.2A13.3 13.3 0 1 1 22.6 19.8v7.4a6.25 6.25 0 1 0 3.9 5.8Z"/>
+  <symbol id="tt" viewBox="0 0 48 48">
+    <use href="#music-note" transform="translate(-2 -2)" fill="#25f4ee"/><use href="#music-note" transform="translate(2 1.4)" fill="#fe2c55"/><use href="#music-note" fill="#090911"/>
+  </symbol>
+  <symbol id="th" viewBox="0 0 48 48">
+    <path d="M43 17C41.5 7.9 35 2.8 24.5 2.8 10.9 2.8 5.4 11 5.4 24c0 13.3 6.4 21.2 19.3 21.2C35 45.2 42 39.8 42 32c0-7.1-6.5-11-16.2-11-6.7 0-11.1 3.2-11.1 8.1 0 4.2 3.9 7.3 8.5 7.3 7.1 0 10-5.5 10-13.1 0-7.4-3.2-11.5-9.7-11.5-3.6 0-6.4 1.4-8.2 4.1" stroke="#0c0c10" stroke-width="4.45" stroke-linecap="butt" fill="none"/>
+  </symbol>
+  <symbol id="fb" viewBox="0 0 48 48">
+    <circle cx="24" cy="24" r="24" fill="#1077f6"/><path fill="white" d="M20.2 47.8V29H14v-7.4h6.2v-4.9c0-7.1 4.2-10.8 10.5-10.8 2.4 0 4.8.4 6.2.6v6.7h-3.6c-3.7 0-4.5 1.8-4.5 4.5v3.9h7.7L35.3 29h-6.5v18.6q-3.8.9-8.6.2Z"/>
+  </symbol>
+  <symbol id="announce" viewBox="0 0 24 24"><path d="m7 9 12-5v15L7 15H4a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2ZM7 9v6m-2 0 2 5h3l-2-5m13-5q2 2 0 4"/></symbol>
+  <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.75"/><path d="m10 8.6 5.3 3.4-5.3 3.4Z" stroke-width="1.35" fill="currentColor"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m4.8 12.3 4.6 4.6 10-10"/></symbol>
+  <symbol id="menu" viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h18"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
+  <symbol id="cal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7.6 2.5v5m8.8-5v5M3 10.4h18m-13.5 4h.2m4.3 0h.2m4.1 0h.2m-9 3.2h.2m4.3 0h.2"/></symbol>
+  <symbol id="prev" viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></symbol>
+  <symbol id="next" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6"/></symbol>
+  <symbol id="filter" viewBox="0 0 24 24"><path d="M3 7h4m6 0h8M3 17h8m6 0h4"/><circle cx="10" cy="7" r="2.7"/><circle cx="14" cy="17" r="2.7"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="cursor" viewBox="0 0 24 24"><path d="m8 8 13 5-5.5 2.5L13 21Zm-6-.5h2m4-6v2M3 3l1.5 1.5M12 4l1.5-1.5M4 12l-1.5 1.5"/></symbol>
+  <symbol id="dots" viewBox="0 0 24 24"><path d="M4 12h.1m7.8 0h.1m7.8 0h.1" stroke-width="3.6"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><path d="M16 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h1"/><rect x="7" y="7" width="15" height="15" rx="2.5"/><path d="M11 12h7m-7 4h4"/></symbol>
+  <symbol id="gallery" viewBox="0 0 24 24"><rect x="3" y="3.5" width="18" height="17" rx="3"/><circle cx="8.5" cy="9" r="1.8"/><path d="m4 19 5-5 3 3 5-6 4 4"/></symbol>
+  <symbol id="approve" viewBox="0 0 24 24"><path d="M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-6 4v-4H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 11l2.5 2.5L16 8"/></symbol>
+  <symbol id="chart" viewBox="0 0 24 24"><path d="M4 20V10m5 10V4m6 16v-7m5 7V7"/></symbol>
+  <symbol id="chat" viewBox="0 0 24 24"><path d="M3 19v-4.4a8 8 0 1 1 4 3.3ZM14 20a6.4 6.4 0 0 0 4-.1l3.5 1.4-.5-4a6 6 0 0 0 0-6"/><path d="M6.5 10h.1m3.4 0h.1m3.5 0h.1" stroke-width="2.3"/></symbol>
+  <symbol id="code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5M17 7l5 5-5 5M14 4l-4 16"/></symbol>
+  <symbol id="qr" viewBox="0 0 24 24"><rect x="3" y="3" width="6.5" height="6.5" rx=".9"/><rect x="14.5" y="3" width="6.5" height="6.5" rx=".9"/><rect x="3" y="14.5" width="6.5" height="6.5" rx=".9"/><path d="M14 14h3v3h4v4m-7-3v3h3m4-8v.8"/></symbol>
+  <symbol id="connect" viewBox="0 0 24 24"><path d="m10 13.9 4-4M8.2 11.2 5.4 14a4 4 0 1 0 5.6 5.6l2.8-2.8m2-4 2.8-2.8A4 4 0 1 0 13 4.4L10.2 7"/></symbol>
+  <symbol id="pen" viewBox="0 0 24 24"><path d="m4 15 12-12a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1Zm10-10 5 5M4 15l5 5"/></symbol>
+  <symbol id="timer" viewBox="0 0 24 24"><circle cx="12" cy="12.5" r="9.5"/><path d="M12 7v6l4.2 2.5M3 3l2-1m16 1-2-1"/></symbol>
+  <symbol id="spark" viewBox="0 0 34 36"><path fill="currentColor" d="M17 0C19.3 13.5 21.1 15.8 34 18 21.1 20.3 19.3 22.5 17 36 14.8 22.5 12.9 20.3 0 18 12.9 15.8 14.8 13.5 17 0"/></symbol>
+  <!-- Ilustrasi orisinal untuk kalender kedai kopi -->
+  <linearGradient id="wood" x2=".7" y2="1"><stop stop-color="#b46d38"/><stop offset=".53" stop-color="#f4c28a"/><stop offset="1" stop-color="#c88047"/></linearGradient>
+  <radialGradient id="latte"><stop stop-color="#d18541"/><stop offset=".78" stop-color="#b95d1a"/><stop offset=".9" stop-color="#dd9b54"/><stop offset=".98" stop-color="#8e3f16"/></radialGradient>
+  <linearGradient id="porcelain" x2=".8" y2="1"><stop stop-color="#fff"/><stop offset=".58" stop-color="#fff9ea"/><stop offset="1" stop-color="#c3a686"/></linearGradient>
+  <symbol id="latte-art" viewBox="0 0 200 156">
+    <rect width="200" height="156" fill="url(#wood)"/>
+    <path fill="#512609" opacity=".23" d="M-10 62 134-10H38L-8 13Zm78 94L210 75V47L15 156Z"/>
+    <g transform="rotate(-23 103 79)">
+      <ellipse cx="96" cy="90" rx="73" ry="65" fill="#70350d" opacity=".42"/>
+      <ellipse cx="102" cy="80" rx="73" ry="66" fill="url(#porcelain)" stroke="#fff9ec" stroke-width="2.6"/>
+      <ellipse cx="102" cy="80" rx="63" ry="57" fill="none" stroke="#b99a74" opacity=".38"/>
+      <ellipse cx="102" cy="84" rx="52" ry="48" fill="#785639" opacity=".47"/>
+      <path d="M146 64q34-3 31 12-1 16-31 14" fill="none" stroke="#cbb798" stroke-width="12"/>
+      <path d="M146 61q34-3 31 12-1 16-31 14" fill="none" stroke="#fffdfa" stroke-width="10"/>
+      <ellipse cx="102" cy="73" rx="52" ry="49" fill="url(#porcelain)"/>
+      <ellipse cx="102" cy="70" rx="47" ry="43.5" fill="url(#latte)" stroke="#fff" stroke-width="3"/>
+      <g fill="#fff6de">
+        <path d="M102 65c-34-14-11-31 0-18 12-13 33 4 0 18M102 69q-22-6-25-17-8 16 25 24 33-8 25-24-3 11-25 17M102 80Q76 75 71 61q-4 19 31 26 35-7 31-26-5 14-31 19M102 90Q80 88 71 74c1 12 14 20 31 24 17-4 30-12 31-24q-9 14-31 16"/>
+        <path d="M102 49q5 21 2 50l-2 5-2-5q-2-31 2-50"/>
+      </g>
+      <path d="M74 47q-24 28 4 48m45 0q31-28 5-52" fill="none" stroke="#fff3c9" stroke-width="1.6" opacity=".7"/>
+    </g>
+    <g fill="#315335"><path d="M5-6Q49 9 25 51 1 32 5-6M18 5Q47-8 69 9 29 26 18 5M-5 30Q22 38 10 76-9 66-5 30"/><path d="M208 104q-33 17-26 57 28-15 26-57" fill="#5d743b"/></g>
+  </symbol>
+  <linearGradient id="green-bg" x2="1" y2=".75"><stop stop-color="#32674c"/><stop offset=".4" stop-color="#a7c275"/><stop offset="1" stop-color="#e2e99c"/></linearGradient>
+  <linearGradient id="matcha" x2="0" y2="1"><stop stop-color="#416d27"/><stop offset=".35" stop-color="#8db347"/><stop offset=".63" stop-color="#cfdf80"/><stop offset=".83" stop-color="#fff9df"/><stop offset="1" stop-color="#dbd8b4"/></linearGradient>
+  <linearGradient id="glass" x2="1" y2=".08"><stop stop-color="#263429" stop-opacity=".54"/><stop offset=".09" stop-color="#fff" stop-opacity=".67"/><stop offset=".21" stop-color="white" stop-opacity=".05"/><stop offset=".65" stop-color="white" stop-opacity=".13"/><stop offset=".9" stop-color="#112219" stop-opacity=".27"/><stop offset="1" stop-color="white" stop-opacity=".85"/></linearGradient>
+  <path id="leaf" d="M0 0Q21-50 83-33 54 10 0 0Z"/>
+  <symbol id="matcha-art" viewBox="0 0 200 156">
+    <rect width="200" height="156" fill="url(#green-bg)"/>
+    <g fill="#184835"><use href="#leaf" transform="translate(-18 38) rotate(18)"/><use href="#leaf" transform="translate(-3 50) rotate(-23)"/><use href="#leaf" transform="translate(204 3) rotate(153) scale(1.1)"/></g>
+    <path fill="#dedb94" d="m0 128 200-44v72H0Z"/>
+    <ellipse cx="120" cy="138" rx="58" ry="9" fill="#535831" opacity=".43"/>
+    <path d="m58 33 11 99q2 14 62 1l11-100Z" fill="#fcfbce" stroke="#fdfbd8" stroke-width="3"/>
+    <path d="m60 35 11 95q25 9 58 0l11-95" fill="url(#matcha)"/>
+    <path fill="#3c6c25" opacity=".45" d="M64 48q11 42 23 21t30 10 22-33l-3 34q-10 22-25 3T87 94 67 62Z"/>
+    <path d="M58 33 69 132q28 13 62 1l11-100Z" fill="url(#glass)"/>
+    <ellipse cx="100" cy="34" rx="42" ry="11" fill="#719a40" stroke="#fbffda" stroke-width="2"/>
+    <g fill="#bfd57b" stroke="#dee9ac" stroke-width="2"><rect x="73" y="24" width="15" height="13" rx="3" transform="rotate(15 80 30)"/><rect x="97" y="23" width="18" height="12" rx="3" transform="rotate(-9 100 30)"/><rect x="114" y="30" width="16" height="8" rx="3"/></g>
+    <path d="m111 31 16-36" stroke="#fcf3c9" stroke-width="6"/>
+    <path d="m68 48 7 69m56-68-3 35" stroke="white" stroke-width="3.5" stroke-linecap="round" opacity=".52"/>
+    <g fill="#334b25"><use href="#leaf" transform="translate(-7 160) rotate(-10) scale(.85)"/><use href="#leaf" transform="translate(152 158) rotate(-20) scale(.94)"/></g>
+  </symbol>
+  <symbol id="question-art" viewBox="0 0 200 156">
+    <rect width="200" height="156" fill="#efe5ff"/><path d="M-2 130Q43 93 96 144t107-12v32H0" fill="#cbb2fb"/>
+    <g transform="rotate(-7 100 75)">
+      <path d="M41 20h115q23 0 23 22v52q0 23-23 23h-27l-35 23 2-23H41q-21 0-21-23V42q0-22 21-22" fill="#9262c9"/>
+      <path d="M41 15h115q21 0 21 22v52q0 23-21 23h-29l-34 21 2-21H41q-23 0-23-23V37q0-22 23-22" fill="#fffcf6" stroke="#44316a" stroke-width="3.2"/>
+      <g fill="#412865" text-anchor="middle" font-size="22" font-weight="850" letter-spacing="-1"><text x="97" y="51">Tim kopi</text><text x="97" y="75">atau</text><text x="97" y="99" fill="#6c42ab">matcha?</text></g>
+    </g>
+    <use href="#spark" x="151" y="85" width="35" height="38" color="#f39d0c"/><use href="#spark" x="6" y="12" width="26" height="28" color="#9960e1"/>
+  </symbol>
+  <linearGradient id="pink-bg" x2=".4" y2="1"><stop stop-color="#f68c8b"/><stop offset="1" stop-color="#ffd8ce"/></linearGradient>
+  <linearGradient id="soda" x2="0" y2="1"><stop stop-color="#f76c0d"/><stop offset=".4" stop-color="#ffbd39"/><stop offset=".78" stop-color="#ff6126"/><stop offset="1" stop-color="#df2e18"/></linearGradient>
+  <symbol id="soda-art" viewBox="0 0 200 156">
+    <rect width="200" height="156" fill="url(#pink-bg)"/>
+    <path d="M25-4h74L0 108V20Zm94 0h60L39 156H0v-27Z" fill="#ffead9" opacity=".39"/>
+    <ellipse cx="120" cy="140" rx="66" ry="10" fill="#cd5554" opacity=".55"/>
+    <g transform="rotate(9 105 82)">
+      <path d="m63 28 9 105q29 11 60 0l8-105Z" fill="url(#soda)" stroke="#fff6db" stroke-width="3"/>
+      <path d="m63 28 9 105q29 11 60 0l8-105Z" fill="url(#glass)"/>
+      <ellipse cx="101.5" cy="31" rx="38" ry="10" fill="#fb8313" stroke="#fff4cf" stroke-width="2"/>
+      <path d="m89 30-14-35" stroke="#e23c58" stroke-width="6"/>
+      <g fill="#fffaca" opacity=".58"><rect x="73" y="24" width="18" height="13" rx="4"/><rect x="97" y="25" width="14" height="14" rx="4" transform="rotate(20 100 28)"/><rect x="108" y="50" width="21" height="20" rx="4" transform="rotate(16 118 60)"/><rect x="88" y="76" width="20" height="18" rx="4" transform="rotate(-12 97 85)"/></g>
+      <circle cx="136" cy="30" r="26" fill="#fff0a7" stroke="#f48909" stroke-width="3"/>
+      <circle cx="136" cy="30" r="19" fill="#ffac22"/>
+      <path d="M136 10v40m-20-20h40m-34-14 28 28m0-28-28 28" stroke="#fff0a7" stroke-width="2.5"/>
+      <path d="M73 44l6 75m48-57-4 62" stroke="white" stroke-width="4" opacity=".55"/>
+    </g>
+    <path d="M0 140q28-39 71 2l-13 25H0" fill="#ff9a13"/><use href="#leaf" transform="translate(37 142) rotate(-94) scale(.7)" fill="#2b744c"/>
+  </symbol>
+  <symbol id="offer-art" viewBox="0 0 200 156">
+    <rect width="200" height="156" fill="#ffca35"/>
+    <path fill="#ff9c1e" d="M0 0h37l63 78L0 33Zm119 0h52l-71 78ZM0 98l100-20L0 143Zm77 58 23-78 23 78Zm123-38L100 78l100-5Z"/>
+    <g transform="rotate(-7 100 78)" text-anchor="middle" font-weight="900" letter-spacing="-1.5">
+      <rect x="33" y="32" rx="10" width="133" height="43" fill="#fff5da"/>
+      <text x="100" y="65" font-size="36" fill="#c52d27">BELI 1</text>
+      <rect x="16" y="72" width="168" height="46" rx="10" fill="#bd2124"/>
+      <text x="100" y="105" font-size="32" fill="#fff5da">GRATIS 1</text>
+    </g>
+    <use href="#spark" x="148" y="6" width="37" height="40" color="#fff"/><use href="#spark" x="11" y="110" width="30" height="35" color="#fff"/>
+  </symbol>
+  <symbol id="cafe-art" viewBox="0 0 200 156">
+    <rect width="200" height="156" fill="#a3d8ec"/><path d="M2 50 133 7l67 25v124H2" fill="#eed5a4"/>
+    <path d="M133 7l67 25v124h-67" fill="#c88155"/>
+    <path d="M17 84h100v72H17z" fill="#273d45"/><path d="M44 84v72m36 0V84" stroke="#a16646" stroke-width="5"/>
+    <path d="M12 54h110l13 35H-1Z" fill="#fff8d9"/>
+    <path d="M15 54h14L18 89H0Zm29 0h14l-4 35H36Zm29 0h14l3 35H72Zm29 0h14l10 35h-18Z" fill="#da5a39"/>
+    <text x="72" y="48" transform="rotate(-8 68 46)" text-anchor="middle" fill="#834027" font-weight="850" font-size="18" letter-spacing="3">KOPI</text>
+    <g fill="#426338"><circle cx="190" cy="62" r="32"/><circle cx="145" cy="123" r="29"/><circle cx="19" cy="150" r="39"/></g>
+    <g fill="#79984d"><circle cx="176" cy="142" r="31"/><circle cx="8" cy="108" r="23"/><circle cx="198" cy="12" r="39"/></g>
+    <path d="M184 156V78l-22-23m22 32 20-24" stroke="#75422b" stroke-width="5" fill="none"/>
+  </symbol>
+  <symbol id="note-art" viewBox="0 0 200 156">
+    <rect width="200" height="156" fill="#dce8ff"/><g transform="rotate(-9 100 78)"><rect x="48" y="22" width="104" height="114" rx="10" fill="white"/><rect x="78" y="15" width="44" height="16" rx="3" fill="#fa82a4"/><path d="M67 57h66m-66 16h66m-66 16h39" stroke="#354e86" stroke-linecap="round" stroke-width="6"/></g>
+    <circle cx="147" cy="113" r="26" fill="#2f9878"/><path d="m135 113 8 8 16-16" stroke="white" stroke-width="6" fill="none"/>
+  </symbol>
+</defs>
+</svg>
+<a class="skip" href="#utama">Lewati navigasi</a>
+<div class="notice">
+  <svg class="icon" aria-hidden="true" focusable="false"><use href="#announce"></use></svg>
+  <span>Harga peluncuran mulai <strong>Rp9.900/bulan</strong><span class="notice-extra"> · Bayar via <strong>QRIS</strong></span> <a href="#harga" class="text-link">Lihat harga</a></span>
+</div>
+<header>
+  <nav class="nav-shell container" aria-label="Navigasi utama">
+    <a class="brand" href="#atas" aria-label="BeresKonten, kembali ke atas"><svg aria-hidden="true"><use href="#brand"></use></svg>BeresKonten</a>
+    <ul class="nav-links" id="menu-utama">
+      <li><a href="#fitur">Fitur</a></li>
+      <li><a href="#cara-kerja">Cara kerja</a></li>
+      <li><a href="#tipe-akun">Tipe akun</a></li>
+      <li><a href="#harga">Harga</a></li>
+      <li><a href="#faq">FAQ</a></li>
+      <li><a href="/docs">Docs</a></li>
+      <li class="mobile-login"><a href="/login">Masuk</a></li>
+    </ul>
+    <div class="nav-actions">
+      <a class="login" href="/login">Masuk</a>
+      <a class="btn navy" href="/dashboard">Buka dashboard</a>
+      <button class="menu-trigger" type="button" aria-label="Buka menu" aria-controls="menu-utama" aria-expanded="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#menu"></use></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#close"></use></svg></button>
+    </div>
+  </nav>
+</header>
+<main id="utama">
+  <section class="hero center" aria-labelledby="headline">
+    <div class="hero-intro">
+      <div class="orbit" aria-hidden="true">
+        <svg class="flight flight-left" viewBox="0 0 300 350" fill="none">
+          <path d="M-96 236C-13 255 90 224 84 169C80 132 25 144 51 177C87 224 182 152 151 53" stroke="#c3bfd6" stroke-width="1.65" stroke-dasharray="5 7" stroke-linecap="round"/>
+          <use href="#spark" x="240" y="40" width="22" height="25" color="#ffc442"/>
+          <use href="#spark" x="100" y="274" width="32" height="34" color="#f17ca6"/>
+          <use href="#spark" x="131" y="267" width="13" height="15" color="#faaac5"/>
+        </svg>
+        <svg class="flight flight-right" viewBox="0 0 300 350" fill="none">
+          <path d="M92 271C143 225 286 213 259 161C241 126 188 174 266 191C312 201 377 152 385 109" stroke="#bdbfd7" stroke-width="1.65" stroke-dasharray="5 7" stroke-linecap="round"/>
+          <use href="#spark" x="230" y="43" width="31" height="32" color="#f58cb3"/>
+          <use href="#spark" x="257" y="27" width="15" height="16" color="#f99bbd"/>
+          <use href="#spark" x="44" y="230" width="25" height="28" color="#ffbb35"/>
+        </svg>
+        <div class="platform p-ig"><svg class="network" aria-hidden="true" focusable="false"><use href="#ig"></use></svg></div>
+        <div class="platform p-tt"><svg class="network" aria-hidden="true" focusable="false"><use href="#tt"></use></svg></div>
+        <div class="platform p-th"><svg class="network" aria-hidden="true" focusable="false"><use href="#th"></use></svg></div>
+        <div class="platform p-fb"><svg class="network" aria-hidden="true" focusable="false"><use href="#fb"></use></svg></div>
+      </div>
+      <div class="hero-title">
+        <h1 id="headline">Konten tayang, <span>urusan beres.</span></h1>
+        <svg class="rays" viewBox="0 0 56 56" fill="none" aria-hidden="true">
+          <path d="M7 27C9 19 13 9 16 4M20 36Q33 22 43 18M29 49Q39 45 51 45" stroke="#ec4380" stroke-width="5.2" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <p class="hero-copy">Jadwalkan konten dan pantau performa TikTok, Instagram, Threads, dan Facebook Fanspage dari satu dashboard.</p>
+      <div class="hero-actions">
+        <a href="/dashboard" class="btn primary"><svg class="icon" aria-hidden="true" focusable="false"><use href="#grid"></use></svg> Buka dashboard</a>
+        <a href="#cara-kerja" class="btn secondary"><svg class="icon" aria-hidden="true" focusable="false"><use href="#play"></use></svg> Lihat cara kerja</a>
+      </div>
+      <div class="hero-note"><span><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Mulai gratis</span><span><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Tanpa kartu kredit</span></div>
+    </div>
+
+    <section class="demo-shell" id="kalender" aria-labelledby="demo-name" aria-describedby="demo-explain">
+      <div class="demo">
+        <div class="demo-head">
+          <div class="demo-title"><svg class="icon" aria-hidden="true" focusable="false"><use href="#cal"></use></svg><h2 id="demo-name">Kalender konten</h2></div>
+          <div class="week-nav">
+            <button type="button" id="back" aria-label="Pekan sebelumnya"><svg class="icon" aria-hidden="true" focusable="false"><use href="#prev"></use></svg></button>
+            <span class="week-label" id="date-range" aria-live="polite">4 – 10 Jan 2027</span>
+            <button type="button" id="forward" aria-label="Pekan berikutnya"><svg class="icon" aria-hidden="true" focusable="false"><use href="#next"></use></svg></button>
+          </div>
+          <div class="demo-actions">
+            <div class="select-wrap">
+              <svg class="icon" aria-hidden="true" focusable="false"><use href="#filter"></use></svg>
+              <select id="platform" aria-label="Tampilkan konten menurut platform">
+                <option value="all">Semua platform</option>
+                <option value="ig">Instagram</option>
+                <option value="tt">TikTok</option>
+                <option value="th">Threads</option>
+                <option value="fb" aria-label="Facebook Fanspage">Facebook Fanspage</option>
+              </select>
+              <svg class="icon" aria-hidden="true" focusable="false"><use href="#down"></use></svg>
+            </div>
+            <button id="add" class="btn primary demo-create" type="button" aria-haspopup="dialog"><svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"></use></svg> Buat konten</button>
+          </div>
+        </div>
+        <div id="week" class="week" role="group" aria-label="Jadwal contoh selama satu pekan"></div>
+        <div class="demo-foot" id="demo-explain">
+          <span class="demo-tag"><svg class="icon" aria-hidden="true" focusable="false"><use href="#cursor"></use></svg> <strong>Demo interaktif</strong> <span>Ketuk unggahan untuk melihat detail.</span></span>
+          <span id="post-count" aria-live="polite" aria-atomic="true"></span>
+        </div>
+        <noscript><p>Aktifkan JavaScript untuk mencoba kalender dan membandingkan harga tahunan.</p></noscript>
+      </div>
+    </section>
+  </section>
+  <dialog aria-labelledby="dialog-title" aria-describedby="demo-note" id="post-dialog">
+    <div class="dialog-title">
+      <h2 id="dialog-title">Buat konten contoh</h2>
+      <button type="button" class="close" aria-label="Tutup dialog"><svg class="icon" aria-hidden="true" focusable="false"><use href="#close"></use></svg></button>
+    </div>
+    <p class="dialog-note" id="demo-note">Ini simulasi. Konten tidak akan diterbitkan dan akan hilang saat halaman dimuat ulang.</p>
+    <div id="post-detail" hidden></div>
+    <form id="post-form">
+      <label>Platform
+        <select name="network">
+          <option value="ig">Instagram</option><option value="tt">TikTok</option>
+          <option value="th">Threads</option><option value="fb">Facebook Fanspage</option>
+        </select>
+      </label>
+      <div class="form-row">
+        <label>Tanggal<select name="day"></select></label>
+        <label>Jam (WIB)<input name="time" type="time" value="10:00" required></label>
+      </div>
+      <label>Teks unggahan<textarea name="caption" placeholder="Tulis ide kontenmu di sini…" maxlength="250" required rows="3"></textarea></label>
+      <button type="submit" class="btn navy">Tambahkan ke kalender</button>
+    </form>
+  </dialog>
+  <section class="section steps container" id="cara-kerja" aria-labelledby="steps-title">
+    <div class="heading center" data-reveal>
+      <p class="eyebrow">Cara kerja</p>
+      <h2 id="steps-title">Dari ide ke jadwal dalam tiga langkah</h2>
+    </div>
+    <ol class="step-grid" data-reveal>
+      <li>
+        <div class="step-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#connect"></use></svg><span>1</span></div>
+        <h3>Hubungkan akun</h3>
+        <p>Pilih akun yang kamu kelola, lalu berikan akses lewat halaman resmi tiap platform.</p>
+      </li>
+      <li>
+        <div class="step-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#pen"></use></svg><span>2</span></div>
+        <h3>Siapkan satu draf</h3>
+        <p>Tambahkan foto atau video. Tulis teks utama, lalu sesuaikan gaya bahasa untuk tiap audiens.</p>
+      </li>
+      <li>
+        <div class="step-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#timer"></use></svg><span>3</span></div>
+        <h3>Tentukan jam tayang</h3>
+        <p>Pilih tanggal dan jam di kalender. Setelah terjadwal, cek status unggahan di tempat yang sama.</p>
+      </li>
+    </ol>
+    <div class="center"><a href="#kalender" class="text-link try-demo">Coba kalender interaktif</a></div>
+  </section>
+
+  <section class="section features" id="fitur" aria-labelledby="features-title">
+    <div class="container">
+      <div class="heading center" data-reveal>
+        <p class="eyebrow">Fitur BeresKonten</p>
+        <h2 id="features-title">Dari draf pertama sampai komentar terbaru</h2>
+        <p>Siapkan materi, minta persetujuan, lalu lihat respons audiens di satu tempat.</p>
+      </div>
+      <div class="feature-grid" data-reveal>
+        <article><span class="tile"><svg class="icon" aria-hidden="true" focusable="false"><use href="#cal"></use></svg></span><h3>Kalender konten</h3>
+          <p>Lihat jadwal sepekan sekaligus. Temukan hari yang masih kosong dan atur jam tayang agar unggahan tidak menumpuk.</p>
+        </article>
+        <article><span class="tile"><svg class="icon" aria-hidden="true" focusable="false"><use href="#copy"></use></svg></span><h3>Satu draf, empat versi</h3>
+          <p>Jadikan cerita di Instagram sebagai pertanyaan singkat di Threads. Teks aslinya tetap tersimpan di draf yang sama.</p>
+        </article>
+        <article><span class="tile"><svg class="icon" aria-hidden="true" focusable="false"><use href="#gallery"></use></svg></span><h3>Pustaka media</h3>
+          <p>Simpan foto produk, video, dan materi promosi. Ambil lagi dari pustaka saat membuat unggahan berikutnya.</p>
+        </article>
+        <article><span class="tile"><svg class="icon" aria-hidden="true" focusable="false"><use href="#approve"></use></svg></span><h3>Persetujuan tim</h3>
+          <p>Kirim draf untuk ditinjau. Rekan satu tim bisa memberi masukan atau menyetujui versi akhir sebelum tayang.</p>
+        </article>
+        <article><span class="tile"><svg class="icon" aria-hidden="true" focusable="false"><use href="#chart"></use></svg></span><h3>Rekap performa</h3>
+          <p>Bandingkan tayangan dan interaksi antarunggahan. Gunakan hasilnya untuk memilih topik yang layak dibahas lagi.</p>
+        </article>
+        <article><span class="tile"><svg class="icon" aria-hidden="true" focusable="false"><use href="#chat"></use></svg></span><h3>Kotak masuk komentar</h3>
+          <p>Baca komentar dari akun yang terhubung dan balas pertanyaan pelanggan selama konteksnya masih segar.</p>
+        </article>
+      </div>
+      <article class="api on-dark" data-reveal id="developer">
+        <div>
+          <p class="eyebrow">Untuk developer</p>
+          <h3>Atur jadwal lewat API</h3>
+          <p>Kirim jadwal dari aplikasi internal lewat REST API. Saat status unggahan berubah, webhook bisa langsung memberi tahu sistemmu.</p>
+          <a class="btn" href="/docs" aria-label="Docs untuk REST API dan webhook"><svg class="icon" aria-hidden="true" focusable="false"><use href="#code"></use></svg> Docs</a>
+        </div>
+        <div class="api-example" aria-label="Ilustrasi data notifikasi webhook">
+          <div class="example-top"><span aria-hidden="true"><i></i><i></i><i></i></span>Contoh webhook</div>
+          <pre><code>{
+  <b>"event"</b>: <em>"post.published"</em>,
+  <b>"platform"</b>: <em>"instagram"</em>,
+  <b>"status"</b>: <em>"published"</em>
+}</code></pre>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section class="section accounts container" id="tipe-akun" aria-labelledby="account-title">
+    <div class="heading center" data-reveal>
+      <p class="eyebrow">Tipe akun</p>
+      <h2 id="account-title">Bagaimana kamu mengelola konten?</h2>
+    </div>
+    <div class="account-grid" data-reveal>
+      <article>
+        <div class="account-art">
+          <svg viewBox="0 0 280 158" aria-hidden="true">
+            <ellipse cx="142" cy="136" rx="79" ry="8" fill="#eab2c9" opacity=".5"/>
+            <g stroke="#1c2c50" stroke-width="3.4" stroke-linejoin="round" transform="rotate(-9 140 86)">
+              <rect x="90" y="38" width="24" height="15" rx="4" fill="#ec4380"/>
+              <path d="M120 50l8-17h41l9 17" fill="#fff"/>
+              <rect x="77" y="47" width="131" height="78" rx="15" fill="#f891b4"/>
+              <path d="M77 74h131v32H77z" fill="#ec4380"/>
+              <circle cx="145" cy="86" r="33" fill="#fff"/><circle cx="145" cy="86" r="24" fill="#1c2c50"/>
+              <circle cx="190" cy="61" r="4" fill="#ffcf56" stroke="none"/>
+              <path d="m138 74 19 12-19 12Z" fill="white" stroke="white" stroke-width="2"/>
+            </g>
+            <use href="#spark" x="40" y="47" width="27" height="29" color="#ec4380"/>
+            <use href="#spark" x="55" y="27" width="15" height="16" color="#ed82ae"/>
+            <use href="#spark" x="211" y="97" width="28" height="32" color="#e99e17"/>
+          </svg>
+        </div>
+        <div class="account-copy">
+          <h3>Creator</h3>
+          <p>Untuk kreator mandiri, afiliator, atau pekerja lepas yang mengelola konten sendiri.</p>
+          <ul class="checks"><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Siapkan jadwal untuk sepekan.</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Sesuaikan teks di setiap akun.</li></ul>
+          <a class="text-link" href="#paket-kreator">Lihat paket Kreator</a>
+        </div>
+      </article>
+      <article>
+        <div class="account-art">
+          <svg viewBox="0 0 280 158" aria-hidden="true">
+            <ellipse cx="141" cy="136" rx="80" ry="8" fill="#e3bc5e" opacity=".32"/>
+            <g stroke="#1c2c50" stroke-width="3.4" stroke-linejoin="round">
+              <rect x="81" y="52" width="118" height="80" rx="5" fill="#fff"/>
+              <rect x="94" y="82" width="43" height="32" rx="4" fill="#addff1"/>
+              <path d="m100 100 13-13m-7 20 17-17" stroke="white" stroke-linecap="round"/>
+              <rect x="152" y="83" width="33" height="49" rx="3" fill="#fea4be"/>
+              <circle cx="161" cy="109" r="2"/>
+              <path d="M72 59 87 28h106l15 31q0 25-27 10-13 11-27 0-14 11-28 0-13 11-27 0-27 15-27-10Z" fill="#fffdf9"/>
+              <path d="M87 28h22L99 59q0 16-14 15-13-1-13-15Zm44 0h18l5 31q0 15-14 15t-14-15Zm40 0h22l15 31q0 15-14 15-13 0-13-15Z" fill="#ffbd34"/>
+            </g>
+            <use href="#spark" x="207" y="17" width="31" height="33" color="#ec4380"/>
+            <use href="#spark" x="43" y="75" width="22" height="23" color="#e99e17"/>
+          </svg>
+        </div>
+        <div class="account-copy">
+          <h3>Bisnis</h3>
+          <p>Untuk pemilik UMKM dan tim agensi yang berbagi tugas dari penulisan sampai publikasi.</p>
+          <ul class="checks"><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Tinjau draf sebelum tayang.</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Pantau komentar pelanggan.</li></ul>
+          <a class="text-link" href="#paket-bisnis">Lihat paket Bisnis</a>
+        </div>
+      </article>
+      <article>
+        <div class="account-art">
+          <svg viewBox="0 0 280 158" aria-hidden="true">
+            <ellipse cx="144" cy="136" rx="84" ry="8" fill="#adbbf4" opacity=".46"/>
+            <g transform="rotate(7 140 80)" stroke="#1c2c50" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="78" y="32" width="138" height="95" rx="10" fill="#89a1fa"/>
+              <rect x="70" y="25" width="138" height="95" rx="10" fill="#fff"/>
+              <path d="M70 48h138"/><path d="M84 36.5h.1m10 0h.1m10 0h.1" stroke="#ec4380" stroke-width="6"/>
+              <path d="m115 70-16 14 16 14m47-28 16 14-16 14" stroke-width="6.4" fill="none"/>
+              <path d="m146 64-14 39" stroke-width="6.4" stroke="#ec4380"/>
+            </g>
+            <use href="#spark" x="216" y="22" width="23" height="26" color="#5e77d9"/>
+            <use href="#spark" x="36" y="85" width="33" height="34" color="#f9ad1f"/>
+          </svg>
+        </div>
+        <div class="account-copy">
+          <h3>Developer</h3>
+          <p>Untuk pengembang yang ingin menjadwalkan konten langsung dari aplikasi buatan sendiri.</p>
+          <ul class="checks"><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Buat jadwal melalui REST API.</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Terima pembaruan via webhook.</li></ul>
+          <a class="text-link" href="/docs" aria-label="Docs untuk akun Developer">Docs</a>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section class="section pricing" id="harga" aria-labelledby="price-title">
+    <div class="container">
+      <div class="heading center" data-reveal>
+        <p class="eyebrow">Harga peluncuran</p>
+        <h2 id="price-title">Mulai gratis, bayar pakai QRIS</h2>
+        <p>Perlu mengelola lebih banyak akun? Pilih paket berbayar tanpa kartu kredit.</p>
+      </div>
+      <div class="payment" data-reveal>
+        <fieldset class="period">
+          <legend class="sr">Periode pembayaran</legend>
+          <label><input class="sr" type="radio" name="periode" value="month" checked><span>Bulanan</span></label>
+          <label><input class="sr" type="radio" name="periode" value="year"><span>Tahunan <small>Hemat 2 bulan</small></span></label>
+        </fieldset>
+      </div>
+      <p class="sr" id="pricing-status" role="status"></p>
+      <div class="plans" data-reveal>
+        <article class="plan" id="paket-gratis" data-price="0">
+          <h3>Gratis</h3>
+          <p class="price"><strong>Rp0</strong> <span>/bulan</span></p>
+          <p class="price-note">Tanpa biaya berlangganan</p>
+          <ul class="checks"><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> 1 akun media sosial</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> 10 unggahan per bulan</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Kalender konten</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Pustaka media</li></ul>
+          <a class="btn secondary" href="/dashboard">Mulai gratis</a>
+        </article>
+        <article class="plan featured" id="paket-kreator" data-price="9900">
+          <h3>Kreator</h3>
+          <p class="price"><strong>Rp9.900</strong> <span>/bulan</span></p>
+          <p class="price-note">Dibayar setiap bulan</p>
+          <ul class="checks"><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> 4 akun media sosial</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> 100 unggahan per bulan</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Semua fitur Gratis</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Versi per platform</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Rekap performa</li></ul>
+          <a class="btn primary" href="/dashboard" aria-label="Pilih paket Kreator di dashboard">Pilih Kreator</a>
+        </article>
+        <article class="plan" id="paket-bisnis" data-price="19900">
+          <h3>Bisnis</h3>
+          <p class="price"><strong>Rp19.900</strong> <span>/bulan</span></p>
+          <p class="price-note">Dibayar setiap bulan</p>
+          <ul class="checks"><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> 8 akun media sosial</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> 300 unggahan per bulan</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Semua fitur Kreator</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Persetujuan tim</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Kotak masuk komentar</li></ul>
+          <a class="btn secondary" href="/dashboard" aria-label="Pilih paket Bisnis di dashboard">Pilih Bisnis</a>
+        </article>
+        <article class="plan" id="paket-developer" data-price="29900">
+          <h3>Developer</h3>
+          <p class="price"><strong>Rp29.900</strong> <span>/bulan</span></p>
+          <p class="price-note">Dibayar setiap bulan</p>
+          <ul class="checks"><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> 12 akun media sosial</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> 500 unggahan per bulan</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Semua fitur Bisnis</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Akses REST API</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Notifikasi webhook</li></ul>
+          <a class="btn secondary" href="/dashboard" aria-label="Pilih paket Developer di dashboard">Pilih Developer</a>
+        </article>
+      </div>
+      <div class="price-bottom center">
+        <strong><svg class="icon" aria-hidden="true" focusable="false"><use href="#qr"></use></svg> Bayar via QRIS</strong>
+        <p>Harga dan kuota di atas adalah target peluncuran. Cek rincian akhir di dashboard sebelum membayar.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section faq container" id="faq" aria-labelledby="faq-title">
+    <div class="heading" data-reveal>
+      <p class="eyebrow">FAQ</p>
+      <h2 id="faq-title">Pertanyaan yang sering muncul</h2>
+      <p>Seputar akun, jadwal, dan pembayaran.</p>
+    </div>
+    <div class="faq-list" data-reveal>
+      <details name="tanya">
+        <summary>Apakah saya bisa mencoba tanpa kartu kredit?<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"></use></svg></summary>
+        <p>Bisa. Paket Gratis mencakup satu akun media sosial dan hingga 10 unggahan per bulan. Kamu baru perlu membayar kalau memilih paket berbayar.</p>
+      </details>
+      <details name="tanya">
+        <summary>Akun apa saja yang bisa dihubungkan?<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"></use></svg></summary>
+        <p>BeresKonten berfokus pada TikTok, Instagram, Threads, dan Facebook Fanspage. Untuk Facebook, hubungkan halaman yang kamu kelola. Fitur yang tersedia mengikuti izin masing-masing platform.</p>
+      </details>
+      <details name="tanya">
+        <summary>Bisakah satu draf punya teks yang berbeda?<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"></use></svg></summary>
+        <p>Bisa, mulai dari paket Kreator. Tulis satu versi dasar, lalu buka tab akun tujuan untuk mengubah teksnya. Perubahan itu hanya berlaku di akun yang kamu pilih.</p>
+      </details>
+      <details name="tanya">
+        <summary>Bagaimana kuota unggahan dihitung?<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"></use></svg></summary>
+        <p>Satu unggahan ke satu akun memakai satu jatah. Kalau satu draf dikirim ke Instagram dan Threads, kuotamu berkurang dua. Batas unggahan tetap dihitung per bulan meski kamu membayar tahunan.</p>
+      </details>
+      <details name="tanya">
+        <summary>Bagaimana cara membayar lewat QRIS?<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"></use></svg></summary>
+        <p>Pilih paket dan periode di dashboard. Periksa totalnya, lalu pindai kode QRIS dengan aplikasi bank atau dompet digital yang mendukung QRIS. Konfirmasi pembayaran di aplikasi tersebut.</p>
+      </details>
+      <details name="tanya">
+        <summary>Berapa penghematan jika memilih paket tahunan?<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"></use></svg></summary>
+        <p>Kamu membayar biaya 10 bulan sekaligus untuk pemakaian 12 bulan. Contohnya, paket Kreator menjadi Rp99.000 per tahun. Dengan tarif bulanan, total 12 bulan adalah Rp118.800.</p>
+      </details>
+      <details name="tanya">
+        <summary>Di mana saya bisa mempelajari API dan webhook?<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"></use></svg></summary>
+        <p>Buka <a class="text-link" href="/docs">Docs</a> untuk melihat cara mengirim jadwal dari aplikasimu dan menerima perubahan status unggahan. Akses integrasi tersedia di paket Developer.</p>
+      </details>
+    </div>
+  </section>
+
+  <section class="final-cta container center on-dark" aria-labelledby="cta-title" data-reveal>
+    <svg class="send-art" viewBox="0 0 300 240" fill="none" aria-hidden="true">
+      <path d="M-20 126q62 105 123 65c41-26-24-74-26-30s71 45 101-33" stroke="#fe9abd" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="6 9"/>
+      <g stroke="white" stroke-linejoin="round" stroke-width="3.5">
+        <path d="m115 82 136-52-30 112-47-32-27 18-3-33Z" fill="#fb80ab"/>
+        <path d="m145 95 106-65-83 78-21 20Z" fill="#d72664"/>
+        <path d="m168 108 15 9-36 11Z" fill="#ec4380"/>
+      </g>
+      <use href="#spark" x="74" y="42" width="24" height="27" color="#ffc33e"/>
+    </svg>
+    <svg class="cta-stars" viewBox="0 0 200 160" aria-hidden="true">
+      <use href="#spark" x="52" y="69" width="63" height="67" color="#ffd26a"/>
+      <use href="#spark" x="122" y="31" width="37" height="41" color="#f882ae"/>
+      <use href="#spark" x="67" y="9" width="24" height="27" color="white"/>
+    </svg>
+    <h2 id="cta-title">Sudah punya ide untuk besok?</h2>
+    <p>Masukkan ke kalender sekarang. Mulai gratis tanpa kartu kredit.</p>
+    <a class="btn" href="/dashboard"><svg class="icon" aria-hidden="true" focusable="false"><use href="#grid"></use></svg> Buka dashboard</a>
+  </section>
+</main>
+
+<footer class="container">
+  <div class="foot-grid">
+    <div class="foot-brand">
+      <a class="brand" href="#atas" aria-label="BeresKonten, kembali ke atas"><svg aria-hidden="true"><use href="#brand"></use></svg>BeresKonten</a>
+      <p>Konten tayang, urusan beres.</p>
+      <div aria-label="Platform yang didukung" role="group" class="socials">
+        <span role="img" aria-label="TikTok"><svg class="network" aria-hidden="true" focusable="false"><use href="#tt"></use></svg></span><span role="img" aria-label="Instagram"><svg class="network" aria-hidden="true" focusable="false"><use href="#ig"></use></svg></span>
+        <span role="img" aria-label="Threads"><svg class="network" aria-hidden="true" focusable="false"><use href="#th"></use></svg></span><span role="img" aria-label="Facebook Fanspage"><svg class="network" aria-hidden="true" focusable="false"><use href="#fb"></use></svg></span>
+      </div>
+    </div>
+    <nav aria-label="Produk"><h2>Produk</h2>
+      <ul><li><a href="#fitur">Fitur</a></li><li><a href="#cara-kerja">Cara kerja</a></li>
+      <li><a href="#tipe-akun">Tipe akun</a></li><li><a href="#harga">Harga</a></li></ul>
+    </nav>
+    <nav aria-label="Bantuan"><h2>Panduan</h2>
+      <ul><li><a href="#kalender">Demo kalender</a></li><li><a href="#faq">FAQ</a></li>
+      <li><a href="#developer">API &amp; webhook</a></li><li><a href="/docs">Docs</a></li></ul>
+    </nav>
+    <nav aria-label="Akun"><h2>Akun</h2>
+      <ul><li><a href="/login">Masuk</a></li><li><a href="/dashboard">Buka dashboard</a></li></ul>
+    </nav>
+  </div>
+  <div class="copyright"><span>© <span id="year">2026</span> BeresKonten</span><a href="#atas">Kembali ke atas</a></div>
+</footer>
+<script>
+(() => {
+  'use strict';
+  const $ = selector => document.querySelector(selector);
+  const $$ = selector => Array.from(document.querySelectorAll(selector));
+  const mobile = window.matchMedia('(max-width: 62rem)');
+  const toggle = $('.menu-trigger');
+  const menu = $('#menu-utama');
+  function setMenu(open, focusFirst = false) {
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.setAttribute('aria-label', open ? 'Tutup menu' : 'Buka menu');
+    menu.classList.toggle('open', open);
+    if (open && focusFirst) menu.querySelector('a').focus({preventScroll:true});
+  }
+  toggle.addEventListener('click', () => setMenu(toggle.getAttribute('aria-expanded') !== 'true', true));
+  document.addEventListener('click', event => {
+    if (!toggle.contains(event.target) && (!menu.contains(event.target) || event.target.closest('a'))) setMenu(false);
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && menu.classList.contains('open')) {
+      setMenu(false);
+      toggle.focus({preventScroll:true});
+    }
+  });
+  document.addEventListener('focusin', event => {
+    if (!event.target.closest('.nav-shell')) setMenu(false);
+  });
+  mobile.addEventListener('change', () => setMenu(false));
+
+  // Kalender contoh. Data yang ditambahkan hanya hidup di memori tab ini.
+  const networks = {ig:'Instagram', tt:'TikTok', th:'Threads', fb:'Facebook Fanspage'};
+  const days = ['Sen','Sel','Rab','Kam','Jum','Sab','Min'];
+  const longDays = ['Senin','Selasa','Rabu','Kamis','Jumat','Sabtu','Minggu'];
+  const months = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
+  const samples = [
+    ['ig','08:00','latte','Seni di atas kopi','Sebelum kedai buka, barista kami sudah latihan bikin pola daun. Mau coba pola apa besok?'],
+    ['tt','10:30','matcha','Racik es matcha','Tiga puluh detik dari bubuk teh sampai jadi segelas es matcha. Bagian favorit kami waktu susunya dituang!'],
+    ['th','12:00','question','Kopi atau matcha?','Tim kopi atau matcha? Ceritakan minuman yang menemani jam makan siangmu.'],
+    ['ig','15:30','soda','Soda jeruk segar','Ada yang baru untuk siang yang panas. Perasan jeruk, soda, dan sedikit daun mint.'],
+    ['fb','11:00','offer','Jumat berdua','Ajak temanmu ke kedai Jumat ini. Beli satu kopi susu, dapat satu lagi selama persediaan masih ada.'],
+    ['tt','09:00','cafe','Sudut kedai','Pagi di kedai, sebelum kursi-kursi depan terisi. Kalau ke sini, kamu suka duduk di mana?']
+  ];
+  const week = $('#week');
+  const filter = $('#platform');
+  const narrowCalendar = window.matchMedia('(max-width: 44rem)');
+  function fitFilter() {
+    filter.options[0].textContent = narrowCalendar.matches ? 'Semua' : 'Semua platform';
+    filter.querySelector('[value="fb"]').textContent = narrowCalendar.matches ? 'Fanspage' : networks.fb;
+  }
+  fitFilter();
+  narrowCalendar.addEventListener('change',fitFilter);
+  const dialog = $('#post-dialog');
+  const form = $('#post-form');
+  const detail = $('#post-detail');
+  const fields = form.elements;
+  const additions = new Map();
+  const svg = (id, cls = 'icon') => '<svg class="' + cls + '" aria-hidden="true" focusable="false"><use href="#' + id + '"></use></svg>';
+  const thumb = art => '<span class="thumb">' + svg(art + '-art','art') + '</span>';
+  const formatTime = time => time.replace(':','.');
+  const meta = item => '<span class="post-meta">' + svg(item.network,'network') + formatTime(item.time) + '</span>';
+  let offset = 0;
+  let entries = [];
+  let savedId = 0;
+  function dateAt(i) {return new Date(2027,0,4 + offset*7 + i,12);}
+  function dateText(d) {return d.getDate() + ' ' + months[d.getMonth()];}
+  function rangeText() {
+    const a = dateAt(0), b = dateAt(6);
+    const start = a.getMonth() === b.getMonth() ? a.getDate() : dateText(a);
+    return start + (a.getFullYear() !== b.getFullYear() ? ' ' + a.getFullYear() : '') + ' – ' + dateText(b) + ' ' + b.getFullYear();
+  }
+  function weekItems() {
+    const result = samples.map(([network,time,art,title,caption], n) => {
+      const day = (n + (offset % 7) + 7) % 7;
+      return {day,network,time,art,title,caption,done:offset < 0 || (offset === 0 && day < 2)};
+    });
+    return result.concat(additions.get(offset) || []).sort((a,b) => a.time.localeCompare(b.time))
+      .filter(item => filter.value === 'all' || item.network === filter.value);
+  }
+  function buildDay(day) {
+    const container = document.createElement('div');
+    container.className = 'day' + (offset === 0 && day === 2 ? ' today' : '');
+    const date = dateAt(day);
+    const dateName = longDays[day] + ', ' + dateText(date);
+    container.innerHTML = '<h3 class="date"><span>' + days[day] + '</span> <b>' + date.getDate() + '</b></h3><div class="events"></div>';
+    const events = container.lastElementChild;
+    entries.forEach((item,index) => {
+      if (item.day !== day) return;
+      const status = item.done ? 'Tayang' : (item.userId ? 'Simulasi' : 'Terjadwal');
+      const post = document.createElement('button');
+      post.className = 'post';
+      post.type = 'button';
+      post.dataset.index = index;
+      if (item.userId) post.dataset.saved = item.userId;
+      post.setAttribute('aria-haspopup','dialog');
+      post.setAttribute('aria-label',[item.title,networks[item.network],dateName,formatTime(item.time) + ' WIB',status].join(', '));
+      post.innerHTML = '<span class="post-top">' + meta(item) + svg('dots') + '</span>' + thumb(item.art) +
+        '<span class="post-name"></span><span class="status' + (item.done ? ' done' : '') + '">' + status + '</span>';
+      post.querySelector('.post-name').textContent = item.title;
+      events.append(post);
+    });
+    if (!events.childElementCount) {
+      const create = document.createElement('button');
+      create.type = 'button';
+      create.className = 'empty';
+      create.dataset.day = day;
+      create.setAttribute('aria-label','Tambahkan konten contoh untuk ' + dateName);
+      create.setAttribute('aria-haspopup','dialog');
+      create.innerHTML = svg('plus');
+      events.append(create);
+    }
+    return container;
+  }
+  function renderWeek() {
+    entries = weekItems();
+    $('#date-range').textContent = rangeText();
+    week.replaceChildren(...days.map((_,day) => buildDay(day)));
+    $('#post-count').textContent = entries.length + ' unggahan · WIB';
+  }
+  function showForm(day = 6) {
+    form.reset();
+    fields.caption.setCustomValidity('');
+    fields.network.value = filter.value === 'all' ? 'ig' : filter.value;
+    fields.day.replaceChildren(...days.map((name,i) => new Option(name + ', ' + dateText(dateAt(i)),String(i))));
+    fields.day.value = String(day);
+    $('#dialog-title').textContent = 'Buat konten contoh';
+    detail.hidden = true;
+    form.hidden = false;
+    dialog.showModal();
+    fields.network.focus();
+  }
+  function showDetail(item) {
+    $('#dialog-title').textContent = item.userId ? 'Unggahan simulasi' : item.title;
+    detail.innerHTML = thumb(item.art) + '<div class="post-meta">' + svg(item.network,'network') +
+      networks[item.network] + ' · ' + dateText(dateAt(item.day)) + ' · ' + formatTime(item.time) + ' WIB</div><p></p>';
+    detail.querySelector('p').textContent = item.caption;
+    if (item.userId) {
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'btn secondary';
+      remove.textContent = 'Hapus dari simulasi';
+      remove.addEventListener('click', () => {
+        additions.set(offset,additions.get(offset).filter(post => post.userId !== item.userId));
+        dialog.close();
+        renderWeek();
+        $('#add').focus({preventScroll:true});
+      });
+      detail.append(remove);
+    }
+    detail.hidden = false;
+    form.hidden = true;
+    dialog.showModal();
+  }
+  $('#back').addEventListener('click', () => {offset--; renderWeek();});
+  $('#forward').addEventListener('click', () => {offset++; renderWeek();});
+  $('#add').addEventListener('click', () => showForm());
+  filter.addEventListener('change',renderWeek);
+  week.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    if (button.hasAttribute('data-day')) showForm(Number(button.dataset.day));
+    else showDetail(entries[Number(button.dataset.index)]);
+  });
+  $('.close').addEventListener('click', () => dialog.close());
+  fields.caption.addEventListener('input', () => fields.caption.setCustomValidity(''));
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const caption = fields.caption.value.trim();
+    if (!caption) {
+      fields.caption.setCustomValidity('Isi teks unggahan terlebih dahulu.');
+      fields.caption.reportValidity();
+      return;
+    }
+    const item = {day:Number(fields.day.value),time:fields.time.value,network:fields.network.value,
+      caption,title:caption.slice(0,40),art:'note',userId:++savedId};
+    additions.set(offset,[...(additions.get(offset) || []),item]);
+    if (filter.value !== 'all') filter.value = item.network;
+    dialog.close();
+    renderWeek();
+    const saved = week.querySelector('[data-saved="' + savedId + '"]');
+    saved.focus({preventScroll:true});
+    saved.scrollIntoView({block:'nearest',inline:'nearest'});
+  });
+  renderWeek();
+
+  // Paket tahunan memberi 12 bulan pemakaian dengan biaya 10 bulan.
+  const rupiah = value => 'Rp' + value.toLocaleString('id-ID');
+  function showPrices(annual) {
+    const list = [];
+    $$('.plan').forEach(plan => {
+      const monthly = Number(plan.dataset.price);
+      const amount = annual ? monthly * 10 : monthly;
+      const text = rupiah(amount);
+      plan.querySelector('.price strong').textContent = text;
+      plan.querySelector('.price span').textContent = annual ? '/tahun' : '/bulan';
+      if (monthly) {
+        plan.querySelector('.price-note').textContent = annual
+          ? 'Hemat ' + rupiah(monthly * 2) + ' per tahun' : 'Dibayar setiap bulan';
+      }
+      list.push(plan.querySelector('h3').textContent + ' ' + text);
+    });
+    $('#pricing-status').textContent = (annual ? 'Harga tahunan. ' : 'Harga bulanan. ') + list.join(', ') + '.';
+  }
+  const annualInput = $('input[value="year"]');
+  $('.period').addEventListener('change', () => showPrices(annualInput.checked));
+  showPrices(annualInput.checked);
+  $('#year').textContent = String(new Date().getFullYear());
+
+  // Elemen details tetap bisa dipakai tanpa JavaScript.
+  const questions = $$('.faq-list details');
+  questions.forEach(question => {
+    question.addEventListener('toggle', () => {
+      if (question.open) questions.forEach(other => {
+        if (question !== other && other.open) other.open = false;
+      });
+    });
+  });
+
+  // Konten tetap terlihat bila peramban tidak mendukung animasi.
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+  if ('IntersectionObserver' in window && !reduced.matches) {
+    const observer = new IntersectionObserver(changes => {
+      for (const change of changes) {
+        if (!change.isIntersecting) continue;
+        const block = change.target;
+        observer.unobserve(block);
+        if (reduced.matches || block.getBoundingClientRect().top < 0) continue;
+        block.classList.add('arrive');
+        block.addEventListener('animationend', () => block.classList.remove('arrive'), {once:true});
+      }
+    },{threshold:0,rootMargin:'0px 0px 16px'});
+    $$('[data-reveal]').forEach(el => observer.observe(el));
+  }
+})();
+</script>
+</body>
+</html>
