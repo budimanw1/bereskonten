@@ -294,13 +294,20 @@ export default {
             <p>Privasi: <strong>Hanya saya (SELF_ONLY)</strong> — terkunci selama belum lolos audit TikTok.</p><p><label>Mode <select name="mode"><option value="DIRECT_POST">Direct Post (akun privat)</option><option value="MEDIA_UPLOAD">Draf ke kotak masuk</option></select></label></p>
             <p><button type="submit">Terbitkan sekarang</button></p></form>`);
         }
+        if (path === '/demo/status' && method === 'GET') {
+          const publishId = url.searchParams.get('publish_id') || '';
+          const row = await env.DB.prepare("SELECT access_token FROM connections WHERE id = ?").bind(sess).first().catch(() => null);
+          const res = await fetch('https://open.tiktokapis.com/v2/post/publish/status/fetch/', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${row?.access_token || ''}` }, body: JSON.stringify({ publish_id: publishId }) });
+          const body = await res.json().catch(() => ({}));
+          return page('Status kiriman TikTok', `<pre>${JSON.stringify(body, null, 2).replace(/</g, '&lt;')}</pre>`);
+        }
         if (path === '/demo/publish' && method === 'POST') {
           const form = await request.formData();
           const caption = String(form.get('caption') || '').slice(0, 2200);
           const mediaUrl = String(form.get('media_url') || ''); const mode = form.get('mode') === 'MEDIA_UPLOAD' ? 'MEDIA_UPLOAD' : 'DIRECT_POST';
           try {
             const result = await sendToPlatform(env, { platform: 'tiktok', chat_id: null }, { media_url: mediaUrl, caption_variants: '{}', post_mode: mode }, caption);
-            return page('Hasil terbit', `<p>Status: <strong>published</strong></p><p>Konten terkirim ke TikTok sebagai draf di kotak masuk kreator untuk diselesaikan di aplikasi TikTok. ID kiriman: ${result.provider_message_id || '-'}</p><p><a href="/demo">Buat lagi</a></p>`);
+            return page('Hasil terbit', `<p>Status: <strong>published</strong></p><p>Konten terkirim ke TikTok. ID kiriman: ${result.provider_message_id || '-'}</p><p><a href="/demo">Buat lagi</a></p>`);
           } catch (err) {
             return page('Hasil terbit', `<p>Status: <strong>gagal</strong></p><p>${err.message}</p><p><a href="/demo">Coba lagi</a></p>`);
           }
