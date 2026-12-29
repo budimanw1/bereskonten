@@ -398,6 +398,15 @@ async function handleRequest(request, env) {
     const path = url.pathname.replace(/\/$/, '') || '/';
     const method = request.method;
     try {
+      // Gerbang sesi utama: dashboard dan welcome HANYA untuk user login
+      // Google/email dengan baris sesi valid di tabel sessions. Cookie
+      // koneksi platform (bk_tiktok_conn, atau bk_session lama berisi ID
+      // koneksi TikTok) tidak pernah membuka dashboard.
+      if (path === '/dashboard' || path.startsWith('/dashboard/') || path === '/welcome') {
+        const gateUser = await currentUser(env, request);
+        if (!gateUser) return new Response(null, { status: 302, headers: { location: '/login' } });
+        request.__bkUser = gateUser;
+      }
 
       if (path === '/') return page('BeresKonten', '<p><strong>Konten tayang, urusan beres.</strong></p><p>BeresKonten adalah penjadwal dan penerbit konten untuk kreator affiliate, UMKM, dan freelancer Indonesia, dengan fokus TikTok, Instagram, Threads, dan Fanspage.</p><p><a href="/login">Masuk</a> · <a href="/privacy">Kebijakan Privasi</a> · <a href="/terms">Syarat Layanan</a></p>');
 
@@ -540,9 +549,10 @@ async function handleRequest(request, env) {
         const cookie = request.headers.get('cookie') || '';
         const sess = (cookie.match(/bk_tiktok_conn=([0-9a-f-]{36})/) || cookie.match(/bk_session=([0-9a-f-]{36})/) || [])[1];
         const conn = sess ? await env.DB.prepare("SELECT id FROM connections WHERE id = ? AND platform = 'tiktok'").bind(sess).first().catch(() => null) : null;
-        const googleUser = await currentUser(env, request);
-        if (!conn && !(googleUser && ((path === '/dashboard' && method === 'GET') || (path === '/dashboard/schedule' && method === 'POST')))) {
-          if (!googleUser && path === '/dashboard') return new Response(null, { status: 302, headers: { location: '/login' } });
+        const googleUser = request.__bkUser || await currentUser(env, request);
+        // /dashboard* sudah lolos gerbang sesi utama di atas. Koneksi TikTok
+        // hanya syarat untuk /demo, bukan pengganti login dashboard.
+        if (path.startsWith('/demo') && !conn) {
           return page('Sambungkan TikTok dulu', '<p><a href="/auth/tiktok/start">Hubungkan akun TikTok</a> untuk membuat konten.</p>');
         }
 
@@ -816,7 +826,7 @@ async function handleRequest(request, env) {
       try { synced = await syncThreadsDestination(env); } catch (e) {}
       return new Response(metaCallbackPage({ ok: true, platform: 'Threads', destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
     }
-    if (path === '/auth/logout') { await destroySession(env, request); return new Response(null, { status: 302, headers: { location: '/login', 'set-cookie': 'bk_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax' } }); }
+    if (path === '/auth/logout') { await destroySession(env, request); const h = new Headers({ location: '/login' }); h.append('set-cookie', 'bk_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax'); h.append('set-cookie', 'bk_tiktok_conn=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax'); return new Response(null, { status: 302, headers: h }); }
       const brandAsset = brandAssetResponse(path); if (brandAsset) return brandAsset;
       if (path === '/health') return json({ ok: true, service: 'bereskonten', version: '0.1.0' });
       if (path === '/v1/openapi.json') return json({ openapi: '3.1.0', info: { title: 'BeresKonten API', version: '0.1.0' }, endpoints: ENDPOINTS });
