@@ -643,7 +643,7 @@ export default {
       const appId = env.META_APP_ID || '1602644126258566';
       const redirect = 'https://' + (request.headers.get('x-forwarded-host') || url.host) + '/auth/meta/callback';
       const scope = 'public_profile';
-      return Response.redirect('https://www.facebook.com/v21.0/dialog/oauth?client_id=' + appId + '&redirect_uri=' + encodeURIComponent(redirect) + '&scope=' + scope + '&response_type=code', 302);
+      return Response.redirect('https://www.facebook.com/v21.0/dialog/oauth?client_id=' + appId + '&redirect_uri=' + encodeURIComponent(redirect) + '&config_id=1535979755109242&response_type=code', 302);
     }
     if (path === '/auth/meta/callback') {
       const code = url.searchParams.get('code');
