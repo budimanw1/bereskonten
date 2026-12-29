@@ -518,15 +518,27 @@ async function handleRequest(request, env) {
         await env.DB.prepare('INSERT INTO connections (id, platform, external_id, access_token, refresh_token, scope, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
           .bind(connId, 'tiktok', tokenBody.open_id || null, tokenBody.access_token, tokenBody.refresh_token || null, tokenBody.scope || null,
             tokenBody.expires_in ? new Date(Date.now() + tokenBody.expires_in * 1000).toISOString() : null, now(), now()).run();
-        const res = page('TikTok tersambung', '<p>Akun TikTok berhasil disambungkan ke BeresKonten.</p><p><a href="/demo">Lanjut buat konten demo</a></p>');
-        res.headers.set('set-cookie', `bk_session=${connId}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=86400`);
+        // PENTING: koneksi platform TIDAK boleh menimpa bk_session (sesi login
+        // user Google/email). Cookie koneksi TikTok terpisah: bk_tiktok_conn.
+        const loginUser = await currentUser(env, request).catch(() => null);
+        try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch (e) {}
+        if (loginUser) await env.DB.prepare('UPDATE connections SET user_id = ? WHERE id = ?').bind(loginUser.id, connId).run().catch(() => {});
+        try {
+          await env.DB.prepare('CREATE TABLE IF NOT EXISTS destinations (id TEXT PRIMARY KEY, platform TEXT, name TEXT, chat_id TEXT, username TEXT, created_at TEXT, updated_at TEXT)').run();
+          const existDest = await env.DB.prepare("SELECT id FROM destinations WHERE platform = 'tiktok'").first().catch(() => null);
+          if (!existDest) await env.DB.prepare('INSERT INTO destinations (id, platform, name, chat_id, username, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(crypto.randomUUID(), 'tiktok', 'TikTok', null, tokenBody.open_id || null, now(), now()).run();
+        } catch (e) {}
+        const connCookie = `bk_tiktok_conn=${connId}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000`;
+        if (loginUser) return new Response(null, { status: 302, headers: { location: '/dashboard?ok=TikTok+tersambung', 'set-cookie': connCookie } });
+        const res = page('TikTok tersambung', '<p>Akun TikTok berhasil disambungkan ke BeresKonten.</p><p><a href="/dashboard">Ke dashboard</a> · <a href="/demo">Lanjut buat konten demo</a></p>');
+        res.headers.set('set-cookie', connCookie);
         return res;
       }
 
       if (path === '/dashboard/type') { const t = ['creator','bisnis','developer'].includes(url.searchParams.get('type')) ? url.searchParams.get('type') : 'creator'; return new Response(null, { status: 302, headers: { location: '/dashboard', 'set-cookie': `bk_type=${t}; Path=/; Max-Age=31536000; SameSite=Lax; Secure` } }); }
       if (path === '/demo' || path === '/demo/publish' || path === '/demo/status' || path === '/dashboard' || path === '/dashboard/schedule') {
         const cookie = request.headers.get('cookie') || '';
-        const sess = (cookie.match(/bk_session=([0-9a-f-]{36})/) || [])[1];
+        const sess = (cookie.match(/bk_tiktok_conn=([0-9a-f-]{36})/) || cookie.match(/bk_session=([0-9a-f-]{36})/) || [])[1];
         const conn = sess ? await env.DB.prepare("SELECT id FROM connections WHERE id = ? AND platform = 'tiktok'").bind(sess).first().catch(() => null) : null;
         const googleUser = await currentUser(env, request);
         if (!conn && !(googleUser && ((path === '/dashboard' && method === 'GET') || (path === '/dashboard/schedule' && method === 'POST')))) {
@@ -768,7 +780,8 @@ async function handleRequest(request, env) {
       const res = await fetch(tokenUrl); const data = await res.json();
       if (!data.access_token) return new Response(metaCallbackPage({ ok: false, error: data }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
       await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT, open_id TEXT, access_token TEXT, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT)').run();
-      try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN open_id TEXT').run(); } catch(e) {} try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN scope TEXT').run(); } catch(e) {} await env.DB.prepare('INSERT INTO connections (id, platform, access_token, refresh_token, open_id, scope, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(crypto.randomUUID(), 'meta', data.access_token, '', '', '', Date.now() + 5184000000, now(), now()).run();
+      try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN open_id TEXT').run(); } catch(e) {} try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN scope TEXT').run(); } catch(e) {} try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch(e) {} const metaConnId = crypto.randomUUID(); const metaUser = await currentUser(env, request).catch(() => null); await env.DB.prepare('INSERT INTO connections (id, platform, access_token, refresh_token, open_id, scope, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(metaConnId, 'meta', data.access_token, '', '', '', Date.now() + 5184000000, now(), now()).run();
+      if (metaUser) await env.DB.prepare('UPDATE connections SET user_id = ? WHERE id = ?').bind(metaUser.id, metaConnId).run().catch(() => {});
       let synced = [];
       try { synced = await syncMetaDestinations(env); } catch (e) {}
       return new Response(metaCallbackPage({ ok: true, destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -797,7 +810,8 @@ async function handleRequest(request, env) {
       } catch (e) {}
       await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT, open_id TEXT, access_token TEXT, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT)').run();
       try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN updated_at TEXT').run(); } catch(e) {}
-      await env.DB.prepare('INSERT INTO connections (id, platform, access_token, refresh_token, open_id, scope, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(crypto.randomUUID(), 'threads', token, '', String(data.user_id || ''), 'threads_basic,threads_content_publish', expires, now(), now()).run();
+      try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch(e) {} const threadsConnId = crypto.randomUUID(); const threadsUser = await currentUser(env, request).catch(() => null); await env.DB.prepare('INSERT INTO connections (id, platform, access_token, refresh_token, open_id, scope, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(threadsConnId, 'threads', token, '', String(data.user_id || ''), 'threads_basic,threads_content_publish', expires, now(), now()).run();
+      if (threadsUser) await env.DB.prepare('UPDATE connections SET user_id = ? WHERE id = ?').bind(threadsUser.id, threadsConnId).run().catch(() => {});
       let synced = [];
       try { synced = await syncThreadsDestination(env); } catch (e) {}
       return new Response(metaCallbackPage({ ok: true, platform: 'Threads', destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
