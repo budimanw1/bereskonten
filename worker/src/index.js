@@ -631,6 +631,7 @@ async function handleRequest(request, env) {
           { name: 'update_post', description: 'Ubah post', inputSchema: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } }, required: ['id'] } },
           { name: 'retry_delivery', description: 'Coba lagi pengiriman gagal', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'account_insights', description: 'Statistik per akun', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
+          { name: 'check_api_quota', description: 'Cek kuota API Meta terpakai untuk Fanspage', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'best_times', description: 'Jam terbaik posting', inputSchema: { type: 'object', properties: {} } },
           { name: 'upload_media_url', description: 'Tambah media dari URL', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
           { name: 'reply_comment', description: 'Balas komentar', inputSchema: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } }, required: ['id','text'] } },
@@ -651,7 +652,7 @@ async function handleRequest(request, env) {
           const name = rpc.params?.name; const args = rpc.params?.arguments || {};
           const routes = { me: ['GET','/v1/me'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], list_feed: ['GET','/v1/feed'], list_mentions: ['GET','/v1/mentions'], list_workspaces: ['GET','/v1/workspaces'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], insights_summary: ['GET','/v1/insights/summary'] };
           let route = routes[name];
-          if (name === 'publish_post') route = ['POST', `/v1/posts/${args.id}/publish-now`]; if (name === 'cancel_scheduled') route = ['POST', `/v1/posts/${args.id}/cancel`]; if (name === 'get_post') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'update_post') route = ['PATCH', `/v1/posts/${args.id}`]; if (name === 'retry_delivery') route = ['POST', `/v1/deliveries/${args.id}/retry`]; if (name === 'account_insights') route = ['GET', `/v1/accounts/${args.id}/insights`]; if (name === 'disconnect_account') route = ['DELETE', `/v1/accounts/${args.id}`]; if (name === 'delete_idea') route = ['DELETE', `/v1/ideas/${args.id}`]; if (name === 'delete_link') route = ['DELETE', `/v1/links/${args.id}`]; if (name === 'delete_webhook') route = ['DELETE', `/v1/webhooks/${args.id}`]; if (name === 'delete_post') route = ['DELETE', `/v1/posts/${args.id}`];
+          if (name === 'publish_post') route = ['POST', `/v1/posts/${args.id}/publish-now`]; if (name === 'cancel_scheduled') route = ['POST', `/v1/posts/${args.id}/cancel`]; if (name === 'get_post') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'update_post') route = ['PATCH', `/v1/posts/${args.id}`]; if (name === 'retry_delivery') route = ['POST', `/v1/deliveries/${args.id}/retry`]; if (name === 'account_insights') route = ['GET', `/v1/accounts/${args.id}/insights`]; if (name === 'check_api_quota') route = ['GET', `/v1/accounts/${args.id}/quota`]; if (name === 'disconnect_account') route = ['DELETE', `/v1/accounts/${args.id}`]; if (name === 'delete_idea') route = ['DELETE', `/v1/ideas/${args.id}`]; if (name === 'delete_link') route = ['DELETE', `/v1/links/${args.id}`]; if (name === 'delete_webhook') route = ['DELETE', `/v1/webhooks/${args.id}`]; if (name === 'delete_post') route = ['DELETE', `/v1/posts/${args.id}`];
           if (!route) return json({ jsonrpc: '2.0', id: rpc.id ?? null, error: { code: -32602, message: 'tool tidak dikenal' } });
           const innerUrl = new URL(route[1], url.origin);
           if (route[0] === 'GET') for (const [k, v] of Object.entries(args)) if (v !== undefined && v !== null) innerUrl.searchParams.set(k, String(v));
@@ -985,6 +986,18 @@ async function handleRequest(request, env) {
         return json(fresh);
       }
 
+      const accQuota = path.match(/^\/v1\/accounts\/([^/]+)\/quota$/);
+      if (accQuota && method === 'GET') {
+        try {
+          const { destination, pageId, token } = await facebookContext(env, accQuota[1] === 'facebook' ? null : accQuota[1]);
+          const res = await fetch(`https://graph.facebook.com/v21.0/${pageId}?fields=id,name`, { headers: { authorization: `Bearer ${token}` } });
+          const parse = (h) => { try { return h ? JSON.parse(h) : null; } catch (e) { return h; } };
+          return json({ destination_id: destination.id, platform: 'facebook', page_id: pageId,
+            app_usage: parse(res.headers.get('x-app-usage')),
+            business_use_case_usage: parse(res.headers.get('x-business-use-case-usage')),
+            note: 'Angka persen dari batas Meta. app_usage untuk batas aplikasi, business_use_case_usage untuk batas per halaman.' });
+        } catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message); }
+      }
       const accInsights = path.match(/^\/v1\/accounts\/([^/]+)\/insights$/);
       if (accInsights && method === 'GET') {
         try {
