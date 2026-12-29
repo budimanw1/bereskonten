@@ -569,6 +569,34 @@ export default {
         const { results } = await env.DB.prepare('SELECT name, created_at FROM api_keys ORDER BY created_at DESC').all();
         return page('API key', `<form method="post"><label>Nama key <input name="name" value="Muse"></label> <button>Buat API key</button></form><h2>Key yang ada</h2><ul>${results.map(r=>`<li>${r.name} — ${r.created_at}</li>`).join('') || '<li>Belum ada</li>'}</ul><p><a href="/dashboard">Dashboard</a></p>`);
       }
+
+      if (path === '/dashboard/settings') {
+        await env.DB.prepare('CREATE TABLE IF NOT EXISTS settings (id TEXT PRIMARY KEY, data TEXT)').run();
+        if (method === 'POST') {
+          const form = await request.formData();
+          const data = Object.fromEntries([...form.entries()]);
+          await env.DB.prepare('INSERT INTO settings (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data').bind('main', JSON.stringify(data)).run();
+          return new Response(null, { status: 302, headers: { location: '/dashboard/settings?ok=1' } });
+        }
+        const row = await env.DB.prepare('SELECT data FROM settings WHERE id = ?').bind('main').first();
+        const v = row ? JSON.parse(row.data) : {};
+        return page('Pengaturan', `
+        <nav><p><b>Akun saya</b><br><a href="/dashboard/settings">Profil & preferensi</a><br><a href="/dashboard/settings">Langganan</a><br><a href="/dashboard/settings">Afiliasi</a></p>
+        <p><b>Workspace</b><br><a href="/dashboard">Akun</a><br><a href="/dashboard/settings">Workspace</a><br><a href="/dashboard/settings">Anggota</a></p>
+        <p><b>Developer</b><br><a href="/dashboard/api-key">API key</a><br><a href="/dashboard/settings">Integrasi</a><br><a href="/docs/mcp">MCP</a></p></nav>
+        <form method="post">
+        <h2>Profil</h2><label>Nama <input name="name" value="${v.name||''}"></label><br>
+        <label>Email <input name="email" value="${v.email||''}"></label> Terkonfirmasi <button type="button">Ganti</button>
+        <h2>Keamanan</h2><button type="button">Ganti kata sandi</button> <button type="button">Hubungkan Google</button>
+        <h2>Mode</h2><label><input type="radio" name="mode" value="creator"> Creator & Bisnis</label> <label><input type="radio" name="mode" value="developer"> Developer</label>
+        <h2>Jam posting</h2><label>Pagi <input type="time" name="morning" value="${v.morning||'06:30'}"></label> <label>Siang <input type="time" name="midday" value="${v.midday||'12:00'}"></label> <label>Sore <input type="time" name="afternoon" value="${v.afternoon||'16:00'}"></label> <label>Malam <input type="time" name="evening" value="${v.evening||'19:30'}"></label>
+        <h2>Media</h2><label>Hapus media setelah terbit <select name="media_delete"><option>Langsung</option><option>1 hari</option><option>7 hari</option><option selected>30 hari</option></select></label>
+        <h2>Bahasa</h2><label><input type="radio" name="lang" value="id"> Bahasa Indonesia</label> <label><input type="radio" name="lang" value="en"> English</label>
+        <h2>Tema & warna</h2><label>Tema <select name="theme"><option>Ikuti mode</option><option>Terang</option><option>Gelap</option><option>Sistem</option></select></label> <label>Warna aksen <select name="accent"><option>Pink</option><option>Navy</option><option>Ungu</option><option>Oranye</option><option>Monokrom</option></select></label>
+        <h2>Notifikasi</h2>${['Post gagal','Akun perlu hubung ulang','Rekap mingguan','Post outlier','Mulai','Pengumuman BeresKonten'].map(n=>`<label><input type="checkbox" name="notif_${n}" checked> ${n}</label><br>`).join('')}
+        <p><button>Simpan</button></p></form>
+        <h2>Hapus akun</h2><p>Penghapusan permanen, termasuk post, media, akun terhubung, dan API key.</p><button type="button">Hapus akun</button>`);
+      }
       if (path === '/health') return json({ ok: true, service: 'bereskonten', version: '0.1.0' });
       if (path === '/v1/openapi.json') return json({ openapi: '3.1.0', info: { title: 'BeresKonten API', version: '0.1.0' }, endpoints: ENDPOINTS });
       if (env.BERESKONTEN_API_KEY && request.headers.get('authorization') !== `Bearer ${env.BERESKONTEN_API_KEY}`) {
