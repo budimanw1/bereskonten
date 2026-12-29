@@ -88,7 +88,8 @@ const fail = (status, code, message) => json({ error: { code, message } }, statu
 
 const AUTOMATIC_PLATFORMS = ['tiktok', 'instagram', 'threads', 'facebook', 'telegram'];
 function publicDestination(d) {
-  return { ...d, capability: AUTOMATIC_PLATFORMS.includes(d.platform) ? 'automatic' : 'action_needed' };
+  let metadata = null; try { metadata = d.metadata ? JSON.parse(d.metadata) : null; } catch (e) {}
+  return { ...d, metadata, capability: AUTOMATIC_PLATFORMS.includes(d.platform) ? 'automatic' : 'action_needed' };
 }
 function publicPost(p) {
   return { ...p, destination_ids: JSON.parse(p.destination_ids), caption_variants: JSON.parse(p.caption_variants || '{}') };
@@ -193,21 +194,22 @@ async function graphGetFallback(url, token, fallbackToken) {
 async function syncMetaDestinations(env) {
   const token = await metaConnectionToken(env);
   if (!token) { const err = new Error('Meta belum disambungkan'); err.code = 'needs_reauth'; throw err; }
-  const accounts = await graphGet('https://graph.facebook.com/v21.0/me/accounts?fields=id,name,instagram_business_account{id,username}&limit=100', token);
+  const accounts = await graphGet('https://graph.facebook.com/v21.0/me/accounts?fields=id,name,username,about,category,link,website,followers_count,fan_count,picture{url},instagram_business_account{id,username,name,profile_picture_url,followers_count,media_count}&limit=100', token);
   const synced = [];
   for (const page of accounts.data || []) {
-    const items = [{ platform: 'facebook', name: page.name || 'Fanspage', chat_id: String(page.id), username: null }];
+    const items = [{ platform: 'facebook', name: page.name || 'Fanspage', chat_id: String(page.id), username: page.username || null, metadata: { about: page.about || null, category: page.category || null, link: page.link || null, website: page.website || null, followers_count: page.followers_count ?? null, fan_count: page.fan_count ?? null, picture_url: page.picture?.data?.url || null } }];
     const ig = page.instagram_business_account;
-    if (ig?.id) items.push({ platform: 'instagram', name: ig.username ? '@' + ig.username : (page.name || 'Instagram'), chat_id: String(ig.id), username: ig.username || null });
+    if (ig?.id) items.push({ platform: 'instagram', name: ig.username ? '@' + ig.username : (page.name || 'Instagram'), chat_id: String(ig.id), username: ig.username || null, metadata: { name: ig.name || null, profile_picture_url: ig.profile_picture_url || null, followers_count: ig.followers_count ?? null, media_count: ig.media_count ?? null } });
+    try { await env.DB.prepare('ALTER TABLE destinations ADD COLUMN metadata TEXT').run(); } catch (e) {}
     for (const item of items) {
       const existing = await env.DB.prepare('SELECT id FROM destinations WHERE platform = ? AND chat_id = ?').bind(item.platform, item.chat_id).first();
       if (existing) {
-        await env.DB.prepare('UPDATE destinations SET name = ?, username = ?, updated_at = ? WHERE id = ?').bind(item.name, item.username, now(), existing.id).run();
+        await env.DB.prepare('UPDATE destinations SET name = ?, username = ?, metadata = ?, updated_at = ? WHERE id = ?').bind(item.name, item.username, JSON.stringify(item.metadata || {}), now(), existing.id).run();
         synced.push({ id: existing.id, ...item });
       } else {
         const id = crypto.randomUUID();
-        await env.DB.prepare('INSERT INTO destinations (id, platform, name, chat_id, username, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-          .bind(id, item.platform, item.name, item.chat_id, item.username, now(), now()).run();
+        await env.DB.prepare('INSERT INTO destinations (id, platform, name, chat_id, username, metadata, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+          .bind(id, item.platform, item.name, item.chat_id, item.username, JSON.stringify(item.metadata || {}), now(), now()).run();
         synced.push({ id, ...item });
       }
     }
@@ -987,7 +989,7 @@ async function handleRequest(request, env) {
       if (accInsights && method === 'GET') {
         try {
           const { destination, pageId, token, metaToken } = await facebookContext(env, accInsights[1] === 'facebook' ? null : accInsights[1]);
-          const page = await graphGetFallback(`https://graph.facebook.com/v21.0/${pageId}?fields=id,name,followers_count,fan_count,link`, token, metaToken);
+          const page = await graphGetFallback(`https://graph.facebook.com/v21.0/${pageId}?fields=id,name,username,about,description,category,category_list,link,website,phone,emails,location{city,country},followers_count,fan_count,talking_about_count,were_here_count,overall_star_rating,rating_count,picture{url},cover{source},is_published,verification_status,created_time`, token, metaToken);
           const feed = await graphGetFallback(`https://graph.facebook.com/v21.0/${pageId}/feed?fields=id,message,created_time,permalink_url,shares,likes.summary(true),comments.summary(true)&limit=25`, token, metaToken);
           const posts = (feed.data || []).map(post => ({ id: post.id, message: post.message || null, created_time: post.created_time, permalink_url: post.permalink_url || null, likes: post.likes?.summary?.total_count || 0, comments: post.comments?.summary?.total_count || 0, shares: post.shares?.count || 0 }));
           let pageInsights = null, pageInsightsError = null;
