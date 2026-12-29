@@ -299,7 +299,7 @@ export default {
           const caption = String(form.get('caption') || '').slice(0, 2200);
           const mediaUrl = String(form.get('media_url') || '');
           try {
-            const result = await sendToPlatform(env, { platform: 'tiktok', chat_id: null }, { media_url: mediaUrl, caption_variants: '{}', post_mode: 'MEDIA_UPLOAD' }, caption);
+            const result = await sendToPlatform(env, { platform: 'tiktok', chat_id: null }, { media_url: mediaUrl, caption_variants: '{}', post_mode: mode }, caption);
             return page('Hasil terbit', `<p>Status: <strong>published</strong></p><p>Konten terkirim ke TikTok sebagai draf di kotak masuk kreator untuk diselesaikan di aplikasi TikTok. ID kiriman: ${result.provider_message_id || '-'}</p><p><a href="/demo">Buat lagi</a></p>`);
           } catch (err) {
             return page('Hasil terbit', `<p>Status: <strong>gagal</strong></p><p>${err.message}</p><p><a href="/demo">Coba lagi</a></p>`);
