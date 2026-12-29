@@ -338,12 +338,7 @@ async function schedulePost(env, post, scheduledAt) {
   return env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(post.id).first();
 }
 
-export default {
-  async scheduled(event, env, ctx) {
-    ctx.waitUntil(runDueDeliveries(env));
-  },
-
-  async fetch(request, env) {
+async function handleRequest(request, env) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/$/, '') || '/';
     const method = request.method;
@@ -633,7 +628,7 @@ export default {
           let route = routes[name];
           if (name === 'publish_post') route = ['POST', `/v1/posts/${args.id}/publish-now`]; if (name === 'cancel_scheduled') route = ['POST', `/v1/posts/${args.id}/cancel`]; if (name === 'get_post') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'update_post') route = ['PATCH', `/v1/posts/${args.id}`]; if (name === 'retry_delivery') route = ['POST', `/v1/deliveries/${args.id}/retry`]; if (name === 'account_insights') route = ['GET', `/v1/accounts/${args.id}/insights`]; if (name === 'disconnect_account') route = ['DELETE', `/v1/accounts/${args.id}`]; if (name === 'delete_idea') route = ['DELETE', `/v1/ideas/${args.id}`]; if (name === 'delete_link') route = ['DELETE', `/v1/links/${args.id}`]; if (name === 'delete_webhook') route = ['DELETE', `/v1/webhooks/${args.id}`]; if (name === 'delete_post') route = ['DELETE', `/v1/posts/${args.id}`];
           if (!route) return json({ jsonrpc: '2.0', id: rpc.id ?? null, error: { code: -32602, message: 'tool tidak dikenal' } });
-          const inner = await fetch(new URL(route[1], env.API_ORIGIN || 'https://bereskonten-api.devnoca.workers.dev'), { method: route[0], headers: { authorization: request.headers.get('authorization') || '', 'content-type': 'application/json' }, body: ['POST','PATCH'].includes(route[0]) ? JSON.stringify(args) : undefined });
+          const inner = await handleRequest(new Request(new URL(route[1], url.origin), { method: route[0], headers: { authorization: request.headers.get('authorization') || '', 'content-type': 'application/json' }, body: ['POST','PATCH'].includes(route[0]) ? JSON.stringify(args) : undefined }), env);
           const data = await inner.text();
           return reply({ content: [{ type: 'text', text: data }], isError: !inner.ok });
         }
@@ -953,5 +948,11 @@ export default {
     } catch (err) {
       return fail(500, 'internal_error', err.message);
     }
+}
+
+export default {
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(runDueDeliveries(env));
   },
+  fetch: handleRequest,
 };
