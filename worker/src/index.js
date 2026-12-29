@@ -250,7 +250,7 @@ export default {
           client_key: (env.TIKTOK_SANDBOX_CLIENT_KEY || env.TIKTOK_CLIENT_KEY),
           scope: 'user.info.basic,user.info.profile,user.info.stats,video.list,video.publish,video.upload',
           response_type: 'code',
-          redirect_uri: `${url.origin}/auth/tiktok/callback`,
+          redirect_uri: `https://${request.headers.get('x-forwarded-host') || url.host}/auth/tiktok/callback`,
           state,
         }).toString();
         return Response.redirect(authUrl, 302);
@@ -267,7 +267,7 @@ export default {
             client_secret: (env.TIKTOK_SANDBOX_CLIENT_SECRET || env.TIKTOK_CLIENT_SECRET),
             code,
             grant_type: 'authorization_code',
-            redirect_uri: `${url.origin}/auth/tiktok/callback`,
+            redirect_uri: `https://${request.headers.get('x-forwarded-host') || url.host}/auth/tiktok/callback`,
           }).toString(),
         });
         const tokenBody = await tokenRes.json().catch(() => ({}));
