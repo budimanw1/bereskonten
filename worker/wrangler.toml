@@ -1,0 +1,23 @@
+name = "bereskonten-api"
+main = "src/index.js"
+compatibility_date = "2026-12-29"
+workers_dev = true
+
+# Scheduler: cek delivery jatuh tempo tiap menit.
+[triggers]
+crons = ["* * * * *"]
+
+# database_id diisi setelah database D1 "bereskonten-db" dibuat di dashboard Cloudflare.
+[[d1_databases]]
+binding = "DB"
+database_name = "bereskonten-db"
+database_id = "ISI-SETELAH-D1-DIBUAT"
+
+# Secret (jangan tulis nilainya di sini):
+#   wrangler secret put BERESKONTEN_API_KEY
+#   wrangler secret put TELEGRAM_BOT_TOKEN
+#   wrangler secret put TIKTOK_ACCESS_TOKEN
+#   wrangler secret put META_ACCESS_TOKEN
+#   wrangler secret put META_PAGE_ACCESS_TOKEN
+#   wrangler secret put INSTAGRAM_ACCESS_TOKEN
+#   wrangler secret put THREADS_ACCESS_TOKEN
