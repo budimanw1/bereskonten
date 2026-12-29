@@ -331,7 +331,7 @@ export default {
             if (u) { uname = u.username || '-'; fol = u.follower_count ?? '-'; folw = u.following_count ?? '-'; likes = u.likes_count ?? '-'; vids = u.video_count ?? '-'; }
           } catch {}
           const queueRows = posts.map((x) => `<tr><td>${(x.text || '').replace(/</g, '&lt;').slice(0, 80)}</td><td>${x.status}</td><td>${x.scheduled_at || '-'}</td></tr>`).join('');
-          const fill = { username: uname, followers: fol, following: folw, likes, videos: vids, scheduled: counts.scheduled, published: counts.published, drafts: counts.draft, failed: counts.failed, formAction: '/dashboard/schedule', formMethod: 'post', csrfToken: '', workspace: 'BeresKonten', today: new Date().toISOString().slice(0,10), feedback: url.searchParams.get('ok') ? 'Terjadwal.' : '' };
+          const fill = { username: uname, followers: fol, following: folw, likes, videos: vids, scheduled: counts.scheduled, published: counts.published, drafts: counts.draft, failed: counts.failed, formAction: '/dashboard/schedule', formMethod: 'post', csrfToken: '', workspace: 'BeresKonten', today: new Date().toISOString().slice(0,10), feedback: url.searchParams.get('ok') ? 'Terjadwal.' : '', queueRows: queueRows || '<tr><td colspan="4">Belum ada konten. Klik Buat post.</td></tr>', connections: '<p>TikTok terhubung sebagai @' + uname + '. Instagram, Threads, Fanspage belum terhubung.</p>' };
           let out = DASHBOARD_HTML;
           for (const [k, v] of Object.entries(fill)) { out = out.replace(new RegExp('<!--\\{\\{' + k + '\\}\\}-->[\\s\\S]*?<!--/-->', 'g'), () => String(v)); out = out.split('{{' + k + '}}').join(String(v)); }
           out = out.replace(/\{\{[a-zA-Z]+\}\}/g, '');
