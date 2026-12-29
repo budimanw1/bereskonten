@@ -173,6 +173,16 @@ async function facebookPageToken(env, pageId) {
   if (found?.access_token) return found.access_token;
   throw platformError('Token halaman Fanspage tidak ditemukan, hubungkan ulang Meta dan pilih halamannya', 403);
 }
+async function facebookContext(env, destinationId) {
+  const destination = destinationId
+    ? await env.DB.prepare('SELECT * FROM destinations WHERE id = ? OR chat_id = ?').bind(destinationId, destinationId).first()
+    : await env.DB.prepare("SELECT * FROM destinations WHERE platform = 'facebook' ORDER BY created_at LIMIT 1").first();
+  if (!destination || destination.platform !== 'facebook') {
+    const err = new Error('Fanspage belum terhubung, hubungkan Meta dulu lalu sinkronkan akun');
+    err.code = 'needs_reauth'; throw err;
+  }
+  return { destination, pageId: destination.chat_id, token: await facebookPageToken(env, destination.chat_id) };
+}
 async function syncMetaDestinations(env) {
   const token = await metaConnectionToken(env);
   if (!token) { const err = new Error('Meta belum disambungkan'); err.code = 'needs_reauth'; throw err; }
@@ -592,13 +602,13 @@ async function handleRequest(request, env) {
           { name: 'list_posts', description: 'Daftar post', inputSchema: { type: 'object', properties: {} } },
           { name: 'create_post', description: 'Buat post, jadwalkan dengan scheduled_at ISO', inputSchema: { type: 'object', properties: { text: { type: 'string' }, media_url: { type: 'string' }, scheduled_at: { type: 'string' }, destination_ids: { type: 'array', items: { type: 'string' } } }, required: ['text'] } },
           { name: 'publish_post', description: 'Terbitkan post sekarang', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
-          { name: 'list_comments', description: 'Daftar komentar', inputSchema: { type: 'object', properties: {} } },
+          { name: 'list_comments', description: 'Daftar komentar Fanspage', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, limit: { type: 'number' } } } },
           { name: 'list_ideas', description: 'Daftar ide konten', inputSchema: { type: 'object', properties: {} } },
           { name: 'create_idea', description: 'Buat ide konten', inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } },
           { name: 'list_links', description: 'Daftar link pendek', inputSchema: { type: 'object', properties: {} } },
           { name: 'create_link', description: 'Buat link pendek', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
           { name: 'list_media', description: 'Daftar media', inputSchema: { type: 'object', properties: {} } },
-          { name: 'list_inbox', description: 'Daftar percakapan inbox DM', inputSchema: { type: 'object', properties: {} } },
+          { name: 'list_inbox', description: 'Daftar percakapan inbox DM Fanspage', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, limit: { type: 'number' } } } },
           { name: 'list_automations', description: 'Daftar otomasi', inputSchema: { type: 'object', properties: {} } },
           { name: 'create_automation', description: 'Buat otomasi kata kunci', inputSchema: { type: 'object', properties: { keyword: { type: 'string' }, reply: { type: 'string' } }, required: ['keyword','reply'] } },
           { name: 'list_feed', description: 'Feed Threads', inputSchema: { type: 'object', properties: {} } },
@@ -615,7 +625,7 @@ async function handleRequest(request, env) {
           { name: 'best_times', description: 'Jam terbaik posting', inputSchema: { type: 'object', properties: {} } },
           { name: 'upload_media_url', description: 'Tambah media dari URL', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
           { name: 'reply_comment', description: 'Balas komentar', inputSchema: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } }, required: ['id','text'] } },
-          { name: 'send_dm', description: 'Kirim DM', inputSchema: { type: 'object', properties: { conversation_id: { type: 'string' }, text: { type: 'string' } }, required: ['conversation_id','text'] } },
+          { name: 'send_dm', description: 'Kirim DM Fanspage ke PSID', inputSchema: { type: 'object', properties: { recipient_id: { type: 'string' }, conversation_id: { type: 'string' }, destination_id: { type: 'string' }, text: { type: 'string' } }, required: ['text'] } },
           { name: 'disconnect_account', description: 'Putuskan akun', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'delete_idea', description: 'Hapus ide', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'delete_link', description: 'Hapus link', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
@@ -634,7 +644,9 @@ async function handleRequest(request, env) {
           let route = routes[name];
           if (name === 'publish_post') route = ['POST', `/v1/posts/${args.id}/publish-now`]; if (name === 'cancel_scheduled') route = ['POST', `/v1/posts/${args.id}/cancel`]; if (name === 'get_post') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'update_post') route = ['PATCH', `/v1/posts/${args.id}`]; if (name === 'retry_delivery') route = ['POST', `/v1/deliveries/${args.id}/retry`]; if (name === 'account_insights') route = ['GET', `/v1/accounts/${args.id}/insights`]; if (name === 'disconnect_account') route = ['DELETE', `/v1/accounts/${args.id}`]; if (name === 'delete_idea') route = ['DELETE', `/v1/ideas/${args.id}`]; if (name === 'delete_link') route = ['DELETE', `/v1/links/${args.id}`]; if (name === 'delete_webhook') route = ['DELETE', `/v1/webhooks/${args.id}`]; if (name === 'delete_post') route = ['DELETE', `/v1/posts/${args.id}`];
           if (!route) return json({ jsonrpc: '2.0', id: rpc.id ?? null, error: { code: -32602, message: 'tool tidak dikenal' } });
-          const inner = await handleRequest(new Request(new URL(route[1], url.origin), { method: route[0], headers: { authorization: request.headers.get('authorization') || '', 'content-type': 'application/json' }, body: ['POST','PATCH'].includes(route[0]) ? JSON.stringify(args) : undefined }), env);
+          const innerUrl = new URL(route[1], url.origin);
+          if (route[0] === 'GET') for (const [k, v] of Object.entries(args)) if (v !== undefined && v !== null) innerUrl.searchParams.set(k, String(v));
+          const inner = await handleRequest(new Request(innerUrl, { method: route[0], headers: { authorization: request.headers.get('authorization') || '', 'content-type': 'application/json' }, body: ['POST','PATCH'].includes(route[0]) ? JSON.stringify(args) : undefined }), env);
           const data = await inner.text();
           return reply({ content: [{ type: 'text', text: data }], isError: !inner.ok });
         }
@@ -740,7 +752,16 @@ async function handleRequest(request, env) {
         await env.DB.prepare('DELETE FROM api_keys WHERE name = ?').bind(decodeURIComponent(delKey[1])).run();
         return json({ ok: true });
       }
-      if (path === '/v1/comments' && method === 'GET') return json({ data: [] });
+      if (path === '/v1/comments' && method === 'GET') {
+        try {
+          const { destination, pageId, token } = await facebookContext(env, url.searchParams.get('destination_id'));
+          const limit = Math.min(Number(url.searchParams.get('limit')) || 10, 50);
+          const feed = await graphGet(`https://graph.facebook.com/v21.0/${pageId}/feed?fields=id,message,created_time,permalink_url,comments.limit(50){id,message,from{id,name},created_time,like_count,comment_count}&limit=${limit}`, token);
+          const data = [];
+          for (const post of feed.data || []) for (const c of post.comments?.data || []) data.push({ id: c.id, post_id: post.id, post_message: post.message || null, permalink_url: post.permalink_url || null, message: c.message, from: c.from || null, created_time: c.created_time, like_count: c.like_count || 0, reply_count: c.comment_count || 0, destination_id: destination.id, platform: 'facebook' });
+          return json({ data });
+        } catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message); }
+      }
       if (path === '/v1/ideas') {
         await env.DB.prepare('CREATE TABLE IF NOT EXISTS ideas (id TEXT PRIMARY KEY, text TEXT, created_at TEXT)').run();
         if (method === 'POST') { const id = crypto.randomUUID(); await env.DB.prepare('INSERT INTO ideas (id, text, created_at) VALUES (?, ?, ?)').bind(id, body.text || '', now()).run(); return json({ id, text: body.text || '' }); }
@@ -753,7 +774,14 @@ async function handleRequest(request, env) {
       }
       if (path === '/v1/media' && method === 'GET') return json({ data: [] });
 
-      if (path === '/v1/inbox' && method === 'GET') return json({ data: [] });
+      if (path === '/v1/inbox' && method === 'GET') {
+        try {
+          const { destination, pageId, token } = await facebookContext(env, url.searchParams.get('destination_id'));
+          const limit = Math.min(Number(url.searchParams.get('limit')) || 20, 50);
+          const conv = await graphGet(`https://graph.facebook.com/v21.0/${pageId}/conversations?fields=id,updated_time,participants,messages.limit(5){id,message,from{id,name},created_time}&limit=${limit}`, token);
+          return json({ data: (conv.data || []).map(c => ({ id: c.id, updated_time: c.updated_time, participants: c.participants?.data || [], messages: c.messages?.data || [], destination_id: destination.id, platform: 'facebook' })) });
+        } catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message + ' (DM butuh izin pages_messaging di aplikasi Meta)'); }
+      }
       if (path === '/v1/feed' && method === 'GET') return json({ data: [] });
       if (path === '/v1/mentions' && method === 'GET') return json({ data: [] });
       if (path === '/v1/workspaces' && method === 'GET') return json({ data: [{ id: 'main', name: 'Main workspace' }] });
@@ -770,8 +798,24 @@ async function handleRequest(request, env) {
 
       if (path === '/v1/insights/best-times' && method === 'GET') return json({ data: ['06:30','12:00','16:00','19:30'] });
       if (path === '/v1/media/from-url' && method === 'POST') return json({ url: body.url || '' });
-      if (path === '/v1/comments/reply' && method === 'POST') return json({ ok: true });
-      if (path === '/v1/inbox/send' && method === 'POST') return json({ ok: true });
+      if (path === '/v1/comments/reply' && method === 'POST') {
+        const commentId = body.id || body.comment_id;
+        if (!commentId || !body.text) return fail(400, 'invalid', 'id komentar dan text wajib diisi');
+        try {
+          const { token } = await facebookContext(env, body.destination_id);
+          const result = await graphCall(`https://graph.facebook.com/v21.0/${commentId}/comments`, token, { message: body.text });
+          return json({ ok: true, id: result.id });
+        } catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message + ' (balas komentar butuh izin pages_manage_engagement)'); }
+      }
+      if (path === '/v1/inbox/send' && method === 'POST') {
+        const recipientId = body.recipient_id || body.conversation_id;
+        if (!recipientId || !body.text) return fail(400, 'invalid', 'recipient_id (PSID) dan text wajib diisi');
+        try {
+          const { pageId, token } = await facebookContext(env, body.destination_id);
+          const result = await graphCall(`https://graph.facebook.com/v21.0/${pageId}/messages`, token, { recipient: { id: recipientId }, message: { text: body.text }, messaging_type: 'RESPONSE' });
+          return json({ ok: true, message_id: result.message_id || null, recipient_id: result.recipient_id || recipientId });
+        } catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message + ' (kirim DM butuh izin pages_messaging dan jendela 24 jam)'); }
+      }
 
       const delIdea = path.match(/^\/v1\/ideas\/(.+)$/); if (delIdea && method === 'DELETE') { await env.DB.prepare('DELETE FROM ideas WHERE id = ?').bind(delIdea[1]).run(); return json({ ok: true }); }
       const delLink = path.match(/^\/v1\/links\/(.+)$/); if (delLink && method === 'DELETE') { await env.DB.prepare('DELETE FROM links WHERE id = ?').bind(delLink[1]).run(); return json({ ok: true }); }
@@ -932,6 +976,21 @@ async function handleRequest(request, env) {
         return json(fresh);
       }
 
+      const accInsights = path.match(/^\/v1\/accounts\/([^/]+)\/insights$/);
+      if (accInsights && method === 'GET') {
+        try {
+          const { destination, pageId, token } = await facebookContext(env, accInsights[1] === 'facebook' ? null : accInsights[1]);
+          const page = await graphGet(`https://graph.facebook.com/v21.0/${pageId}?fields=id,name,followers_count,fan_count,link`, token);
+          const feed = await graphGet(`https://graph.facebook.com/v21.0/${pageId}/feed?fields=id,message,created_time,permalink_url,shares,likes.summary(true),comments.summary(true)&limit=25`, token);
+          const posts = (feed.data || []).map(post => ({ id: post.id, message: post.message || null, created_time: post.created_time, permalink_url: post.permalink_url || null, likes: post.likes?.summary?.total_count || 0, comments: post.comments?.summary?.total_count || 0, shares: post.shares?.count || 0 }));
+          let pageInsights = null, pageInsightsError = null;
+          try {
+            const ins = await graphGet(`https://graph.facebook.com/v21.0/${pageId}/insights?metric=page_impressions,page_engaged_users,page_post_engagements&period=day`, token);
+            pageInsights = ins.data || [];
+          } catch (e) { pageInsightsError = e.message + ' (butuh izin read_insights)'; }
+          return json({ destination_id: destination.id, platform: 'facebook', page, totals: { posts: posts.length, likes: posts.reduce((a, x) => a + x.likes, 0), comments: posts.reduce((a, x) => a + x.comments, 0), shares: posts.reduce((a, x) => a + x.shares, 0) }, posts, page_insights: pageInsights, page_insights_error: pageInsightsError });
+        } catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message); }
+      }
       if (path === '/v1/insights/summary' && method === 'GET') {
         const { results: byStatusRows } = await env.DB.prepare('SELECT status, COUNT(*) AS n FROM deliveries GROUP BY status').all();
         const { results: byPlatformRows } = await env.DB.prepare(
