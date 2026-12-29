@@ -284,7 +284,7 @@ export default {
         return new Response(bytes, { headers: { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' } });
       }
       if (path === '/manifest.webmanifest') return json({ name: 'BeresKonten', short_name: 'BeresKonten', start_url: '/', display: 'standalone', background_color: '#1c2c50', theme_color: '#1c2c50', icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }, { src: '/icon-512.png', sizes: '512x512', type: 'image/png' }] });
-      if (/^\/tiktok[A-Za-z0-9]+\.txt$/.test(path)) return new Response('tiktok-developers-site-verification=7h4O3Qw3I6T7rFyq4jWQ2r0C1zYg6FqM', { headers: { 'content-type': 'text/plain' } });
+      const sig = path.match(/^\/tiktok([A-Za-z0-9]+)\.txt$/); if (sig) return new Response(`tiktok-developers-site-verification=${sig[1]}`, { headers: { 'content-type': 'text/plain' } });
       if (path === '/health') return json({ ok: true, service: 'bereskonten', version: '0.1.0' });
       if (path === '/v1/openapi.json') return json({ openapi: '3.1.0', info: { title: 'BeresKonten API', version: '0.1.0' }, endpoints: ENDPOINTS });
       if (env.BERESKONTEN_API_KEY && request.headers.get('authorization') !== `Bearer ${env.BERESKONTEN_API_KEY}`) {
