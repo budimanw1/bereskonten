@@ -242,10 +242,10 @@ export default {
       if (path === '/terms') return page('Syarat Layanan', '<p>Dengan memakai BeresKonten Anda setuju hanya menerbitkan konten yang Anda miliki haknya, mematuhi aturan tiap platform, dan meninjau konten sebelum tayang. Layanan disediakan apa adanya selama masa pengembangan; ketersediaan fitur tiap platform mengikuti izin resmi platform tersebut.</p>');
 
       if (path === '/auth/tiktok/start') {
-        if (!env.TIKTOK_CLIENT_KEY) return page('TikTok belum siap', '<p>TIKTOK_CLIENT_KEY belum diset di server.</p>');
+        if (!(env.TIKTOK_SANDBOX_CLIENT_KEY || env.TIKTOK_CLIENT_KEY)) return page('TikTok belum siap', '<p>TIKTOK_CLIENT_KEY belum diset di server.</p>');
         const state = crypto.randomUUID();
         const authUrl = 'https://www.tiktok.com/v2/auth/authorize/?' + new URLSearchParams({
-          client_key: env.TIKTOK_CLIENT_KEY,
+          client_key: (env.TIKTOK_SANDBOX_CLIENT_KEY || env.TIKTOK_CLIENT_KEY),
           scope: 'user.info.basic,video.publish,video.upload',
           response_type: 'code',
           redirect_uri: `${url.origin}/auth/tiktok/callback`,
@@ -256,13 +256,13 @@ export default {
       if (path === '/auth/tiktok/callback') {
         const code = url.searchParams.get('code');
         if (!code) return page('TikTok belum tersambung', '<p>Kode otorisasi tidak ditemukan. Coba lagi dari /auth/tiktok/start.</p>');
-        if (!env.TIKTOK_CLIENT_KEY || !env.TIKTOK_CLIENT_SECRET) return page('TikTok belum siap', '<p>Client key/secret TikTok belum diset di server.</p>');
+        if (!(env.TIKTOK_SANDBOX_CLIENT_KEY || env.TIKTOK_CLIENT_KEY) || !(env.TIKTOK_SANDBOX_CLIENT_SECRET || env.TIKTOK_CLIENT_SECRET)) return page('TikTok belum siap', '<p>Client key/secret TikTok belum diset di server.</p>');
         const tokenRes = await fetch('https://open.tiktokapis.com/v2/oauth/token/', {
           method: 'POST',
           headers: { 'content-type': 'application/x-www-form-urlencoded' },
           body: new URLSearchParams({
-            client_key: env.TIKTOK_CLIENT_KEY,
-            client_secret: env.TIKTOK_CLIENT_SECRET,
+            client_key: (env.TIKTOK_SANDBOX_CLIENT_KEY || env.TIKTOK_CLIENT_KEY),
+            client_secret: (env.TIKTOK_SANDBOX_CLIENT_SECRET || env.TIKTOK_CLIENT_SECRET),
             code,
             grant_type: 'authorization_code',
             redirect_uri: `${url.origin}/auth/tiktok/callback`,
