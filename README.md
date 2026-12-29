@@ -42,3 +42,15 @@ Semua endpoint `/v1` wajib header `Authorization: Bearer <api_key>`.
 - [Riset MVP](docs/riset-mvp.md) — pasar, kompetitor, izin platform, harga, validasi 30 hari.
 - [Prompt riset](docs/prompt-riset-mvp.md)
 - [API](docs/api.md)
+
+## Auth email & pengiriman email
+
+Daftar/masuk email + kata sandi ada di `/register` dan `/login` (selain Google).
+Kata sandi disimpan sebagai hash PBKDF2-SHA256 + salt; token verifikasi email
+disimpan sebagai hash SHA-256 dan kedaluwarsa 48 jam (`/verify-email#token=...`).
+Akun baru dapat Pro Trial 14 hari dan wajib konfirmasi email sebelum masuk dashboard,
+lalu melewati welcome wizard di `/welcome`.
+
+Pengiriman email sungguhan memakai Resend dan baru aktif bila secret Worker
+`RESEND_API_KEY` dan `EMAIL_FROM` terpasang. Selama belum terpasang, halaman
+`/check-email` menyatakan jujur bahwa link belum terkirim (token tetap dibuat).

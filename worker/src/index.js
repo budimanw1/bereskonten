@@ -5,6 +5,7 @@ import { brandAssetResponse } from './brand-assets.js';
 import { GAMIS_JPG_BASE64 } from './gamis-image.js';
 import { handleGoogleAuth, currentUser, destroySession, userProfileHtml } from './google-auth.js';
 import { dashboardHomeHtml } from './dashboard-home.js';
+import { handleEmailAuth, handleOnboarding } from './email-auth.js';
 const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'facebook', 'x', 'pinterest', 'linkedin', 'discord'];
 const MAX_RETRIES = 3;
 const RETRY_DELAYS_MS = [30_000, 120_000, 600_000];
@@ -555,14 +556,20 @@ async function handleRequest(request, env) {
           return new Response(null, { status: 302, headers: { location: '/dashboard?ok=1' } });
         }
         if (path === '/dashboard' && method === 'GET') {
+          if (googleUser && !googleUser.onboarded_at) return new Response(null, { status: 302, headers: { location: '/welcome' } });
           const { results: destinations } = await env.DB.prepare('SELECT id, platform, name, username FROM destinations ORDER BY platform, created_at').all().catch(() => ({ results: [] }));
           const { results: posts } = await env.DB.prepare('SELECT * FROM posts ORDER BY created_at DESC LIMIT 20').all().catch(() => ({ results: [] }));
-          const counts = { scheduled: 0, published: 0, draft: 0, failed: 0 };
-          for (const x of posts) if (counts[x.status] !== undefined) counts[x.status]++;
+          const counts = { scheduled: 0, published: 0, draft: 0, failed: 0, total: 0, apiKeys: 0 };
+          const { results: statusRows } = await env.DB.prepare('SELECT status, COUNT(*) AS n FROM posts GROUP BY status').all().catch(() => ({ results: [] }));
+          for (const r of statusRows) { counts.total += r.n; if (counts[r.status] !== undefined) counts[r.status] = r.n; }
+          const keyRow = await env.DB.prepare('SELECT COUNT(*) AS n FROM api_keys').first().catch(() => null);
+          counts.apiKeys = keyRow?.n || 0;
+          const { results: actRows } = await env.DB.prepare("SELECT substr(created_at,1,10) AS day, COUNT(*) AS n FROM posts WHERE created_at >= date('now','-29 days') GROUP BY day").all().catch(() => ({ results: [] }));
+          const actMap = Object.fromEntries(actRows.map((r) => [r.day, r.n]));
           const activity = [];
           for (let i = 29; i >= 0; i--) {
             const day = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10);
-            activity.push({ day, count: posts.filter((x) => String(x.created_at || '').slice(0, 10) === day).length });
+            activity.push({ day, count: actMap[day] || 0 });
           }
           return new Response(dashboardHomeHtml({ user: googleUser, destinations, counts, posts, activity, ok: url.searchParams.get('ok') ? 'Konten terjadwal.' : '' }),
             { headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -728,6 +735,10 @@ async function handleRequest(request, env) {
         <h2>Hapus akun</h2><p>Penghapusan permanen, termasuk post, media, akun terhubung, dan API key.</p><button type="button">Hapus akun</button>`);
       }
 
+      if (path.startsWith('/dashboard/')) {
+        const dashUser = await currentUser(env, request);
+        if (!dashUser) return new Response(null, { status: 302, headers: { location: '/login' } });
+      }
       const settingsNav = `<nav><p><b>Akun saya</b><br><a href="/dashboard/settings">Profil & preferensi</a><br><a href="/dashboard/billing">Langganan</a><br><a href="/dashboard/affiliate">Afiliasi</a></p><p><b>Workspace</b><br><a href="/dashboard/accounts">Akun</a><br><a href="/dashboard/workspaces">Workspace</a><br><a href="/dashboard/members">Anggota</a></p><p><b>Developer</b><br><a href="/dashboard/api-key">API key</a><br><a href="/dashboard/integrations">Integrasi</a><br><a href="/dashboard/mcp">MCP</a></p></nav>`;
       if (path === '/dashboard/billing') return page('Langganan', settingsNav + `<p>Paket saat ini: <b>Pro Trial</b> 14 hari. Akun aktif 0/50, storage 25 GB, post tanpa batas, API & MCP nyala.</p><p>Saldo Rp0 <button type="button">Riwayat</button> <button type="button">Top up</button></p><label><input type="checkbox"> Perpanjang otomatis dari saldo</label><p><label>Kode voucher <input></label> <button type="button">Pakai</button></p><p>Periode: <label><input type="radio" name="period" checked> Bulanan</label> <label><input type="radio" name="period"> 3 bln -7%</label> <label><input type="radio" name="period"> 6 bln -10%</label> <label><input type="radio" name="period"> 12 bln -17%</label></p><ul><li>Starter Rp9.900/bln — 10 akun, 5 GB</li><li>Basic Rp14.900/bln — 25 akun, 10 GB</li><li>Pro Rp19.900/bln — 50 akun, 25 GB</li><li>Agency Rp99.000/bln — 200 akun, 100 GB</li></ul><p>Bayar QRIS, VA, e-wallet. Gratis: 2 akun, 30 post/bln, 1 GB, tanpa API/MCP.</p><h2>Riwayat invoice</h2><p>Belum ada invoice.</p>`);
       if (path === '/dashboard/affiliate') return page('Afiliasi', settingsNav + `<p>Dapat 20% tiap teman yang kamu bawa bayar, masuk ke saldo BeresKonten.</p><p><label>Link referral <input value="https://bereskonten.pages.dev/?ref=kamu" readonly></label> <button type="button">Salin</button></p><p>Referral 0 · Konversi 0 · Total didapat Rp0</p><h2>Referral kamu</h2><p>Belum ada referral.</p>`);
@@ -738,6 +749,10 @@ async function handleRequest(request, env) {
       if (path === '/dashboard/mcp') return page('Hubungkan BeresKonten ke AI', settingsNav + `<p>Biar asisten AI bisa jadwalkan post, baca statistik, dan balas komentar buat kamu.</p><p>Claude · ChatGPT · Grok · Gemini · Cursor · Codex · Windsurf · OpenClaw · Hermes · MCP server</p><p><label>URL server MCP <input value="https://bereskonten.pages.dev/mcp" readonly></label> <button type="button">Salin</button></p><ol><li>Tambahkan sebagai custom connector di klien MCP kamu</li><li>Masuk dengan akun BeresKonten saat diminta</li><li>Minta AI jadwalkan post atau cek statistik</li></ol>`);
 
   
+    const emailAuth = await handleEmailAuth(request, env, url, path);
+    if (emailAuth) return emailAuth;
+    const onboarding = await handleOnboarding(request, env, url, path);
+    if (onboarding) return onboarding;
     const googleAuth = await handleGoogleAuth(request, env, url, path);
     if (googleAuth) return googleAuth;
     if (path === '/auth/meta/start') {

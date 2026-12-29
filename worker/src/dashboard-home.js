@@ -47,14 +47,25 @@ export function dashboardHomeHtml({ user, destinations = [], counts = {}, posts 
     `<tr><td>${esc(String(x.text || '').slice(0, 80))}</td><td>${esc(x.status)}</td><td>${esc(x.scheduled_at || '-')}</td></tr>`).join('')
     || '<tr><td colspan="3" class="muted">Belum ada post. Yuk buat post pertamamu.</td></tr>';
 
-  const checklist = [
-    ['Masuk dengan Google', Boolean(user)],
-    ['Hubungkan akun platform pertama', destinations.length > 0],
-    ['Buat post pertama', posts.length > 0],
-    ['Jadwalkan konten', (counts.scheduled || 0) > 0],
-    ['Hubungkan AI lewat MCP', false],
+  const getStarted = [
+    ['Hubungkan akun platform', destinations.length > 0, '#akun'],
+    ['Buat atau jadwalkan post pertama', posts.length > 0 || (counts.total || 0) > 0, '#buat-post'],
+    ['Hubungkan AI (Claude/ChatGPT) lewat MCP', (counts.apiKeys || 0) > 0, '/dashboard/mcp'],
   ];
-  const doneCount = checklist.filter(([, done]) => done).length;
+  const doneCount = getStarted.filter(([, done]) => done).length;
+  const checklist = [['Daftar akun BeresKonten', Boolean(user)], ...getStarted.map(([l, d]) => [l, d])];
+  const hourWib = Number(new Intl.DateTimeFormat('id-ID', { hour: 'numeric', hour12: false, timeZone: 'Asia/Jakarta' }).format(new Date()));
+  const greeting = hourWib < 11 ? 'Selamat pagi' : hourWib < 15 ? 'Selamat siang' : hourWib < 19 ? 'Selamat sore' : 'Selamat malam';
+  const todayId = new Intl.DateTimeFormat('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Jakarta' }).format(new Date());
+  const platformsConnected = new Set(destinations.map((d) => d.platform)).size;
+  const guides = [
+    ['Hubungkan akun platform', 'Sambungkan Fanspage, Instagram, Threads, TikTok, dan lainnya.', '#akun'],
+    ['Buat & jadwalkan post', 'Satu caption bisa tayang ke banyak akun sekaligus.', '#buat-post'],
+    ['Hubungkan AI lewat MCP', 'Minta Claude/ChatGPT jadwalkan konten untukmu.', '/dashboard/mcp'],
+    ['API key untuk developer', 'REST API dan MCP memakai key yang sama.', '/dashboard/api-key'],
+    ['Baca panduan API', 'Referensi endpoint dan contoh pemakaian.', '/docs/api-reference'],
+    ['Pengaturan & langganan', 'Profil, trial, dan paket BeresKonten.', '/dashboard/settings'],
+  ];
 
   return `<!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -94,11 +105,14 @@ td,th{padding:10px 12px;border-bottom:1px solid #eef1f6;text-align:left}
 </style></head><body><div class="layout">
 <aside>
 <div class="logo">Beres<span>Konten</span></div>
+<p class="muted" style="margin:0 0 6px"><b>Workspace utama</b> · <a href="/dashboard/workspaces" style="display:inline;padding:0">Semua workspace</a></p>
 <h4>Akun <a class="plus" href="#akun" aria-label="Hubungkan akun">+</a></h4>
 <ul>${sidebarAccounts}</ul>
 <p><a class="btn" href="#buat-post" style="text-align:center">+ Post baru</a></p>
 <h4>Menu</h4>
 <a class="active" href="/dashboard">Overview</a>
+<a href="#post-terakhir">Post <span class="health">${counts.total ?? posts.length}</span></a>
+<a href="/dashboard/accounts">Komentar</a><a href="/dashboard/accounts">Pesan masuk</a>
 <h4>Terbitkan</h4>
 <a href="#buat-post">Kalender & jadwal</a><a href="#post-terakhir">Post</a><a href="/dashboard/accounts">Media & akun</a>
 <h4>Terlibat</h4>
@@ -108,15 +122,23 @@ td,th{padding:10px 12px;border-bottom:1px solid #eef1f6;text-align:left}
 <a href="/dashboard/affiliate">Ajak & dapatkan</a>
 <a href="/dashboard/api-key">API key</a>
 <a href="/dashboard/settings">Pengaturan</a>
-${user ? `<p style="margin:12px 0 0"><b>${esc(user.name || user.email)}</b><br><small class="muted">${esc(user.email)}<br>${user.trial_active ? `Pro Trial · sisa ${user.trial_days_left} hari` : 'Pro Trial berakhir'}</small><br><a href="/auth/logout" style="padding:0;color:#bc215b;font-weight:650">Keluar</a></p>` : '<p><a href="/login">Masuk dengan Google</a></p>'}
+<p class="card" style="padding:12px;margin:12px 0"><b>${platformsConnected}/10 platform terhubung</b><br><button class="btn ghost" type="button" onclick="document.getElementById('all-platforms').showModal()">Semua platform</button></p>
+${user ? `<p style="margin:12px 0 0"><b>${esc(user.name || user.email)}</b><br><small class="muted">${esc(user.email)}<br>${user.account_type ? esc(user.account_type) + '<br>' : ''}${user.trial_active ? `Pro Trial · sisa ${user.trial_days_left} hari` : 'Pro Trial berakhir'}</small><br><a href="/auth/logout" style="padding:0;color:#bc215b;font-weight:650">Keluar</a></p>` : '<p><a href="/login">Masuk</a> · <a href="/register">Daftar</a></p>'}
 </div>
 </aside>
 <main>
-<h1>Halo, ${esc(firstName)}</h1>
-<p class="muted">Ini ringkasan BeresKonten kamu. Konten tayang, urusan beres.</p>
+<h1>${greeting}, ${esc(firstName)}</h1>
+<p class="muted">${esc(todayId)} · Ini ringkasan BeresKonten kamu. Konten tayang, urusan beres.</p>
 ${ok ? `<p class="ok">${esc(ok)}</p>` : ''}
-${user ? userProfileHtml(user) : '<p class="card">Kamu belum masuk. <a href="/login">Masuk dengan Google</a></p>'}
+${user ? userProfileHtml(user) : '<p class="card">Kamu belum masuk. <a href="/login">Masuk</a> atau <a href="/register">daftar gratis</a></p>'}
 <p><a class="btn" href="#buat-post">Buat post</a> <a class="btn ghost" href="#akun">Hubungkan akun</a></p>
+<section class="card" id="get-started">
+<h3>Mulai di BeresKonten <span class="muted">${doneCount} dari 3 selesai</span>
+<button class="btn ghost" type="button" style="float:right;padding:4px 12px" onclick="document.getElementById('get-started').hidden=true">Sembunyikan</button></h3>
+<ul style="list-style:none;padding:0;margin:8px 0 0">${getStarted.map(([label, done, href]) => `<li style="padding:6px 0" class="${done ? 'health' : ''}">${done ? '✓' : '○'} <a href="${href}">${esc(label)}</a></li>`).join('')}</ul>
+</section>
+<h2>Pelajari BeresKonten</h2>
+<div class="grid">${guides.map(([t, d, href]) => `<section class="card"><h3>${esc(t)}</h3><p class="muted">${esc(d)}</p><p><a href="${href}">Buka</a></p></section>`).join('')}</div>
 <section class="stats">
 <div class="card stat"><b>${destinations.length}</b>Akun terhubung</div>
 <div class="card stat"><b>${counts.published || 0}</b>Post terbit</div>
@@ -140,8 +162,12 @@ ${user ? userProfileHtml(user) : '<p class="card">Kamu belum masuk. <a href="/lo
 <h2 id="post-terakhir">Post terakhir</h2>
 <table><tr><th>Konten</th><th>Status</th><th>Jadwal</th></tr>${rows}</table>
 </main></div>
+<dialog id="all-platforms" style="border:1px solid #e1e6ef;border-radius:18px;padding:22px;max-width:min(560px,92vw)">
+<h3>Semua platform</h3><p class="muted">Satu akun BeresKonten bisa menampung banyak akun di tiap platform.</p>
+<div class="grid">${cards}</div>
+<form method="dialog"><button class="btn" style="margin-top:14px">Tutup</button></form></dialog>
 <section class="checklist" aria-label="Checklist mulai">
-<b>Mulai di BeresKonten</b> <span class="muted">${doneCount}/${checklist.length} selesai</span>
+<b>Mulai di BeresKonten</b> <span class="muted">${checklist.filter(([,d])=>d).length}/${checklist.length} selesai</span>
 <ul>${checklist.map(([label, done]) => `<li class="${done ? 'done' : ''}">${done ? '✓' : '○'} ${esc(label)}</li>`).join('')}</ul>
 </section>
 </body></html>`;

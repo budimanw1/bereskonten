@@ -74,7 +74,13 @@ export function loginPage({ message = '' } = {}) {
     <p class="sub">Satu akun buat jadwalkan dan terbitkan konten ke TikTok, Instagram, Threads, dan Fanspage.</p>
     ${banner}
     <a class="google-btn" href="/auth/google/start">${GOOGLE_G}Masuk dengan Google</a>
-    <p class="trial">Baru pertama kali? Akunmu langsung dapat <b>Pro Trial 14 hari</b>, tanpa kartu kredit.</p>
+    <p class="trial">atau pakai email</p>
+    <form method="post" action="/login" style="text-align:left;margin-top:14px">
+      <label style="display:block;font-weight:650;font-size:13.5px">Email<input name="email" type="email" required autocomplete="email" style="width:100%;margin:6px 0 12px;padding:12px;border:1.5px solid #d6ddeb;border-radius:12px;font:inherit"></label>
+      <label style="display:block;font-weight:650;font-size:13.5px">Kata sandi<input name="password" type="password" required autocomplete="current-password" style="width:100%;margin:6px 0 14px;padding:12px;border:1.5px solid #d6ddeb;border-radius:12px;font:inherit"></label>
+      <button type="submit" style="width:100%;padding:13px;border:0;border-radius:14px;background:#EC4380;color:#fff;font:inherit;font-weight:700;cursor:pointer">Masuk</button>
+    </form>
+    <p class="trial">Belum punya akun? <a href="/register" style="color:#bc215b;font-weight:650">Daftar gratis</a> — langsung dapat <b>Pro Trial 14 hari</b>, tanpa kartu kredit.</p>
     <a class="back" href="/">&larr; Kembali ke beranda</a>
     <p class="legal">Dengan masuk, kamu menyetujui <a href="/terms">Syarat Layanan</a> dan <a href="/privacy">Kebijakan Privasi</a> BeresKonten.</p>
   </main>
@@ -97,12 +103,18 @@ function htmlResponse(body, status = 200) {
   return new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8' } });
 }
 
-async function ensureAuthTables(env) {
+export async function ensureAuthTables(env) {
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY, email TEXT UNIQUE, name TEXT, picture TEXT, provider TEXT,
     trial_ends_at TEXT, created_at TEXT, updated_at TEXT)`).run();
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY, user_id TEXT, expires_at TEXT, created_at TEXT)`).run();
+  // Migrasi aman kolom auth email: tambah hanya yang belum ada.
+  const cols = await env.DB.prepare('PRAGMA table_info(users)').all().catch(() => ({ results: [] }));
+  const have = new Set((cols.results || []).map((c) => c.name));
+  for (const [name, type] of [['password_hash','TEXT'],['email_verified_at','TEXT'],['verify_token_hash','TEXT'],['verify_token_expires_at','TEXT'],['account_type','TEXT'],['onboarded_at','TEXT']]) {
+    if (!have.has(name)) await env.DB.prepare(`ALTER TABLE users ADD COLUMN ${name} ${type}`).run().catch(() => {});
+  }
 }
 
 async function upsertGoogleUser(env, profile) {
@@ -110,18 +122,18 @@ async function upsertGoogleUser(env, profile) {
   const nowIso = new Date().toISOString();
   const existing = await env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(profile.email).first();
   if (existing) {
-    await env.DB.prepare('UPDATE users SET name = ?, picture = ?, provider = ?, updated_at = ? WHERE id = ?')
-      .bind(profile.name || '', profile.picture || '', 'google', nowIso, existing.id).run();
+    await env.DB.prepare('UPDATE users SET name = ?, picture = ?, provider = ?, email_verified_at = COALESCE(email_verified_at, ?), updated_at = ? WHERE id = ?')
+      .bind(profile.name || '', profile.picture || '', 'google', nowIso, nowIso, existing.id).run();
     return existing.id;
   }
   const id = crypto.randomUUID();
   const trialEndsAt = new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString();
-  await env.DB.prepare('INSERT INTO users (id, email, name, picture, provider, trial_ends_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(id, profile.email, profile.name || '', profile.picture || '', 'google', trialEndsAt, nowIso, nowIso).run();
+  await env.DB.prepare('INSERT INTO users (id, email, name, picture, provider, trial_ends_at, email_verified_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(id, profile.email, profile.name || '', profile.picture || '', 'google', trialEndsAt, nowIso, nowIso, nowIso).run();
   return id;
 }
 
-async function createSession(env, userId) {
+export async function createSession(env, userId) {
   const id = crypto.randomUUID();
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000).toISOString();
   await env.DB.prepare('INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
@@ -208,7 +220,7 @@ export async function currentUser(env, request) {
   try {
     await ensureAuthTables(env);
     const row = await env.DB.prepare(
-      `SELECT u.id, u.email, u.name, u.picture, u.provider, u.trial_ends_at, u.created_at,
+      `SELECT u.id, u.email, u.name, u.picture, u.provider, u.trial_ends_at, u.email_verified_at, u.account_type, u.onboarded_at, u.created_at,
               s.expires_at AS session_expires_at
        FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?`
     ).bind(sessionId).first();
