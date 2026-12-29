@@ -139,7 +139,7 @@ async function sendToPlatform(env, destination, post, text) {
         auto_add_music: true,
       },
       source_info: { source: 'PULL_FROM_URL', photo_cover_index: 0, photo_images: [post.media_url] },
-      post_mode: 'DIRECT_POST',
+      post_mode: post.post_mode || 'DIRECT_POST',
       media_type: 'PHOTO',
     });
     if (result.error?.code && result.error.code !== 'ok') throw platformError(result.error.message || 'TikTok menolak posting', 400);
@@ -299,8 +299,8 @@ export default {
           const caption = String(form.get('caption') || '').slice(0, 2200);
           const mediaUrl = String(form.get('media_url') || '');
           try {
-            const result = await sendToPlatform(env, { platform: 'tiktok', chat_id: null }, { media_url: mediaUrl, caption_variants: '{}' }, caption);
-            return page('Hasil terbit', `<p>Status: <strong>published</strong></p><p>Konten terkirim ke TikTok sebagai posting privat (Hanya saya). ID kiriman: ${result.provider_message_id || '-'}</p><p><a href="/demo">Buat lagi</a></p>`);
+            const result = await sendToPlatform(env, { platform: 'tiktok', chat_id: null }, { media_url: mediaUrl, caption_variants: '{}', post_mode: 'MEDIA_UPLOAD' }, caption);
+            return page('Hasil terbit', `<p>Status: <strong>published</strong></p><p>Konten terkirim ke TikTok sebagai draf di kotak masuk kreator untuk diselesaikan di aplikasi TikTok. ID kiriman: ${result.provider_message_id || '-'}</p><p><a href="/demo">Buat lagi</a></p>`);
           } catch (err) {
             return page('Hasil terbit', `<p>Status: <strong>gagal</strong></p><p>${err.message}</p><p><a href="/demo">Coba lagi</a></p>`);
           }
