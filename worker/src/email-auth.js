@@ -5,6 +5,7 @@
 // Bila belum terpasang, TIDAK pura-pura terkirim — halaman check-email jujur
 // menyatakan pengiriman belum aktif (token tetap dibuat dan tersimpan hash-nya).
 import { ensureAuthTables, createSession, loginPage, currentUser } from './google-auth.js';
+import { A11Y_CSS } from './a11y-css.js';
 
 const TRIAL_DAYS = 14;
 const SESSION_DAYS = 30;
@@ -97,7 +98,7 @@ input{width:100%;margin-top:6px;padding:12px;border:1.5px solid #d6ddeb;border-r
 .google{display:flex;align-items:center;justify-content:center;margin-top:16px;padding:13px;border:1.5px solid #d6ddeb;border-radius:14px;color:#1C2C50;font-weight:650;text-decoration:none}
 .trial{margin-top:16px;font-size:13px;color:#586680;text-align:center}.trial b{color:#bc215b}
 .legal{margin-top:14px;font-size:12px;color:#8a97ad;text-align:center}.legal a{color:#8a97ad}
-.links{margin-top:18px;text-align:center;font-size:13.5px}.links a{color:#bc215b;font-weight:650}</style></head>
+.links{margin-top:18px;text-align:center;font-size:13.5px}.links a{color:#bc215b;font-weight:650}${A11Y_CSS}</style></head>
 <body><main class="card"><p class="logo">Beres<span>Konten</span></p><p class="tagline">Konten tayang, urusan beres.</p>
 <h1>${esc(title)}</h1><p class="sub">${esc(sub)}</p>${inner}
 <p class="legal">Dengan melanjutkan, kamu menyetujui <a href="/terms">Syarat Layanan</a> dan <a href="/privacy">Kebijakan Privasi</a> BeresKonten.</p>
@@ -112,10 +113,10 @@ export function registerPage({ message = '', name = '', email = '' } = {}) {
     <a class="google" href="/auth/google/start">Daftar dengan Google</a>
     <p class="trial">atau pakai email</p>
     <form method="post" action="/register">
-      <label>Nama<input name="name" required maxlength="80" autocomplete="name" value="${esc(name)}"></label>
-      <label>Email<input name="email" type="email" required autocomplete="email" value="${esc(email)}"></label>
-      <label>Kata sandi<input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
-      <p class="trial" style="text-align:left;margin-top:8px">Minimal 8 karakter.</p>
+      <label for="f-name">Nama</label><input id="f-name" name="name" required maxlength="80" autocomplete="name" value="${esc(name)}">
+      <label for="f-email">Email</label><input id="f-email" name="email" type="email" required autocomplete="email" value="${esc(email)}">
+      <label for="f-password">Kata sandi</label><input id="f-password" name="password" type="password" required minlength="8" autocomplete="new-password" aria-describedby="pw-hint">
+      <p class="trial" id="pw-hint" style="text-align:left;margin-top:8px">Minimal 8 karakter.</p>
       <button class="btn" type="submit">Buat akun</button>
     </form>
     <p class="trial">Akun baru langsung dapat <b>Pro Trial 14 hari</b>, tanpa kartu kredit.</p>
@@ -134,8 +135,8 @@ export function checkEmailPage({ email = '', sent = false, message = '' } = {}) 
     <p class="trial">Cek juga folder spam/promosi. Pendaftaran yang belum terkonfirmasi dalam ${VERIFY_HOURS} jam akan kedaluwarsa.</p>
     <form method="post" action="/check-email/resend"><button class="btn" type="submit">Kirim ulang link</button></form>
     <form method="post" action="/check-email/change" style="margin-top:22px">
-      <label>Email baru (kalau salah ketik)<input name="email" type="email" required autocomplete="email"></label>
-      <label>Kata sandi akun ini<input name="password" type="password" required autocomplete="current-password"></label>
+      <label for="f-email">Email baru (kalau salah ketik)</label><input id="f-email" name="email" type="email" required autocomplete="email">
+      <label for="f-password">Kata sandi akun ini</label><input id="f-password" name="password" type="password" required autocomplete="current-password">
       <button class="btn ghost" type="submit">Ganti email</button>
     </form>
     <p class="links"><a href="/login">Kembali masuk</a> · <a href="/auth/logout">Keluar</a></p>`,
@@ -148,7 +149,7 @@ function verifyPage() {
   return authCard({
     title: 'Mengaktifkan akunmu…',
     sub: 'Sebentar, link konfirmasimu sedang diperiksa.',
-    inner: `<p class="banner" id="msg">Memeriksa link…</p>
+    inner: `<p class="banner" id="msg" role="status" aria-live="polite">Memeriksa link…</p>
     <p class="links"><a href="/login">Ke halaman masuk</a></p>
     <script>
     (async () => {

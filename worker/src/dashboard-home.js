@@ -1,5 +1,7 @@
 // Dashboard umum BeresKonten — Overview semua platform, data asli dari DB.
 import { userProfileHtml } from './google-auth.js';
+import { A11Y_CSS } from './a11y-css.js';
+import { sidebarHtml } from './shell.js';
 
 const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -28,7 +30,7 @@ export function dashboardHomeHtml({ user, destinations = [], counts = {}, posts 
   const cards = PLATFORM_CARDS.map(([key, label, connect]) => {
     const list = byPlatform[key] || [];
     const body = list.length
-      ? list.map((d) => `<li><b>${esc(d.name || d.username || key)}</b>${d.username ? ' · ' + esc(d.username) : ''} <span class="health">Sehat</span></li>`).join('')
+      ? list.map((d) => `<li><b>${esc(d.name || d.username || key)}</b>${d.username ? ' · ' + esc(d.username) : ''} <span class="health">✓ Sehat</span></li>`).join('')
       : '<li class="muted">Belum terhubung</li>';
     const action = connect
       ? `<a class="btn${list.length ? ' ghost' : ''}" href="${connect}">${list.length ? 'Hubungkan lagi' : 'Hubungkan'}</a>`
@@ -44,7 +46,7 @@ export function dashboardHomeHtml({ user, destinations = [], counts = {}, posts 
   const destOptions = destinations.map((d) =>
     `<option value="${esc(d.id)}">${esc(d.platform)} · ${esc(d.name || d.username || d.id)}</option>`).join('');
   const rows = posts.map((x) =>
-    `<tr><td>${esc(String(x.text || '').slice(0, 80))}</td><td>${esc(x.status)}</td><td>${esc(x.scheduled_at || '-')}</td></tr>`).join('')
+    `<tr><td>${esc(String(x.text || '').slice(0, 80))}</td><td>${x.status==='published'?'✓ ':x.status==='failed'?'✕ ':'◷ '}${esc(x.status)}</td><td>${esc(x.scheduled_at || '-')}</td></tr>`).join('')
     || '<tr><td colspan="3" class="muted">Belum ada post. Yuk buat post pertamamu.</td></tr>';
 
   const getStarted = [
@@ -102,31 +104,9 @@ td,th{padding:10px 12px;border-bottom:1px solid #eef1f6;text-align:left}
 .checklist ul{list-style:none;margin:8px 0 0;padding:0}.checklist li{padding:4px 0}
 .checklist .done{color:#10734c}
 @media(max-width:820px){.layout{grid-template-columns:1fr}aside{border-right:0;border-bottom:1px solid #e1e6ef}}
-</style></head><body><div class="layout">
-<aside>
-<div class="logo">Beres<span>Konten</span></div>
-<p class="muted" style="margin:0 0 6px"><b>Workspace utama</b> · <a href="/dashboard/workspaces" style="display:inline;padding:0">Semua workspace</a></p>
-<h4>Akun <a class="plus" href="#akun" aria-label="Hubungkan akun">+</a></h4>
-<ul>${sidebarAccounts}</ul>
-<p><a class="btn" href="#buat-post" style="text-align:center">+ Post baru</a></p>
-<h4>Menu</h4>
-<a class="active" href="/dashboard">Overview</a>
-<a href="#post-terakhir">Post <span class="health">${counts.total ?? posts.length}</span></a>
-<a href="/dashboard/accounts">Komentar</a><a href="/dashboard/accounts">Pesan masuk</a>
-<h4>Terbitkan</h4>
-<a href="#buat-post">Kalender & jadwal</a><a href="#post-terakhir">Post</a><a href="/dashboard/accounts">Media & akun</a>
-<h4>Terlibat</h4>
-<a href="/dashboard/accounts">Komentar</a><a href="/dashboard/accounts">Otomasi</a><a href="/dashboard/accounts">Pesan</a><a href="#aktivitas">Analitik</a>
-<div class="sidefoot">
-<a href="/dashboard/mcp">Hubungkan AI (MCP)</a>
-<a href="/dashboard/affiliate">Ajak & dapatkan</a>
-<a href="/dashboard/api-key">API key</a>
-<a href="/dashboard/settings">Pengaturan</a>
-<p class="card" style="padding:12px;margin:12px 0"><b>${platformsConnected}/10 platform terhubung</b><br><button class="btn ghost" type="button" onclick="document.getElementById('all-platforms').showModal()">Semua platform</button></p>
-${user ? `<p style="margin:12px 0 0"><b>${esc(user.name || user.email)}</b><br><small class="muted">${esc(user.email)}<br>${user.account_type ? esc(user.account_type) + '<br>' : ''}${user.trial_active ? `Pro Trial · sisa ${user.trial_days_left} hari` : 'Pro Trial berakhir'}</small><br><a href="/auth/logout" style="padding:0;color:#bc215b;font-weight:650">Keluar</a></p>` : '<p><a href="/login">Masuk</a> · <a href="/register">Daftar</a></p>'}
-</div>
-</aside>
-<main>
+${A11Y_CSS}</style></head><body><a class="skip" href="#konten">Lewati ke konten utama</a><div class="layout">
+${sidebarHtml({ user, active: 'overview', destinations, counts, platformsConnected })}
+<main id="konten">
 <h1>${greeting}, ${esc(firstName)}</h1>
 <p class="muted">${esc(todayId)} · Ini ringkasan BeresKonten kamu. Konten tayang, urusan beres.</p>
 ${ok ? `<p class="ok">${esc(ok)}</p>` : ''}
@@ -146,21 +126,21 @@ ${user ? userProfileHtml(user) : '<p class="card">Kamu belum masuk. <a href="/lo
 <div class="card stat"><b>${counts.failed || 0}</b>Gagal</div>
 </section>
 <h2 id="aktivitas">Aktivitas 30 hari terakhir</h2>
-<section class="card"><div class="chart">${bars}</div>
+<section class="card"><div class="chart" role="img" aria-label="Grafik batang aktivitas post 30 hari terakhir">${bars}</div>
 <p class="muted">${totalAct ? `${totalAct} post dibuat dalam 30 hari terakhir.` : 'Belum ada aktivitas post dalam 30 hari terakhir.'}</p></section>
 <h2 id="akun">Akun terhubung</h2>
 <div class="grid">${cards}</div>
 <h2 id="buat-post">Buat post / jadwalkan</h2>
 <form class="card" method="post" action="/dashboard/schedule">
-<label>Tujuan posting <select name="destination_id">${destOptions || '<option value="">Hubungkan akun dulu</option>'}</select></label>
-<label>Caption <textarea name="caption" rows="4" required placeholder="Tulis caption kontenmu"></textarea></label>
-<label>URL media (foto/video publik, bila perlu) <input name="media_url" type="url" placeholder="https://..."></label>
-<label>Jadwal tayang (WIB) <input name="scheduled_at" type="datetime-local"></label>
+<label for="f-tujuan">Tujuan posting</label><select id="f-tujuan" name="destination_id">${destOptions || '<option value="">Hubungkan akun dulu</option>'}</select>
+<label for="f-caption">Caption</label><textarea id="f-caption" name="caption" rows="4" required placeholder="Tulis caption kontenmu"></textarea>
+<label for="f-media">URL media (foto/video publik, bila perlu)</label><input id="f-media" name="media_url" type="url" placeholder="https://...">
+<label for="f-jadwal">Jadwal tayang (WIB)</label><input id="f-jadwal" name="scheduled_at" type="datetime-local">
 <button class="btn" type="submit">Jadwalkan</button>
 <p class="muted">Kosongkan jadwal untuk tayang secepatnya lewat antrean.</p>
 </form>
 <h2 id="post-terakhir">Post terakhir</h2>
-<table><tr><th>Konten</th><th>Status</th><th>Jadwal</th></tr>${rows}</table>
+<table><caption class="muted" style="text-align:left;padding:10px 12px">Post terakhir dan statusnya</caption><tr><th scope="col">Konten</th><th scope="col">Status</th><th scope="col">Jadwal</th></tr>${rows}</table>
 </main></div>
 <dialog id="all-platforms" style="border:1px solid #e1e6ef;border-radius:18px;padding:22px;max-width:min(560px,92vw)">
 <h3>Semua platform</h3><p class="muted">Satu akun BeresKonten bisa menampung banyak akun di tiap platform.</p>

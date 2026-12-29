@@ -3,6 +3,7 @@
 // mengembalikan Response untuk /login dan /auth/google/*, atau null kalau bukan rute ini.
 // Butuh secret Cloudflare GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET.
 
+import { A11Y_CSS } from './a11y-css.js';
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GOOGLE_USERINFO_URL = 'https://openidconnect.googleapis.com/v1/userinfo';
@@ -64,6 +65,7 @@ export function loginPage({ message = '' } = {}) {
   .back:hover { color: #EC4380; }
   .legal { margin-top: 14px; font-size: 12px; color: #8a97ad; }
   .legal a { color: #8a97ad; }
+  ${A11Y_CSS}
 </style>
 </head>
 <body>
@@ -76,9 +78,9 @@ export function loginPage({ message = '' } = {}) {
     <a class="google-btn" href="/auth/google/start">${GOOGLE_G}Masuk dengan Google</a>
     <p class="trial">atau pakai email</p>
     <form method="post" action="/login" style="text-align:left;margin-top:14px">
-      <label style="display:block;font-weight:650;font-size:13.5px">Email<input name="email" type="email" required autocomplete="email" style="width:100%;margin:6px 0 12px;padding:12px;border:1.5px solid #d6ddeb;border-radius:12px;font:inherit"></label>
-      <label style="display:block;font-weight:650;font-size:13.5px">Kata sandi<input name="password" type="password" required autocomplete="current-password" style="width:100%;margin:6px 0 14px;padding:12px;border:1.5px solid #d6ddeb;border-radius:12px;font:inherit"></label>
-      <button type="submit" style="width:100%;padding:13px;border:0;border-radius:14px;background:#EC4380;color:#fff;font:inherit;font-weight:700;cursor:pointer">Masuk</button>
+      <label for="f-email" style="display:block;font-weight:650;font-size:13.5px">Email</label><input id="f-email" name="email" type="email" required autocomplete="email" style="width:100%;margin:6px 0 12px;padding:12px;border:1.5px solid #d6ddeb;border-radius:12px;font:inherit">
+      <label for="f-password" style="display:block;font-weight:650;font-size:13.5px">Kata sandi</label><input id="f-password" name="password" type="password" required autocomplete="current-password" style="width:100%;margin:6px 0 14px;padding:12px;border:1.5px solid #d6ddeb;border-radius:12px;font:inherit">
+      <button type="submit" style="width:100%;padding:13px;border:0;border-radius:14px;background:#b81c58;color:#fff;min-height:44px;font:inherit;font-weight:700;cursor:pointer">Masuk</button>
     </form>
     <p class="trial">Belum punya akun? <a href="/register" style="color:#bc215b;font-weight:650">Daftar gratis</a> — langsung dapat <b>Pro Trial 14 hari</b>, tanpa kartu kredit.</p>
     <a class="back" href="/">&larr; Kembali ke beranda</a>
@@ -244,6 +246,6 @@ export function userProfileHtml(user) {
   const trial = user.trial_active
     ? `Pro Trial · sisa <b>${user.trial_days_left} hari</b>`
     : 'Pro Trial sudah berakhir';
-  const pic = user.picture ? `<img src="${esc(user.picture)}" alt="" width="40" height="40" style="border-radius:50%;object-fit:cover;flex:none">` : '';
-  return `<div style="display:flex;align-items:center;gap:12px;background:#fff;border:1px solid #e1e6ef;border-radius:16px;padding:12px 16px;margin:0 0 16px;font:14px system-ui;color:#1C2C50">${pic}<div style="min-width:0"><b>${esc(user.name || user.email)}</b><br><span style="color:#586680">${esc(user.email)}</span><br><span style="color:#bc215b">${trial}</span></div><a href="/auth/logout" style="margin-left:auto;font-weight:650;color:#bc215b">Keluar</a></div>`;
+  const pic = user.picture ? `<img src="${esc(user.picture)}" alt="Foto profil ${esc(user.name || user.email)}" width="40" height="40" style="border-radius:50%;object-fit:cover;flex:none">` : '';
+  return `<div style="display:flex;align-items:center;gap:12px;background:#fff;border:1px solid #e1e6ef;border-radius:16px;padding:12px 16px;margin:0 0 16px;font:14px system-ui;color:#1C2C50">${pic}<div style="min-width:0"><b>${esc(user.name || user.email)}</b><br><span style="color:#47566e">${esc(user.email)}</span><br><span style="color:#bc215b">${trial}</span></div><a href="/auth/logout" style="margin-left:auto;font-weight:650;color:#bc215b;display:inline-flex;align-items:center;min-height:44px;padding:0 8px">Keluar</a></div>`;
 }
