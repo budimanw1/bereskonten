@@ -1,7 +1,7 @@
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === '/' || url.pathname === '/index.html' || /\.(jpg|jpeg|png|webp)$/.test(url.pathname)) return env.ASSETS.fetch(request);
+    if (url.pathname === '/' || url.pathname === '/index.html' || (/\.(jpg|jpeg|png|webp)$/.test(url.pathname) && !url.pathname.startsWith('/media/'))) return env.ASSETS.fetch(request);
     const target = 'https://bereskonten-api.devnoca.workers.dev' + url.pathname + url.search;
     const headers = new Headers(request.headers);
     headers.set('x-forwarded-host', url.host);
