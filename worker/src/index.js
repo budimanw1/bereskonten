@@ -8,6 +8,7 @@ import { dashboardHomeHtml } from './dashboard-home.js';
 import { handleEmailAuth, handleOnboarding } from './email-auth.js';
 import { A11Y_CSS } from './a11y-css.js';
 import { shellPage } from './shell.js';
+import { termsPage, privacyPage } from './legal-pages.js';
 const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'facebook', 'x', 'pinterest', 'linkedin', 'discord'];
 const MAX_RETRIES = 3;
 const RETRY_DELAYS_MS = [30_000, 120_000, 600_000];
@@ -488,8 +489,8 @@ async function handleRequest(request, env) {
           <li>⬜ API key per akun, webhook, rate limit, error docs</li>
           <li>⬜ Profile, connect link, headless connect, MCP, n8n</li></ul>`);
 
-      if (path === '/privacy') return page('Kebijakan Privasi', '<p>BeresKonten hanya memakai data yang diperlukan untuk menjadwalkan dan menerbitkan konten yang Anda buat sendiri: isi konten, jadwal, dan token akses platform yang Anda sambungkan. Token disimpan terenkripsi sebagai secret dan tidak dijual atau dibagikan ke pihak lain. Konten hanya diterbitkan ke akun yang Anda sambungkan dan Anda setujui. Anda dapat mencabut akses kapan saja dari pengaturan platform terkait dan meminta penghapusan data melalui halaman ini. Kami tidak meminta kata sandi akun media sosial Anda.</p>');
-      if (path === '/terms') return page('Syarat Layanan', '<p>Dengan memakai BeresKonten Anda setuju hanya menerbitkan konten yang Anda miliki haknya, mematuhi aturan tiap platform, dan meninjau konten sebelum tayang. Layanan disediakan apa adanya selama masa pengembangan; ketersediaan fitur tiap platform mengikuti izin resmi platform tersebut.</p>');
+      if (path === '/privacy') return new Response(privacyPage(), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      if (path === '/terms') return new Response(termsPage(), { headers: { 'content-type': 'text/html; charset=utf-8' } });
 
       if (path === '/auth/tiktok/start') {
         if (!(env.TIKTOK_SANDBOX_CLIENT_KEY || env.TIKTOK_CLIENT_KEY)) return page('TikTok belum siap', '<p>TIKTOK_CLIENT_KEY belum diset di server.</p>');
