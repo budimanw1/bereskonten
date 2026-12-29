@@ -295,33 +295,15 @@ export default {
             <p><button type="submit">Terbitkan sekarang</button></p></form>`);
         }
         if (path === '/demo/publish' && method === 'POST') {
-          for (const sql of [
-            'ALTER TABLE destinations ADD COLUMN chat_id TEXT',
-            'ALTER TABLE destinations ADD COLUMN username TEXT',
-            'ALTER TABLE posts ADD COLUMN media_url TEXT',
-            'ALTER TABLE posts ADD COLUMN caption_variants TEXT NOT NULL DEFAULT \'{}\'',
-            'ALTER TABLE deliveries ADD COLUMN provider_message_id TEXT',
-            'ALTER TABLE deliveries ADD COLUMN error TEXT',
-          ]) { try { await env.DB.prepare(sql).run(); } catch {} }
           const form = await request.formData();
           const caption = String(form.get('caption') || '').slice(0, 2200);
           const mediaUrl = String(form.get('media_url') || '');
-          let dest = await env.DB.prepare("SELECT * FROM destinations WHERE platform = 'tiktok' ORDER BY created_at").first();
-          if (!dest) {
-            const id = crypto.randomUUID();
-            await env.DB.prepare('INSERT INTO destinations (id, platform, name, chat_id, username, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-              .bind(id, 'tiktok', 'TikTok tersambung', null, null, now(), now()).run();
-            dest = await env.DB.prepare('SELECT * FROM destinations WHERE id = ?').bind(id).first();
+          try {
+            const result = await sendToPlatform(env, { platform: 'tiktok', chat_id: null }, { media_url: mediaUrl, caption_variants: '{}' }, caption);
+            return page('Hasil terbit', `<p>Status: <strong>published</strong></p><p>Konten terkirim ke TikTok sebagai posting privat (Hanya saya). ID kiriman: ${result.provider_message_id || '-'}</p><p><a href="/demo">Buat lagi</a></p>`);
+          } catch (err) {
+            return page('Hasil terbit', `<p>Status: <strong>gagal</strong></p><p>${err.message}</p><p><a href="/demo">Coba lagi</a></p>`);
           }
-          const postId = crypto.randomUUID();
-          await env.DB.prepare('INSERT INTO posts (id, text, media_url, destination_ids, caption_variants, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-            .bind(postId, caption, mediaUrl, JSON.stringify([dest.id]), '{}', 'draft', now(), now()).run();
-          const post = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(postId).first();
-          await schedulePost(env, post, now());
-          const delivery = await env.DB.prepare('SELECT * FROM deliveries WHERE post_id = ?').bind(postId).first();
-          await attemptDelivery(env, delivery);
-          const done = await env.DB.prepare('SELECT * FROM deliveries WHERE id = ?').bind(delivery.id).first();
-          return page('Hasil terbit', `<p>Status: <strong>${done.status}</strong></p><p>${done.error || 'Konten terkirim ke TikTok sebagai posting privat (Hanya saya).'}</p><p><a href="/demo">Buat lagi</a></p>`);
         }
       }
       if (path === '/tiktok-developers-site-verification.txt') return new Response('tiktok-developers-site-verification=7h4O3Qw3I6T7rFyq4jWQ2r0C1zYg6FqM', { headers: { 'content-type': 'text/plain' } });
