@@ -145,6 +145,56 @@ async function graphCall(url, token, payload) {
   if (!res.ok || (body.error && body.error.code && body.error.code !== 'ok')) throw platformError(`${body.error?.code || ''} ${body.error?.message || `HTTP ${res.status}`}`.trim(), res.status);
   return body;
 }
+async function graphGet(url, token) {
+  let res;
+  try { res = await fetch(url, { headers: { authorization: `Bearer ${token}` } }); }
+  catch (e) { const err = new Error(`Platform tidak terjangkau: ${e.message}`); err.code = 'unknown'; throw err; }
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || body.error) throw platformError(`${body.error?.code || ''} ${body.error?.message || `HTTP ${res.status}`}`.trim(), res.status);
+  return body;
+}
+async function metaConnectionToken(env) {
+  if (env.META_ACCESS_TOKEN) return env.META_ACCESS_TOKEN;
+  const conn = await env.DB.prepare("SELECT access_token FROM connections WHERE platform = 'meta' ORDER BY created_at DESC").first().catch(() => null);
+  return conn?.access_token || null;
+}
+async function facebookPageToken(env, pageId) {
+  if (env.META_PAGE_ACCESS_TOKEN) return env.META_PAGE_ACCESS_TOKEN;
+  const token = await metaConnectionToken(env);
+  if (!token) { const err = new Error('Meta belum disambungkan, buka /auth/meta/start untuk otorisasi'); err.code = 'needs_reauth'; throw err; }
+  try {
+    const page = await graphGet(`https://graph.facebook.com/v21.0/${pageId}?fields=access_token,name`, token);
+    if (page.access_token) return page.access_token;
+  } catch (e) { if (e.code === 'unknown') throw e; }
+  const accounts = await graphGet('https://graph.facebook.com/v21.0/me/accounts?fields=id,name,access_token&limit=100', token);
+  const found = (accounts.data || []).find((a) => String(a.id) === String(pageId));
+  if (found?.access_token) return found.access_token;
+  throw platformError('Token halaman Fanspage tidak ditemukan, hubungkan ulang Meta dan pilih halamannya', 403);
+}
+async function syncMetaDestinations(env) {
+  const token = await metaConnectionToken(env);
+  if (!token) { const err = new Error('Meta belum disambungkan'); err.code = 'needs_reauth'; throw err; }
+  const accounts = await graphGet('https://graph.facebook.com/v21.0/me/accounts?fields=id,name,instagram_business_account{id,username}&limit=100', token);
+  const synced = [];
+  for (const page of accounts.data || []) {
+    const items = [{ platform: 'facebook', name: page.name || 'Fanspage', chat_id: String(page.id), username: null }];
+    const ig = page.instagram_business_account;
+    if (ig?.id) items.push({ platform: 'instagram', name: ig.username ? '@' + ig.username : (page.name || 'Instagram'), chat_id: String(ig.id), username: ig.username || null });
+    for (const item of items) {
+      const existing = await env.DB.prepare('SELECT id FROM destinations WHERE platform = ? AND chat_id = ?').bind(item.platform, item.chat_id).first();
+      if (existing) {
+        await env.DB.prepare('UPDATE destinations SET name = ?, username = ?, updated_at = ? WHERE id = ?').bind(item.name, item.username, now(), existing.id).run();
+        synced.push({ id: existing.id, ...item });
+      } else {
+        const id = crypto.randomUUID();
+        await env.DB.prepare('INSERT INTO destinations (id, platform, name, chat_id, username, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .bind(id, item.platform, item.name, item.chat_id, item.username, now(), now()).run();
+        synced.push({ id, ...item });
+      }
+    }
+  }
+  return synced;
+}
 function requireToken(env, names, label) {
   for (const name of names) if (env[name]) return env[name];
   const err = new Error(`${label} belum disambungkan (${names.join(' / ')} belum diset)`);
@@ -156,15 +206,16 @@ function requireToken(env, names, label) {
 async function sendToPlatform(env, destination, post, text) {
   const externalId = destination.chat_id;
   if (destination.platform === 'facebook') {
-    const token = requireToken(env, ['META_PAGE_ACCESS_TOKEN', 'META_ACCESS_TOKEN'], 'Fanspage');
     if (!externalId) throw platformError('chat_id Fanspage (Page ID) wajib diisi', 400);
+    const token = await facebookPageToken(env, externalId);
     const result = post.media_url
       ? await graphCall(`https://graph.facebook.com/v21.0/${externalId}/photos`, token, { url: post.media_url, caption: text })
       : await graphCall(`https://graph.facebook.com/v21.0/${externalId}/feed`, token, { message: text });
     return { provider_message_id: String(result.post_id || result.id) };
   }
   if (destination.platform === 'instagram') {
-    const token = requireToken(env, ['INSTAGRAM_ACCESS_TOKEN', 'META_ACCESS_TOKEN'], 'Instagram');
+    const token = env.INSTAGRAM_ACCESS_TOKEN || await metaConnectionToken(env);
+    if (!token) { const err = new Error('Instagram belum disambungkan lewat Meta'); err.code = 'needs_reauth'; throw err; }
     if (!externalId) throw platformError('chat_id Instagram (IG User ID) wajib diisi', 400);
     if (!post.media_url) throw platformError('Instagram butuh media_url (foto/video publik)', 400);
     const container = await graphCall(`https://graph.facebook.com/v21.0/${externalId}/media`, token, { image_url: post.media_url, caption: text });
@@ -535,6 +586,7 @@ export default {
         const tools = [
           { name: 'me', description: 'Info akun BeresKonten', inputSchema: { type: 'object', properties: {} } },
           { name: 'list_accounts', description: 'Daftar akun sosial terhubung', inputSchema: { type: 'object', properties: {} } },
+          { name: 'sync_meta_accounts', description: 'Sinkronkan Fanspage dan Instagram dari koneksi Meta jadi tujuan posting', inputSchema: { type: 'object', properties: {} } },
           { name: 'list_destinations', description: 'Daftar tujuan posting', inputSchema: { type: 'object', properties: {} } },
           { name: 'list_posts', description: 'Daftar post', inputSchema: { type: 'object', properties: {} } },
           { name: 'create_post', description: 'Buat post, jadwalkan dengan scheduled_at ISO', inputSchema: { type: 'object', properties: { text: { type: 'string' }, media_url: { type: 'string' }, scheduled_at: { type: 'string' }, destination_ids: { type: 'array', items: { type: 'string' } } }, required: ['text'] } },
@@ -577,11 +629,11 @@ export default {
         if (rpc.method === 'tools/list') return reply({ tools });
         if (rpc.method === 'tools/call') {
           const name = rpc.params?.name; const args = rpc.params?.arguments || {};
-          const routes = { me: ['GET','/v1/me'], list_accounts: ['GET','/v1/accounts'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], list_feed: ['GET','/v1/feed'], list_mentions: ['GET','/v1/mentions'], list_workspaces: ['GET','/v1/workspaces'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], insights_summary: ['GET','/v1/insights/summary'] };
+          const routes = { me: ['GET','/v1/me'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], list_feed: ['GET','/v1/feed'], list_mentions: ['GET','/v1/mentions'], list_workspaces: ['GET','/v1/workspaces'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], insights_summary: ['GET','/v1/insights/summary'] };
           let route = routes[name];
           if (name === 'publish_post') route = ['POST', `/v1/posts/${args.id}/publish-now`]; if (name === 'cancel_scheduled') route = ['POST', `/v1/posts/${args.id}/cancel`]; if (name === 'get_post') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'update_post') route = ['PATCH', `/v1/posts/${args.id}`]; if (name === 'retry_delivery') route = ['POST', `/v1/deliveries/${args.id}/retry`]; if (name === 'account_insights') route = ['GET', `/v1/accounts/${args.id}/insights`]; if (name === 'disconnect_account') route = ['DELETE', `/v1/accounts/${args.id}`]; if (name === 'delete_idea') route = ['DELETE', `/v1/ideas/${args.id}`]; if (name === 'delete_link') route = ['DELETE', `/v1/links/${args.id}`]; if (name === 'delete_webhook') route = ['DELETE', `/v1/webhooks/${args.id}`]; if (name === 'delete_post') route = ['DELETE', `/v1/posts/${args.id}`];
           if (!route) return json({ jsonrpc: '2.0', id: rpc.id ?? null, error: { code: -32602, message: 'tool tidak dikenal' } });
-          const inner = await fetch(new URL(route[1], url.origin), { method: route[0], headers: { authorization: request.headers.get('authorization') || '', 'content-type': 'application/json' }, body: route[0] === 'POST' ? JSON.stringify(args) : undefined });
+          const inner = await fetch(new URL(route[1], env.API_ORIGIN || 'https://bereskonten-api.devnoca.workers.dev'), { method: route[0], headers: { authorization: request.headers.get('authorization') || '', 'content-type': 'application/json' }, body: ['POST','PATCH'].includes(route[0]) ? JSON.stringify(args) : undefined });
           const data = await inner.text();
           return reply({ content: [{ type: 'text', text: data }], isError: !inner.ok });
         }
@@ -654,7 +706,9 @@ export default {
       if (!data.access_token) return page('Meta gagal', '<p>' + JSON.stringify(data) + '</p>');
       await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT, open_id TEXT, access_token TEXT, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT)').run();
       try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN open_id TEXT').run(); } catch(e) {} try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN scope TEXT').run(); } catch(e) {} await env.DB.prepare('INSERT INTO connections (id, platform, access_token, refresh_token, open_id, scope, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(crypto.randomUUID(), 'meta', data.access_token, '', '', '', Date.now() + 5184000000, now(), now()).run();
-      return page('Meta tersambung', '<p>Akun Meta tersambung ke BeresKonten.</p><p><a href="/dashboard">Ke dashboard</a></p>');
+      let synced = [];
+      try { synced = await syncMetaDestinations(env); } catch (e) {}
+      return page('Meta tersambung', '<p>Akun Meta tersambung ke BeresKonten.</p>' + (synced.length ? '<p>Tujuan posting: ' + synced.map(d => d.platform + ' ' + d.name).join(', ') + '.</p>' : '') + '<p><a href="/dashboard">Ke dashboard</a></p>');
     }
     if (path === '/auth/logout') return new Response(null, { status: 302, headers: { location: '/', 'set-cookie': 'bk_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax' } });
       if (path === '/health') return json({ ok: true, service: 'bereskonten', version: '0.1.0' });
@@ -676,6 +730,15 @@ export default {
         return json({ data: results });
       }
 
+      if (path === '/v1/accounts/sync-meta' && method === 'POST') {
+        try { return json({ data: await syncMetaDestinations(env) }); }
+        catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message); }
+      }
+      const delKey = path.match(/^\/v1\/api-keys\/by-name\/(.+)$/);
+      if (delKey && method === 'DELETE') {
+        await env.DB.prepare('DELETE FROM api_keys WHERE name = ?').bind(decodeURIComponent(delKey[1])).run();
+        return json({ ok: true });
+      }
       if (path === '/v1/comments' && method === 'GET') return json({ data: [] });
       if (path === '/v1/ideas') {
         await env.DB.prepare('CREATE TABLE IF NOT EXISTS ideas (id TEXT PRIMARY KEY, text TEXT, created_at TEXT)').run();
