@@ -1,6 +1,7 @@
 // BeresKonten API — Cloudflare Worker + D1 + Cron Trigger.
 // Endpoint sama dengan versi Node di ../src/app.js.
 import { metaCallbackPage } from './meta-callback.js';
+import { GAMIS_JPG_BASE64 } from './gamis-image.js';
 const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'facebook', 'x', 'pinterest', 'linkedin', 'discord'];
 const MAX_RETRIES = 3;
 const RETRY_DELAYS_MS = [30_000, 120_000, 600_000];
@@ -566,6 +567,10 @@ async function handleRequest(request, env) {
         }
       }
       if (path === '/tiktok-developers-site-verification.txt') return new Response('tiktok-developers-site-verification=7h4O3Qw3I6T7rFyq4jWQ2r0C1zYg6FqM', { headers: { 'content-type': 'text/plain' } });
+      if (path === '/media/gamis-lemari-muslim.jpg') {
+        const bytes = Uint8Array.from(atob(GAMIS_JPG_BASE64), (c) => c.charCodeAt(0));
+        return new Response(bytes, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=86400' } });
+      }
       if (path === '/logo.jpg') {
         const bytes = Uint8Array.from(atob(LOGO_JPG_BASE64), (c) => c.charCodeAt(0));
         return new Response(bytes, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=86400' } });
