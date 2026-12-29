@@ -642,7 +642,7 @@ export default {
     if (path === '/auth/meta/start') {
       const appId = env.META_APP_ID || '1602644126258566';
       const redirect = 'https://' + (request.headers.get('x-forwarded-host') || url.host) + '/auth/meta/callback';
-      const scope = 'pages_manage_posts,pages_read_engagement,instagram_basic,instagram_content_publish,instagram_manage_comments,threads_basic,threads_content_publish';
+      const scope = 'public_profile';
       return Response.redirect('https://www.facebook.com/v21.0/dialog/oauth?client_id=' + appId + '&redirect_uri=' + encodeURIComponent(redirect) + '&scope=' + scope + '&response_type=code', 302);
     }
     if (path === '/auth/meta/callback') {
