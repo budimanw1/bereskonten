@@ -539,6 +539,12 @@ export default {
           { name: 'list_posts', description: 'Daftar post', inputSchema: { type: 'object', properties: {} } },
           { name: 'create_post', description: 'Buat post, jadwalkan dengan scheduled_at ISO', inputSchema: { type: 'object', properties: { text: { type: 'string' }, media_url: { type: 'string' }, scheduled_at: { type: 'string' }, destination_ids: { type: 'array', items: { type: 'string' } } }, required: ['text'] } },
           { name: 'publish_post', description: 'Terbitkan post sekarang', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
+          { name: 'list_comments', description: 'Daftar komentar', inputSchema: { type: 'object', properties: {} } },
+          { name: 'list_ideas', description: 'Daftar ide konten', inputSchema: { type: 'object', properties: {} } },
+          { name: 'create_idea', description: 'Buat ide konten', inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } },
+          { name: 'list_links', description: 'Daftar link pendek', inputSchema: { type: 'object', properties: {} } },
+          { name: 'create_link', description: 'Buat link pendek', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
+          { name: 'list_media', description: 'Daftar media', inputSchema: { type: 'object', properties: {} } },
           { name: 'insights_summary', description: 'Ringkasan statistik', inputSchema: { type: 'object', properties: {} } },
         ];
         const reply = (result) => json({ jsonrpc: '2.0', id: rpc.id ?? null, result });
@@ -547,7 +553,7 @@ export default {
         if (rpc.method === 'tools/list') return reply({ tools });
         if (rpc.method === 'tools/call') {
           const name = rpc.params?.name; const args = rpc.params?.arguments || {};
-          const routes = { me: ['GET','/v1/me'], list_accounts: ['GET','/v1/accounts'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], insights_summary: ['GET','/v1/insights/summary'] };
+          const routes = { me: ['GET','/v1/me'], list_accounts: ['GET','/v1/accounts'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], list_media: ['GET','/v1/media'], insights_summary: ['GET','/v1/insights/summary'] };
           let route = routes[name];
           if (name === 'publish_post') route = ['POST', `/v1/posts/${args.id}/publish-now`];
           if (!route) return json({ jsonrpc: '2.0', id: rpc.id ?? null, error: { code: -32602, message: 'tool tidak dikenal' } });
@@ -627,6 +633,19 @@ export default {
         const { results } = await env.DB.prepare('SELECT id, platform, open_id, scope, expires_at, created_at FROM connections ORDER BY created_at').all();
         return json({ data: results });
       }
+
+      if (path === '/v1/comments' && method === 'GET') return json({ data: [] });
+      if (path === '/v1/ideas') {
+        await env.DB.prepare('CREATE TABLE IF NOT EXISTS ideas (id TEXT PRIMARY KEY, text TEXT, created_at TEXT)').run();
+        if (method === 'POST') { const id = crypto.randomUUID(); await env.DB.prepare('INSERT INTO ideas (id, text, created_at) VALUES (?, ?, ?)').bind(id, body.text || '', now()).run(); return json({ id, text: body.text || '' }); }
+        const { results } = await env.DB.prepare('SELECT * FROM ideas ORDER BY created_at DESC').all(); return json({ data: results });
+      }
+      if (path === '/v1/links') {
+        await env.DB.prepare('CREATE TABLE IF NOT EXISTS links (id TEXT PRIMARY KEY, url TEXT, clicks INTEGER DEFAULT 0, created_at TEXT)').run();
+        if (method === 'POST') { const id = crypto.randomUUID().slice(0,8); await env.DB.prepare('INSERT INTO links (id, url, created_at) VALUES (?, ?, ?)').bind(id, body.url || '', now()).run(); return json({ id, url: body.url || '', short_url: url.origin + '/l/' + id }); }
+        const { results } = await env.DB.prepare('SELECT * FROM links ORDER BY created_at DESC').all(); return json({ data: results });
+      }
+      if (path === '/v1/media' && method === 'GET') return json({ data: [] });
       if (path === '/v1/destinations' && method === 'GET') {
         const { results } = await env.DB.prepare('SELECT * FROM destinations ORDER BY created_at').all();
         return json({ data: results.map(publicDestination) });
