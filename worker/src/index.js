@@ -556,10 +556,27 @@ export default {
         }
         return json({ jsonrpc: '2.0', id: rpc.id ?? null, error: { code: -32601, message: 'method tidak dikenal' } });
       }
+
+      if (path === '/dashboard/api-key') {
+        await env.DB.prepare('CREATE TABLE IF NOT EXISTS api_keys (id TEXT PRIMARY KEY, name TEXT, key_hash TEXT, created_at TEXT)').run();
+        if (method === 'POST') {
+          const form = await request.formData();
+          const key = 'bk_' + [...crypto.getRandomValues(new Uint8Array(24))].map(b=>b.toString(16).padStart(2,'0')).join('');
+          const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)))].map(b=>b.toString(16).padStart(2,'0')).join('');
+          await env.DB.prepare('INSERT INTO api_keys (id, name, key_hash, created_at) VALUES (?, ?, ?, ?)').bind(crypto.randomUUID(), form.get('name') || 'API key', digest, now()).run();
+          return page('API key baru', `<p>Simpan sekarang, key ini hanya ditampilkan sekali:</p><p><code>${key}</code></p><p>Pakai sebagai header <code>Authorization: Bearer ${key}</code> untuk REST API dan MCP di /mcp.</p><p><a href="/dashboard/api-key">Kembali</a></p>`);
+        }
+        const { results } = await env.DB.prepare('SELECT name, created_at FROM api_keys ORDER BY created_at DESC').all();
+        return page('API key', `<form method="post"><label>Nama key <input name="name" value="Muse"></label> <button>Buat API key</button></form><h2>Key yang ada</h2><ul>${results.map(r=>`<li>${r.name} — ${r.created_at}</li>`).join('') || '<li>Belum ada</li>'}</ul><p><a href="/dashboard">Dashboard</a></p>`);
+      }
       if (path === '/health') return json({ ok: true, service: 'bereskonten', version: '0.1.0' });
       if (path === '/v1/openapi.json') return json({ openapi: '3.1.0', info: { title: 'BeresKonten API', version: '0.1.0' }, endpoints: ENDPOINTS });
       if (env.BERESKONTEN_API_KEY && request.headers.get('authorization') !== `Bearer ${env.BERESKONTEN_API_KEY}`) {
-        return fail(401, 'unauthorized', 'Header Authorization: Bearer <api_key> wajib dan harus benar');
+        await env.DB.prepare('CREATE TABLE IF NOT EXISTS api_keys (id TEXT PRIMARY KEY, name TEXT, key_hash TEXT, created_at TEXT)').run();
+        const presented = (request.headers.get('authorization') || '').replace(/^Bearer /, '');
+        const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(presented)))].map(b=>b.toString(16).padStart(2,'0')).join('');
+        const found = presented ? await env.DB.prepare('SELECT id FROM api_keys WHERE key_hash = ?').bind(digest).first() : null;
+        if (!found) return fail(401, 'unauthorized', 'Header Authorization: Bearer <api_key> wajib dan harus benar');
       }
       const body = method === 'GET' || method === 'DELETE' ? {} : await request.json().catch(() => ({}));
 
