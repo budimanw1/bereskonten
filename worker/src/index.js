@@ -282,7 +282,7 @@ export default {
         return res;
       }
 
-      if (path === '/demo' || path === '/demo/publish') {
+      if (path === '/demo' || path === '/demo/publish' || path === '/demo/status') {
         const cookie = request.headers.get('cookie') || '';
         const sess = (cookie.match(/bk_session=([0-9a-f-]{36})/) || [])[1];
         const conn = sess ? await env.DB.prepare("SELECT id FROM connections WHERE id = ? AND platform = 'tiktok'").bind(sess).first().catch(() => null) : null;
