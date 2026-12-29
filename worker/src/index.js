@@ -209,6 +209,32 @@ async function threadsGet(path, token) {
   if (!res.ok || data.error) throw Object.assign(new Error(data.error?.message || ('Threads API ' + res.status)), { code: 'failed' });
   return data;
 }
+
+async function destinationByPlatform(env, platform, destinationId) {
+  const d = destinationId
+    ? await env.DB.prepare('SELECT * FROM destinations WHERE id = ? OR chat_id = ?').bind(destinationId, destinationId).first()
+    : await env.DB.prepare('SELECT * FROM destinations WHERE platform = ? ORDER BY created_at LIMIT 1').bind(platform).first();
+  if (!d || d.platform !== platform) throw Object.assign(new Error(platform + ' belum terhubung/sinkron. Hubungkan akun lalu sinkronkan dulu.'), { code: 'needs_reauth' });
+  return d;
+}
+async function threadsContext(env, destinationId) {
+  const conn = await threadsConnection(env).catch(async (e) => {
+    if (env.THREADS_ACCESS_TOKEN) return { access_token: env.THREADS_ACCESS_TOKEN, open_id: null };
+    throw e;
+  });
+  let destination = null;
+  try { destination = await destinationByPlatform(env, 'threads', destinationId); } catch (e) { if (destinationId) throw e; }
+  return { destination, userId: destination?.chat_id || conn.open_id || 'me', token: env.THREADS_ACCESS_TOKEN || conn.access_token };
+}
+async function instagramContext(env, destinationId) {
+  const destination = await destinationByPlatform(env, 'instagram', destinationId);
+  const token = env.INSTAGRAM_ACCESS_TOKEN || await metaConnectionToken(env);
+  if (!token) throw Object.assign(new Error('Instagram belum disambungkan lewat Meta'), { code: 'needs_reauth' });
+  return { destination, igId: destination.chat_id, token };
+}
+const igGet = (path, token) => graphGet('https://graph.facebook.com/v21.0/' + path, token);
+const thGet = (path, token) => graphGet('https://graph.threads.net/v1.0/' + path, token);
+
 async function syncThreadsDestination(env) {
   const conn = await threadsConnection(env);
   const me = await threadsGet('me?fields=id,username,name,threads_profile_picture_url,threads_biography', conn.access_token);
@@ -656,13 +682,13 @@ async function handleRequest(request, env) {
         const rpc = await request.json().catch(() => ({}));
         const tools = [
           { name: 'me', description: 'Info akun BeresKonten', inputSchema: { type: 'object', properties: {} } },
-          { name: 'list_accounts', description: 'Daftar akun sosial terhubung', inputSchema: { type: 'object', properties: {} } },
+          { name: 'list_accounts', description: 'Daftar koneksi akun sosial, saring dengan platform', inputSchema: { type: 'object', properties: { platform: { type: 'string' } } } },
           { name: 'sync_meta_accounts', description: 'Sinkronkan Fanspage dan Instagram dari koneksi Meta jadi tujuan posting', inputSchema: { type: 'object', properties: {} } },
-          { name: 'list_destinations', description: 'Daftar tujuan posting', inputSchema: { type: 'object', properties: {} } },
+          { name: 'list_destinations', description: 'Daftar tujuan posting, saring dengan platform (threads/instagram/facebook/tiktok)', inputSchema: { type: 'object', properties: { platform: { type: 'string' } } } },
           { name: 'list_posts', description: 'Daftar post', inputSchema: { type: 'object', properties: {} } },
-          { name: 'create_post', description: 'Buat post, jadwalkan dengan scheduled_at ISO', inputSchema: { type: 'object', properties: { text: { type: 'string' }, media_url: { type: 'string' }, scheduled_at: { type: 'string' }, destination_ids: { type: 'array', items: { type: 'string' } } }, required: ['text'] } },
+          { name: 'create_post', description: 'Buat post ke tujuan terpilih (Threads teks/gambar, Instagram wajib media_url). scheduled_at ISO benar-benar menjadwalkan, publish_now terbit sekarang', inputSchema: { type: 'object', properties: { text: { type: 'string' }, media_url: { type: 'string' }, scheduled_at: { type: 'string' }, publish_now: { type: 'boolean' }, destination_ids: { type: 'array', items: { type: 'string' } } }, required: ['text','destination_ids'] } },
           { name: 'publish_post', description: 'Terbitkan post sekarang', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
-          { name: 'list_comments', description: 'Daftar komentar Fanspage', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, limit: { type: 'number' } } } },
+          { name: 'list_comments', description: 'Daftar komentar; platform facebook/instagram/threads (Threads butuh post_id)', inputSchema: { type: 'object', properties: { platform: { type: 'string' }, post_id: { type: 'string' }, media_id: { type: 'string' }, destination_id: { type: 'string' }, limit: { type: 'number' } } } },
           { name: 'list_ideas', description: 'Daftar ide konten', inputSchema: { type: 'object', properties: {} } },
           { name: 'create_idea', description: 'Buat ide konten', inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } },
           { name: 'list_links', description: 'Daftar link pendek', inputSchema: { type: 'object', properties: {} } },
@@ -681,11 +707,11 @@ async function handleRequest(request, env) {
           { name: 'get_post', description: 'Detail post', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'update_post', description: 'Ubah post', inputSchema: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } }, required: ['id'] } },
           { name: 'retry_delivery', description: 'Coba lagi pengiriman gagal', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
-          { name: 'account_insights', description: 'Statistik per akun', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
-          { name: 'check_api_quota', description: 'Cek kuota API Meta terpakai untuk Fanspage', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
+          { name: 'account_insights', description: 'Statistik per tujuan (Fanspage, Instagram, Threads)', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
+          { name: 'check_api_quota', description: 'Cek kuota API/terbit per tujuan (Fanspage, Instagram, Threads)', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'best_times', description: 'Jam terbaik posting', inputSchema: { type: 'object', properties: {} } },
           { name: 'upload_media_url', description: 'Tambah media dari URL', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
-          { name: 'reply_comment', description: 'Balas komentar', inputSchema: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } }, required: ['id','text'] } },
+          { name: 'reply_comment', description: 'Balas komentar; platform facebook/instagram/threads', inputSchema: { type: 'object', properties: { platform: { type: 'string' }, id: { type: 'string' }, comment_id: { type: 'string' }, post_id: { type: 'string' }, text: { type: 'string' }, destination_id: { type: 'string' } }, required: ['text'] } },
           { name: 'send_dm', description: 'Kirim DM Fanspage ke PSID', inputSchema: { type: 'object', properties: { recipient_id: { type: 'string' }, conversation_id: { type: 'string' }, destination_id: { type: 'string' }, text: { type: 'string' } }, required: ['text'] } },
           { name: 'disconnect_account', description: 'Putuskan akun', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'delete_idea', description: 'Hapus ide', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
@@ -693,6 +719,25 @@ async function handleRequest(request, env) {
           { name: 'delete_webhook', description: 'Hapus webhook', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'list_profiles', description: 'Daftar profil/workspace', inputSchema: { type: 'object', properties: {} } },
           { name: 'posts_count', description: 'Jumlah post per status', inputSchema: { type: 'object', properties: {} } },
+
+          { name: 'sync_threads_account', description: 'Sinkronkan akun Threads terhubung jadi tujuan posting', inputSchema: { type: 'object', properties: {} } },
+          { name: 'threads_profile', description: 'Profil akun Threads terhubung', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
+          { name: 'list_threads_posts', description: 'Daftar post Threads akun terhubung', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, limit: { type: 'number' } } } },
+          { name: 'threads_insights', description: 'Insights akun Threads (views, likes, replies, reposts, quotes, followers)', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, metric: { type: 'string' } } } },
+          { name: 'threads_post_insights', description: 'Insights satu post Threads', inputSchema: { type: 'object', properties: { post_id: { type: 'string' }, metric: { type: 'string' } }, required: ['post_id'] } },
+          { name: 'threads_replies', description: 'Balasan/komentar pada post Threads', inputSchema: { type: 'object', properties: { post_id: { type: 'string' }, destination_id: { type: 'string' }, limit: { type: 'number' } }, required: ['post_id'] } },
+          { name: 'reply_threads', description: 'Balas post Threads', inputSchema: { type: 'object', properties: { post_id: { type: 'string' }, text: { type: 'string' }, media_url: { type: 'string' }, destination_id: { type: 'string' } }, required: ['post_id','text'] } },
+          { name: 'threads_mentions', description: 'Mention akun Threads (butuh scope threads_manage_mentions)', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, limit: { type: 'number' } } } },
+          { name: 'threads_quota', description: 'Kuota terbit Threads 24 jam', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
+          { name: 'instagram_profile', description: 'Profil akun Instagram terhubung', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
+          { name: 'list_instagram_media', description: 'Daftar media Instagram akun terhubung', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, limit: { type: 'number' } } } },
+          { name: 'instagram_insights', description: 'Insights akun Instagram', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, metric: { type: 'string' }, period: { type: 'string' } } } },
+          { name: 'instagram_media_insights', description: 'Insights satu media Instagram', inputSchema: { type: 'object', properties: { media_id: { type: 'string' }, metric: { type: 'string' }, destination_id: { type: 'string' } }, required: ['media_id'] } },
+          { name: 'instagram_comments', description: 'Komentar Instagram, semua media terbaru atau satu media_id', inputSchema: { type: 'object', properties: { media_id: { type: 'string' }, destination_id: { type: 'string' }, limit: { type: 'number' } } } },
+          { name: 'reply_instagram_comment', description: 'Balas komentar Instagram (butuh instagram_manage_comments)', inputSchema: { type: 'object', properties: { comment_id: { type: 'string' }, text: { type: 'string' }, destination_id: { type: 'string' } }, required: ['comment_id','text'] } },
+          { name: 'instagram_quota', description: 'Kuota terbit Instagram 24 jam', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
+          { name: 'schedule_post', description: 'Jadwalkan post yang sudah dibuat', inputSchema: { type: 'object', properties: { id: { type: 'string' }, scheduled_at: { type: 'string' } }, required: ['id','scheduled_at'] } },
+          { name: 'get_post_status', description: 'Status post dan pengiriman per tujuan', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'insights_summary', description: 'Ringkasan statistik', inputSchema: { type: 'object', properties: {} } },
         ];
         const reply = (result) => json({ jsonrpc: '2.0', id: rpc.id ?? null, result });
@@ -701,9 +746,9 @@ async function handleRequest(request, env) {
         if (rpc.method === 'tools/list') return reply({ tools });
         if (rpc.method === 'tools/call') {
           const name = rpc.params?.name; const args = rpc.params?.arguments || {};
-          const routes = { me: ['GET','/v1/me'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], list_feed: ['GET','/v1/feed'], list_mentions: ['GET','/v1/mentions'], list_workspaces: ['GET','/v1/workspaces'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], insights_summary: ['GET','/v1/insights/summary'] };
+          const routes = { me: ['GET','/v1/me'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], sync_threads_account: ['POST','/v1/accounts/sync-threads'], threads_profile: ['GET','/v1/threads/profile'], list_threads_posts: ['GET','/v1/threads/posts'], threads_insights: ['GET','/v1/threads/insights'], threads_post_insights: ['GET','/v1/threads/post-insights'], threads_replies: ['GET','/v1/threads/replies'], reply_threads: ['POST','/v1/threads/reply'], threads_mentions: ['GET','/v1/threads/mentions'], threads_quota: ['GET','/v1/threads/quota'], instagram_profile: ['GET','/v1/instagram/profile'], list_instagram_media: ['GET','/v1/instagram/media'], instagram_insights: ['GET','/v1/instagram/insights'], instagram_media_insights: ['GET','/v1/instagram/media-insights'], instagram_comments: ['GET','/v1/instagram/comments'], reply_instagram_comment: ['POST','/v1/instagram/reply'], instagram_quota: ['GET','/v1/instagram/quota'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], list_feed: ['GET','/v1/feed'], list_mentions: ['GET','/v1/mentions'], list_workspaces: ['GET','/v1/workspaces'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], insights_summary: ['GET','/v1/insights/summary'] };
           let route = routes[name];
-          if (name === 'publish_post') route = ['POST', `/v1/posts/${args.id}/publish-now`]; if (name === 'cancel_scheduled') route = ['POST', `/v1/posts/${args.id}/cancel`]; if (name === 'get_post') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'update_post') route = ['PATCH', `/v1/posts/${args.id}`]; if (name === 'retry_delivery') route = ['POST', `/v1/deliveries/${args.id}/retry`]; if (name === 'account_insights') route = ['GET', `/v1/accounts/${args.id}/insights`]; if (name === 'check_api_quota') route = ['GET', `/v1/accounts/${args.id}/quota`]; if (name === 'disconnect_account') route = ['DELETE', `/v1/accounts/${args.id}`]; if (name === 'delete_idea') route = ['DELETE', `/v1/ideas/${args.id}`]; if (name === 'delete_link') route = ['DELETE', `/v1/links/${args.id}`]; if (name === 'delete_webhook') route = ['DELETE', `/v1/webhooks/${args.id}`]; if (name === 'delete_post') route = ['DELETE', `/v1/posts/${args.id}`];
+          if (name === 'publish_post') route = ['POST', `/v1/posts/${args.id}/publish-now`]; if (name === 'schedule_post') route = ['POST', `/v1/posts/${args.id}/schedule`]; if (name === 'get_post_status') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'cancel_scheduled') route = ['POST', `/v1/posts/${args.id}/cancel`]; if (name === 'get_post') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'update_post') route = ['PATCH', `/v1/posts/${args.id}`]; if (name === 'retry_delivery') route = ['POST', `/v1/deliveries/${args.id}/retry`]; if (name === 'account_insights') route = ['GET', `/v1/accounts/${args.id}/insights`]; if (name === 'check_api_quota') route = ['GET', `/v1/accounts/${args.id}/quota`]; if (name === 'disconnect_account') route = ['DELETE', `/v1/accounts/${args.id}`]; if (name === 'delete_idea') route = ['DELETE', `/v1/ideas/${args.id}`]; if (name === 'delete_link') route = ['DELETE', `/v1/links/${args.id}`]; if (name === 'delete_webhook') route = ['DELETE', `/v1/webhooks/${args.id}`]; if (name === 'delete_post') route = ['DELETE', `/v1/posts/${args.id}`];
           if (!route) return json({ jsonrpc: '2.0', id: rpc.id ?? null, error: { code: -32602, message: 'tool tidak dikenal' } });
           const innerUrl = new URL(route[1], url.origin);
           if (route[0] === 'GET') for (const [k, v] of Object.entries(args)) if (v !== undefined && v !== null) innerUrl.searchParams.set(k, String(v));
@@ -844,7 +889,8 @@ async function handleRequest(request, env) {
 
       if (path === '/v1/accounts' && method === 'GET') {
         await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT, open_id TEXT, access_token TEXT, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT)').run();
-        const { results } = await env.DB.prepare('SELECT id, platform, open_id, scope, expires_at, created_at FROM connections ORDER BY created_at').all();
+        const pf = url.searchParams.get('platform');
+        const { results } = pf ? await env.DB.prepare('SELECT id, platform, open_id, scope, expires_at, created_at FROM connections WHERE platform = ? ORDER BY created_at').bind(pf).all() : await env.DB.prepare('SELECT id, platform, open_id, scope, expires_at, created_at FROM connections ORDER BY created_at').all();
         return json({ data: results });
       }
 
@@ -861,7 +907,79 @@ async function handleRequest(request, env) {
         await env.DB.prepare('DELETE FROM api_keys WHERE name = ?').bind(decodeURIComponent(delKey[1])).run();
         return json({ ok: true });
       }
+
+      const socialErr = (err) => fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message);
+      if (path.startsWith('/v1/threads/')) {
+        try {
+          const { destination, userId, token } = await threadsContext(env, url.searchParams.get('destination_id') || body.destination_id);
+          const limit = Math.min(Number(url.searchParams.get('limit')) || 25, 100);
+          if (path === '/v1/threads/profile' && method === 'GET') return json({ destination_id: destination?.id || null, platform: 'threads', profile: await thGet('me?fields=id,username,name,threads_profile_picture_url,threads_biography', token) });
+          if (path === '/v1/threads/posts' && method === 'GET') return json({ data: (await thGet(`${userId}/threads?fields=id,media_type,media_url,permalink,owner,username,text,timestamp,shortcode,thumbnail_url,children,is_quote_post&limit=${limit}`, token)).data || [] });
+          if (path === '/v1/threads/insights' && method === 'GET') {
+            const metric = url.searchParams.get('metric') || 'views,likes,replies,reposts,quotes,followers_count';
+            return json({ destination_id: destination?.id || null, platform: 'threads', data: (await thGet(`${userId}/threads_insights?metric=${encodeURIComponent(metric)}`, token)).data || [] });
+          }
+          if (path === '/v1/threads/quota' && method === 'GET') return json({ destination_id: destination?.id || null, platform: 'threads', data: (await thGet(`${userId}/threads_publishing_limit?fields=quota_usage,config`, token)).data || [] });
+          if (path === '/v1/threads/mentions' && method === 'GET') return json({ data: (await thGet(`${userId}/mentions?fields=id,username,text,permalink,timestamp&limit=${limit}`, token)).data || [] });
+          if (path === '/v1/threads/replies' && method === 'GET') {
+            const postId = url.searchParams.get('post_id'); if (!postId) return fail(400, 'invalid', 'post_id wajib diisi');
+            const kind = url.searchParams.get('conversation') ? 'conversation' : 'replies';
+            return json({ data: (await thGet(`${postId}/${kind}?fields=id,username,text,permalink,timestamp,media_type&limit=${limit}`, token)).data || [] });
+          }
+          if (path === '/v1/threads/reply' && method === 'POST') {
+            if (!body.post_id || !body.text) return fail(400, 'invalid', 'post_id dan text wajib diisi');
+            const c = await graphCall(`https://graph.threads.net/v1.0/${userId}/threads`, token, { media_type: body.media_url ? 'IMAGE' : 'TEXT', ...(body.media_url ? { image_url: body.media_url } : {}), text: body.text, reply_to_id: body.post_id });
+            const pub = await graphCall(`https://graph.threads.net/v1.0/${userId}/threads_publish`, token, { creation_id: c.id });
+            return json({ ok: true, id: String(pub.id), platform: 'threads' });
+          }
+          if (path === '/v1/threads/post-insights' && method === 'GET') {
+            const postId = url.searchParams.get('post_id'); if (!postId) return fail(400, 'invalid', 'post_id wajib diisi');
+            const metric = url.searchParams.get('metric') || 'views,likes,replies,reposts,quotes,shares';
+            return json({ post_id: postId, platform: 'threads', data: (await thGet(`${postId}/insights?metric=${encodeURIComponent(metric)}`, token)).data || [] });
+          }
+        } catch (err) { return socialErr(err); }
+      }
+      if (path.startsWith('/v1/instagram/')) {
+        try {
+          const { destination, igId, token } = await instagramContext(env, url.searchParams.get('destination_id') || body.destination_id);
+          const limit = Math.min(Number(url.searchParams.get('limit')) || 25, 100);
+          if (path === '/v1/instagram/profile' && method === 'GET') return json({ destination_id: destination.id, platform: 'instagram', profile: await igGet(`${igId}?fields=id,username,name,profile_picture_url,biography,website,followers_count,follows_count,media_count`, token) });
+          if (path === '/v1/instagram/media' && method === 'GET') return json({ data: (await igGet(`${igId}/media?fields=id,caption,media_type,media_url,permalink,thumbnail_url,timestamp,username,like_count,comments_count&limit=${limit}`, token)).data || [] });
+          if (path === '/v1/instagram/insights' && method === 'GET') {
+            const metric = url.searchParams.get('metric') || 'reach,profile_views,accounts_engaged,total_interactions';
+            const period = url.searchParams.get('period') || 'day';
+            return json({ destination_id: destination.id, platform: 'instagram', data: (await igGet(`${igId}/insights?metric=${encodeURIComponent(metric)}&period=${encodeURIComponent(period)}&metric_type=total_value`, token)).data || [] });
+          }
+          if (path === '/v1/instagram/quota' && method === 'GET') return json({ destination_id: destination.id, platform: 'instagram', data: (await igGet(`${igId}/content_publishing_limit?fields=config,quota_usage`, token)).data || [] });
+          if (path === '/v1/instagram/media-insights' && method === 'GET') {
+            const mediaId = url.searchParams.get('media_id'); if (!mediaId) return fail(400, 'invalid', 'media_id wajib diisi');
+            const metric = url.searchParams.get('metric') || 'reach,saved,likes,comments,shares,total_interactions';
+            return json({ media_id: mediaId, platform: 'instagram', data: (await igGet(`${mediaId}/insights?metric=${encodeURIComponent(metric)}`, token)).data || [] });
+          }
+          if (path === '/v1/instagram/comments' && method === 'GET') {
+            const mediaId = url.searchParams.get('media_id');
+            if (mediaId) return json({ data: (await igGet(`${mediaId}/comments?fields=id,text,username,timestamp,like_count,replies{id,text,username,timestamp}&limit=${limit}`, token)).data || [] });
+            const media = (await igGet(`${igId}/media?fields=id,caption,permalink,timestamp,comments_count&limit=${Math.min(limit,25)}`, token)).data || [];
+            const data = [];
+            for (const m of media) { try { for (const c of (await igGet(`${m.id}/comments?fields=id,text,username,timestamp,like_count&limit=50`, token)).data || []) data.push({ ...c, media_id: m.id, permalink: m.permalink || null, platform: 'instagram' }); } catch (e) { if (data.length) break; throw e; } }
+            return json({ data });
+          }
+          if (path === '/v1/instagram/reply' && method === 'POST') {
+            const commentId = body.comment_id || body.id; if (!commentId || !body.text) return fail(400, 'invalid', 'comment_id dan text wajib diisi');
+            const r = await graphCall(`https://graph.facebook.com/v21.0/${commentId}/replies`, token, { message: body.text });
+            return json({ ok: true, id: r.id, platform: 'instagram' });
+          }
+        } catch (err) { return socialErr(err); }
+      }
       if (path === '/v1/comments' && method === 'GET') {
+        const cPlatform = url.searchParams.get('platform');
+        if (cPlatform === 'threads' || cPlatform === 'instagram') {
+          const q = new URLSearchParams(url.searchParams); q.delete('platform');
+          const target = cPlatform === 'threads' ? '/v1/threads/replies' : '/v1/instagram/comments';
+          if (cPlatform === 'threads' && !q.get('post_id')) return fail(400, 'invalid', 'Komentar Threads butuh post_id');
+          const inner = await handleRequest(new Request(url.origin + target + '?' + q, { headers: { authorization: request.headers.get('authorization') || '' } }), env);
+          return inner;
+        }
         try {
           const { destination, pageId, token, metaToken } = await facebookContext(env, url.searchParams.get('destination_id'));
           const limit = Math.min(Number(url.searchParams.get('limit')) || 10, 50);
@@ -891,8 +1009,8 @@ async function handleRequest(request, env) {
           return json({ data: (conv.data || []).map(c => ({ id: c.id, updated_time: c.updated_time, participants: c.participants?.data || [], messages: c.messages?.data || [], destination_id: destination.id, platform: 'facebook' })) });
         } catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message + ' (DM butuh izin pages_messaging di aplikasi Meta)'); }
       }
-      if (path === '/v1/feed' && method === 'GET') return json({ data: [] });
-      if (path === '/v1/mentions' && method === 'GET') return json({ data: [] });
+      if (path === '/v1/feed' && method === 'GET') return handleRequest(new Request(url.origin + '/v1/threads/posts?' + url.searchParams, { headers: { authorization: request.headers.get('authorization') || '' } }), env);
+      if (path === '/v1/mentions' && method === 'GET') return handleRequest(new Request(url.origin + '/v1/threads/mentions?' + url.searchParams, { headers: { authorization: request.headers.get('authorization') || '' } }), env);
       if (path === '/v1/workspaces' && method === 'GET') return json({ data: [{ id: 'main', name: 'Main workspace' }] });
       if (path === '/v1/automations') {
         await env.DB.prepare('CREATE TABLE IF NOT EXISTS automations (id TEXT PRIMARY KEY, keyword TEXT, reply TEXT, created_at TEXT)').run();
@@ -908,6 +1026,11 @@ async function handleRequest(request, env) {
       if (path === '/v1/insights/best-times' && method === 'GET') return json({ data: ['06:30','12:00','16:00','19:30'] });
       if (path === '/v1/media/from-url' && method === 'POST') return json({ url: body.url || '' });
       if (path === '/v1/comments/reply' && method === 'POST') {
+        if (body.platform === 'threads' || body.platform === 'instagram') {
+          const target = body.platform === 'threads' ? '/v1/threads/reply' : '/v1/instagram/reply';
+          const payload = body.platform === 'threads' ? { post_id: body.post_id || body.id || body.comment_id, text: body.text, media_url: body.media_url, destination_id: body.destination_id } : { comment_id: body.comment_id || body.id, text: body.text, destination_id: body.destination_id };
+          return handleRequest(new Request(url.origin + target, { method: 'POST', headers: { authorization: request.headers.get('authorization') || '', 'content-type': 'application/json' }, body: JSON.stringify(payload) }), env);
+        }
         const commentId = body.id || body.comment_id;
         if (!commentId || !body.text) return fail(400, 'invalid', 'id komentar dan text wajib diisi');
         try {
@@ -932,7 +1055,8 @@ async function handleRequest(request, env) {
       const delAcc = path.match(/^\/v1\/accounts\/(.+)$/); if (delAcc && method === 'DELETE') { await env.DB.prepare('DELETE FROM connections WHERE id = ?').bind(delAcc[1]).run(); return json({ ok: true }); }
       if (path === '/v1/posts/counts' && method === 'GET') { const { results } = await env.DB.prepare('SELECT status, COUNT(*) c FROM posts GROUP BY status').all(); return json({ data: results }); }
       if (path === '/v1/destinations' && method === 'GET') {
-        const { results } = await env.DB.prepare('SELECT * FROM destinations ORDER BY created_at').all();
+        const pf = url.searchParams.get('platform');
+        const { results } = pf ? await env.DB.prepare('SELECT * FROM destinations WHERE platform = ? ORDER BY created_at').bind(pf).all() : await env.DB.prepare('SELECT * FROM destinations ORDER BY created_at').all();
         return json({ data: results.map(publicDestination) });
       }
       if (path === '/v1/destinations' && method === 'POST') {
@@ -991,6 +1115,11 @@ async function handleRequest(request, env) {
           if (!found) return fail(400, 'unknown_destination', `Destination ${id} tidak ditemukan`);
         }
         if (body.expires_at && Number.isNaN(Date.parse(body.expires_at))) return fail(400, 'invalid_expires_at', 'expires_at harus tanggal ISO');
+        if (body.scheduled_at && Number.isNaN(Date.parse(body.scheduled_at))) return fail(400, 'invalid_scheduled_at', 'scheduled_at wajib tanggal ISO, mis. 2026-12-30T12:00:00+07:00');
+        if (body.scheduled_at && body.expires_at && Date.parse(body.scheduled_at) > Date.parse(body.expires_at)) return fail(400, 'schedule_after_expiry', 'Jadwal tidak boleh melewati expires_at');
+        const destRows = [];
+        for (const id of body.destination_ids) destRows.push(await env.DB.prepare('SELECT * FROM destinations WHERE id = ?').bind(id).first());
+        if (destRows.some(d => d.platform === 'instagram') && !body.media_url) return fail(400, 'instagram_needs_media', 'Instagram butuh media_url foto/video publik, teks saja tidak bisa');
         const id = crypto.randomUUID();
         await env.DB.prepare(
           'INSERT INTO posts (id, text, media_url, destination_ids, caption_variants, expires_at, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -998,8 +1127,10 @@ async function handleRequest(request, env) {
         if (idempotencyKey) {
           await env.DB.prepare('INSERT INTO idempotency (key, hash, post_id) VALUES (?, ?, ?)').bind(idempotencyKey, hash, id).run();
         }
-        const post = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first();
-        return json(publicPost(post), 201);
+        let post = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first();
+        if (body.scheduled_at) post = await schedulePost(env, post, new Date(body.scheduled_at).toISOString());
+        else if (body.publish_now) { post = await schedulePost(env, post, now()); await runDueDeliveries(env); post = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first(); }
+        return json(publicPost(post), body.scheduled_at ? 202 : 201);
       }
       const postMatch = path.match(/^\/v1\/posts\/([^/]+)(\/(schedule|publish-now|cancel))?$/);
       if (postMatch) {
@@ -1087,6 +1218,8 @@ async function handleRequest(request, env) {
 
       const accQuota = path.match(/^\/v1\/accounts\/([^/]+)\/quota$/);
       if (accQuota && method === 'GET') {
+        const qDest = await env.DB.prepare('SELECT * FROM destinations WHERE id = ? OR chat_id = ?').bind(accQuota[1], accQuota[1]).first().catch(() => null);
+        if (qDest && (qDest.platform === 'threads' || qDest.platform === 'instagram')) return handleRequest(new Request(url.origin + '/v1/' + qDest.platform + '/quota?destination_id=' + encodeURIComponent(qDest.id), { headers: { authorization: request.headers.get('authorization') || '' } }), env);
         try {
           const { destination, pageId, token } = await facebookContext(env, accQuota[1] === 'facebook' ? null : accQuota[1]);
           const res = await fetch(`https://graph.facebook.com/v21.0/${pageId}?fields=id,name`, { headers: { authorization: `Bearer ${token}` } });
@@ -1099,6 +1232,13 @@ async function handleRequest(request, env) {
       }
       const accInsights = path.match(/^\/v1\/accounts\/([^/]+)\/insights$/);
       if (accInsights && method === 'GET') {
+        const iDest = await env.DB.prepare('SELECT * FROM destinations WHERE id = ? OR chat_id = ?').bind(accInsights[1], accInsights[1]).first().catch(() => null);
+        if (iDest && (iDest.platform === 'threads' || iDest.platform === 'instagram')) {
+          const prof = await (await handleRequest(new Request(url.origin + '/v1/' + iDest.platform + '/' + (iDest.platform === 'threads' ? 'profile' : 'profile') + '?destination_id=' + encodeURIComponent(iDest.id), { headers: { authorization: request.headers.get('authorization') || '' } }), env)).json().catch(() => ({}));
+          const insRes = await handleRequest(new Request(url.origin + '/v1/' + iDest.platform + '/insights?destination_id=' + encodeURIComponent(iDest.id), { headers: { authorization: request.headers.get('authorization') || '' } }), env);
+          const ins = await insRes.json().catch(() => ({}));
+          return json({ destination_id: iDest.id, platform: iDest.platform, profile: prof.profile || null, insights: ins.data || null, insights_error: insRes.ok ? null : (ins.error?.message || ins.message || 'insights gagal') }, insRes.ok || prof.profile ? 200 : insRes.status);
+        }
         try {
           const { destination, pageId, token, metaToken } = await facebookContext(env, accInsights[1] === 'facebook' ? null : accInsights[1]);
           const page = await graphGetFallback(`https://graph.facebook.com/v21.0/${pageId}?fields=id,name,username,about,description,category,category_list,link,website,phone,emails,location{city,country},followers_count,fan_count,talking_about_count,were_here_count,overall_star_rating,rating_count,picture{url},cover{source},is_published,verification_status`, token, metaToken);
