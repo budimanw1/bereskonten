@@ -1,5 +1,6 @@
 // BeresKonten API — Cloudflare Worker + D1 + Cron Trigger.
 // Endpoint sama dengan versi Node di ../src/app.js.
+import { metaCallbackPage } from './meta-callback.js';
 const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'facebook', 'x', 'pinterest', 'linkedin', 'discord'];
 const MAX_RETRIES = 3;
 const RETRY_DELAYS_MS = [30_000, 120_000, 600_000];
@@ -694,16 +695,16 @@ async function handleRequest(request, env) {
     }
     if (path === '/auth/meta/callback') {
       const code = url.searchParams.get('code');
-      if (!code) return page('Meta belum tersambung', '<p>Kode tidak ada.</p>');
+      if (!code) return new Response(metaCallbackPage({ ok: false, error: 'Kode tidak ada' }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
       const redirect = 'https://' + (request.headers.get('x-forwarded-host') || url.host) + '/auth/meta/callback';
       const tokenUrl = 'https://graph.facebook.com/v21.0/oauth/access_token?client_id=' + (env.META_APP_ID || '1602644126258566') + '&redirect_uri=' + encodeURIComponent(redirect) + '&client_secret=' + (env.META_APP_SECRET || '') + '&code=' + code;
       const res = await fetch(tokenUrl); const data = await res.json();
-      if (!data.access_token) return page('Meta gagal', '<p>' + JSON.stringify(data) + '</p>');
+      if (!data.access_token) return new Response(metaCallbackPage({ ok: false, error: data }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
       await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT, open_id TEXT, access_token TEXT, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT)').run();
       try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN open_id TEXT').run(); } catch(e) {} try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN scope TEXT').run(); } catch(e) {} await env.DB.prepare('INSERT INTO connections (id, platform, access_token, refresh_token, open_id, scope, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(crypto.randomUUID(), 'meta', data.access_token, '', '', '', Date.now() + 5184000000, now(), now()).run();
       let synced = [];
       try { synced = await syncMetaDestinations(env); } catch (e) {}
-      return page('Meta tersambung', '<p>Akun Meta tersambung ke BeresKonten.</p>' + (synced.length ? '<p>Tujuan posting: ' + synced.map(d => d.platform + ' ' + d.name).join(', ') + '.</p>' : '') + '<p><a href="/dashboard">Ke dashboard</a></p>');
+      return new Response(metaCallbackPage({ ok: true, destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
     }
     if (path === '/auth/logout') return new Response(null, { status: 302, headers: { location: '/', 'set-cookie': 'bk_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax' } });
       if (path === '/health') return json({ ok: true, service: 'bereskonten', version: '0.1.0' });
