@@ -21,6 +21,59 @@ const page = (title, body) => new Response(
   { headers: { 'content-type': 'text/html; charset=utf-8' } },
 );
 
+
+const DOC_PAGES = {
+  '': ['Pengenalan','BeresKonten menjadwalkan dan menerbitkan konten TikTok, Instagram, Threads, dan Fanspage dari satu dashboard. Konten tayang, urusan beres.'],
+  'mulai': ['Mulai cepat','Hubungkan TikTok, buat post, pilih sekarang atau jadwalkan.'],
+  'paket': ['Paket & batas','Creator, Bisnis, Developer. Harga dan batas paket sedang disiapkan, pembayaran QRIS.'],
+  'buat-post': ['Buat post','Tulis caption, pilih akun, atur versi per akun, terbitkan atau jadwalkan.'],
+  'kalender': ['Kalender','Lihat jadwal, pindahkan, batalkan, coba ulang yang gagal. Sedang dibangun.'],
+  'ide': ['Ide','Papan ide konten per kolom. Sedang dibangun.'],
+  'media': ['Media','Pustaka foto dan video. Sedang dibangun.'],
+  'link': ['Link pendek','Link bio dengan statistik klik. Sedang dibangun.'],
+  'komentar': ['Komentar','Inbox komentar satu daftar. Sedang dibangun.'],
+  'feed': ['Feed','Cari percakapan publik. Sedang dibangun.'],
+  'inbox': ['Inbox DM','Baca dan balas DM. Sedang dibangun.'],
+  'otomasi': ['Otomasi','Balas otomatis kata kunci. Sedang dibangun.'],
+  'statistik': ['Statistik','Pengikut, suka, video, performa post.'],
+  'akun': ['Akun','Hubungkan, hubungkan ulang, putus akun sosial.'],
+  'workspace': ['Workspace','Ruang terpisah per brand atau klien. Sedang dibangun.'],
+  'anggota': ['Anggota tim','Undang staf atau klien. Sedang dibangun.'],
+  'pengaturan': ['Pengaturan','Profil, tipe akun Creator/Bisnis/Developer, notifikasi.'],
+  'ai': ['Hubungkan AI','MCP server untuk AI agent. Sedang dibangun.'],
+  'n8n': ['n8n','Node workflow. Sedang dibangun.'],
+  'batasan': ['Batasan','TikTok sebelum audit: Direct Post privat Hanya saya.'],
+  'keamanan': ['Keamanan & privasi','Token disimpan sebagai secret, tidak pernah minta kata sandi.'],
+  'bantuan': ['Bantuan','Masalah umum dan cara menghubungi kami.'],
+  'tiktok': ['TikTok','Foto/video, Direct Post atau draf, statistik.'],
+  'instagram': ['Instagram','Foto, carousel, Reels, Story. Adapter siap, koneksi menyusul.'],
+  'threads': ['Threads','Teks, foto, video, utas. Adapter siap, koneksi menyusul.'],
+  'facebook': ['Fanspage','Teks, link, foto, video. Adapter siap, koneksi menyusul.'],
+  'youtube': ['YouTube','Video dan Shorts. Sedang dibangun.'],
+  'linkedin': ['LinkedIn','Profil dan halaman perusahaan. Sedang dibangun.'],
+  'x': ['X','Teks, foto, video. Sedang dibangun.'],
+  'telegram': ['Telegram','Channel dan grup lewat bot.'],
+  'discord': ['Discord','Channel server. Sedang dibangun.'],
+  'pinterest': ['Pinterest','Pin ke board. Sedang dibangun.'],
+  'api': ['Pengenalan API','REST API BeresKonten, autentikasi Bearer API key.'],
+  'api/posts': ['API Post','Buat, jadwalkan, ubah, batalkan post.'],
+  'api/media': ['API Media','Upload foto dan video. Sedang dibangun.'],
+  'api/komentar-statistik': ['API Komentar & statistik','Baca komentar dan metrik. Sedang dibangun.'],
+  'api/webhook': ['Webhook','Notifikasi post terbit/gagal. Sedang dibangun.'],
+  'api/error': ['Error','Format error dan kode umum.'],
+  'api/rate-limit': ['Rate limit','Batas request per menit. Sedang dibangun.'],
+  'mcp': ['Tool MCP','Tool untuk AI agent. Sedang dibangun.'],
+  'checklist': ['Checklist fitur','Sudah jalan: TikTok, dashboard, jadwal, antrean, docs, API dasar. Belum: Meta, kalender geser, ide, media, link, komentar, inbox, otomasi, workspace, MCP, n8n.'],
+  'api-reference': ['API Reference','Sudah ada: GET /health, GET /v1/openapi.json, GET /v1/me, destinations, posts, schedule, publish-now, cancel, deliveries, retry, insights. Akan dibangun: akun, media, komentar, inbox, ide, link, workspace, connect link, webhook, MCP, langganan QRIS.'],
+  'changelog': ['Changelog','29 Desember 2026: dashboard pages.dev, tipe akun, docs lengkap, login TikTok, posting foto, izin profil/statistik/video, backend Worker+D1+cron, logo resmi.'],
+};
+const docsPage = (slug) => {
+  const [title, body] = DOC_PAGES[slug] || DOC_PAGES[''];
+  const nav = [['Panduan',['','mulai','paket','buat-post','kalender','ide','media','link','komentar','feed','inbox','otomasi','statistik','akun','workspace','anggota','pengaturan','ai','n8n','batasan','keamanan','bantuan']],['Platform',['tiktok','instagram','threads','facebook','youtube','linkedin','x','telegram','discord','pinterest']],['Developer',['api','api/posts','api/media','api/komentar-statistik','api/webhook','api/error','api/rate-limit','mcp','api-reference','checklist','changelog']]]
+    .map(([g,items]) => `<h3>${g}</h3>` + items.map(i => `<a class="${i===slug?'on':''}" href="/docs${i?'/'+i:''}">${DOC_PAGES[i][0]}</a>`).join('')).join('');
+  return new Response(`<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} — BeresKonten Docs</title><link rel="icon" href="/favicon.png?v=logo-chatgpt"><style>:root{--n:#1C2C50;--p:#EC4380;--bg:#f5f7fb;--line:#e1e6ef}*{box-sizing:border-box}body{margin:0;font:15px/1.65 system-ui,sans-serif;color:var(--n);background:#fff}header{position:sticky;top:0;background:#fff;border-bottom:1px solid var(--line);padding:12px 20px;display:flex;gap:18px;align-items:center;z-index:5}header b{font-size:19px}header a{color:var(--n);text-decoration:none;font-weight:600}header .cta{margin-left:auto;background:var(--p);color:#fff;padding:8px 14px;border-radius:10px}.wrap{display:grid;grid-template-columns:250px 1fr;max-width:1180px;margin:auto}aside{border-right:1px solid var(--line);padding:20px;height:calc(100vh - 57px);position:sticky;top:57px;overflow:auto}aside h3{font-size:12px;text-transform:uppercase;color:#7a8699;margin:18px 0 6px}aside a{display:block;padding:5px 9px;border-radius:8px;color:#43506b;text-decoration:none}aside a.on,aside a:hover{background:#fff0f6;color:#bc215b}main{padding:34px 42px;max-width:820px}h1{font-size:34px;letter-spacing:-1px;margin:0 0 14px}@media(max-width:760px){.wrap{grid-template-columns:1fr}aside{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line)}main{padding:24px 20px}}</style></head><body><header><a href="/docs"><b>BeresKonten</b> Docs</a><a href="/docs">Panduan</a><a href="/docs/api">API</a><a href="/docs/changelog">Changelog</a><a class="cta" href="/dashboard">Buka dashboard</a></header><div class="wrap"><aside>${nav}</aside><main><h1>${title}</h1><p>${body}</p><p><a href="/dashboard">Buka dashboard</a> · <a href="/docs/checklist">Checklist</a> · <a href="/docs/api-reference">API reference</a></p></main></div></body></html>`, {headers:{'content-type':'text/html; charset=utf-8'}});
+};
+
 const now = () => new Date().toISOString();
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
 const fail = (status, code, message) => json({ error: { code, message } }, status);
@@ -262,6 +315,7 @@ export default {
         </ul>
         <p><a href="/dashboard">Buka dashboard</a> · <a href="/docs/checklist">Checklist fitur</a> · <a href="/docs/api-reference">API reference</a> · <a href="/docs/changelog">Changelog</a></p>`);
 
+      if (path === '/docs' || path.startsWith('/docs/')) return docsPage(path.replace(/^\/docs\/?/, ''));
       if (path === '/docs/changelog') return page('Changelog BeresKonten', `
         <p><a href="/docs">← Dokumentasi</a></p>
         <h2>29 Desember 2026</h2>
