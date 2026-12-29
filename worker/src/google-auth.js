@@ -4,6 +4,7 @@
 // Butuh secret Cloudflare GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET.
 
 import { A11Y_CSS } from './a11y-css.js';
+import { AUTH_CSS } from './auth-css.js';
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GOOGLE_USERINFO_URL = 'https://openidconnect.googleapis.com/v1/userinfo';
@@ -59,6 +60,7 @@ export function loginPage({ message = '' } = {}) {
   .google-btn:hover { border-color: #EC4380; box-shadow: 0 8px 24px rgba(236,67,128,.18); transform: translateY(-1px); }
   .google-btn:focus-visible { outline: 3px solid #2563eb; outline-offset: 3px; }
   .google-btn svg { width: 22px; height: 22px; flex: none; }
+  .btn{display:block;width:100%;border:0;border-radius:14px;background:#b81c58;color:#fff;font:inherit;font-weight:700;cursor:pointer;text-align:center}
   .trial { margin-top: 16px; font-size: 13px; color: #586680; }
   .trial b { color: #bc215b; }
   .back { display: inline-block; margin-top: 26px; font-size: 13.5px; color: #586680; text-decoration: none; }
@@ -66,6 +68,7 @@ export function loginPage({ message = '' } = {}) {
   .legal { margin-top: 14px; font-size: 12px; color: #8a97ad; }
   .legal a { color: #8a97ad; }
   ${A11Y_CSS}
+  ${AUTH_CSS}
 </style>
 </head>
 <body>
@@ -73,18 +76,18 @@ export function loginPage({ message = '' } = {}) {
     <p class="logo">Beres<span>Konten</span></p>
     <p class="tagline">Konten tayang, urusan beres.</p>
     <h1>Masuk ke BeresKonten</h1>
-    <p class="sub">Satu akun buat jadwalkan dan terbitkan konten ke TikTok, Instagram, Threads, dan Fanspage.</p>
+    <p class="sub">Jadwalkan dan terbitkan konten ke semua platformmu.</p>
     ${banner}
     <a class="google-btn" href="/auth/google/start">${GOOGLE_G}Masuk dengan Google</a>
-    <p class="trial">atau pakai email</p>
-    <form method="post" action="/login" style="text-align:left;margin-top:14px">
-      <label for="f-email" style="display:block;font-weight:650;font-size:13.5px">Email</label><input id="f-email" name="email" type="email" required autocomplete="email" style="width:100%;margin:6px 0 12px;padding:12px;border:1.5px solid #d6ddeb;border-radius:12px;font:inherit">
-      <label for="f-password" style="display:block;font-weight:650;font-size:13.5px">Kata sandi</label><input id="f-password" name="password" type="password" required autocomplete="current-password" style="width:100%;margin:6px 0 14px;padding:12px;border:1.5px solid #d6ddeb;border-radius:12px;font:inherit">
-      <button type="submit" style="width:100%;padding:13px;border:0;border-radius:14px;background:#b81c58;color:#fff;min-height:44px;font:inherit;font-weight:700;cursor:pointer">Masuk</button>
+    <p class="divider">atau pakai email</p>
+    <form class="auth-form" method="post" action="/login">
+      <div class="field"><label for="f-email">Email</label><input id="f-email" name="email" type="email" required autocomplete="email"></div>
+      <div class="field"><label for="f-password">Kata sandi</label><input id="f-password" name="password" type="password" required autocomplete="current-password"></div>
+      <button class="btn" type="submit">Masuk</button>
     </form>
-    <p class="trial">Belum punya akun? <a href="/register" style="color:#bc215b;font-weight:650">Daftar gratis</a> — langsung dapat <b>Pro Trial 14 hari</b>, tanpa kartu kredit.</p>
-    <a class="back" href="/">&larr; Kembali ke beranda</a>
-    <p class="legal">Dengan masuk, kamu menyetujui <a href="/terms">Syarat Layanan</a> dan <a href="/privacy">Kebijakan Privasi</a> BeresKonten.</p>
+    <p class="trial switch">Belum punya akun? <a href="/register">Daftar gratis</a> — <b>Pro Trial 14 hari</b>, tanpa kartu kredit.</p>
+    <div class="auth-foot"><a class="back" href="/">&larr; Kembali ke beranda</a>
+    <p class="legal">Dengan masuk, kamu menyetujui <a href="/terms">Syarat Layanan</a> dan <a href="/privacy">Kebijakan Privasi</a> BeresKonten.</p></div>
   </main>
 </body>
 </html>`;

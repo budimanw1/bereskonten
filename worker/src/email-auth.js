@@ -6,6 +6,7 @@
 // menyatakan pengiriman belum aktif (token tetap dibuat dan tersimpan hash-nya).
 import { ensureAuthTables, createSession, loginPage, currentUser } from './google-auth.js';
 import { A11Y_CSS } from './a11y-css.js';
+import { AUTH_CSS } from './auth-css.js';
 
 const TRIAL_DAYS = 14;
 const SESSION_DAYS = 30;
@@ -98,7 +99,7 @@ input{width:100%;margin-top:6px;padding:12px;border:1.5px solid #d6ddeb;border-r
 .google{display:flex;align-items:center;justify-content:center;margin-top:16px;padding:13px;border:1.5px solid #d6ddeb;border-radius:14px;color:#1C2C50;font-weight:650;text-decoration:none}
 .trial{margin-top:16px;font-size:13px;color:#586680;text-align:center}.trial b{color:#bc215b}
 .legal{margin-top:14px;font-size:12px;color:#8a97ad;text-align:center}.legal a{color:#8a97ad}
-.links{margin-top:18px;text-align:center;font-size:13.5px}.links a{color:#bc215b;font-weight:650}${A11Y_CSS}</style></head>
+.links{margin-top:18px;text-align:center;font-size:13.5px}.links a{color:#bc215b;font-weight:650}${A11Y_CSS}${AUTH_CSS}</style></head>
 <body><main class="card"><p class="logo">Beres<span>Konten</span></p><p class="tagline">Konten tayang, urusan beres.</p>
 <h1>${esc(title)}</h1><p class="sub">${esc(sub)}</p>${inner}
 <p class="legal">Dengan melanjutkan, kamu menyetujui <a href="/terms">Syarat Layanan</a> dan <a href="/privacy">Kebijakan Privasi</a> BeresKonten.</p>
@@ -108,19 +109,17 @@ input{width:100%;margin-top:6px;padding:12px;border:1.5px solid #d6ddeb;border-r
 export function registerPage({ message = '', name = '', email = '' } = {}) {
   return authCard({
     title: 'Buat akun BeresKonten',
-    sub: 'Satu akun untuk jadwalkan dan terbitkan konten ke semua platformmu.',
+    sub: 'Jadwalkan dan terbitkan konten ke semua platformmu.',
     inner: `${message ? `<p class="banner" role="alert">${esc(message)}</p>` : ''}
     <a class="google" href="/auth/google/start">Daftar dengan Google</a>
-    <p class="trial">atau pakai email</p>
-    <form method="post" action="/register">
-      <label for="f-name">Nama</label><input id="f-name" name="name" required maxlength="80" autocomplete="name" value="${esc(name)}">
-      <label for="f-email">Email</label><input id="f-email" name="email" type="email" required autocomplete="email" value="${esc(email)}">
-      <label for="f-password">Kata sandi</label><input id="f-password" name="password" type="password" required minlength="8" autocomplete="new-password" aria-describedby="pw-hint">
-      <p class="trial" id="pw-hint" style="text-align:left;margin-top:8px">Minimal 8 karakter.</p>
+    <p class="divider">atau pakai email</p>
+    <form class="auth-form" method="post" action="/register">
+      <div class="field"><label for="f-name">Nama</label><input id="f-name" name="name" required maxlength="80" autocomplete="name" value="${esc(name)}"></div>
+      <div class="field"><label for="f-email">Email</label><input id="f-email" name="email" type="email" required autocomplete="email" value="${esc(email)}"></div>
+      <div class="field"><label for="f-password">Kata sandi<small>min. 8 karakter</small></label><input id="f-password" name="password" type="password" required minlength="8" autocomplete="new-password"></div>
       <button class="btn" type="submit">Buat akun</button>
     </form>
-    <p class="trial">Akun baru langsung dapat <b>Pro Trial 14 hari</b>, tanpa kartu kredit.</p>
-    <p class="links">Sudah punya akun? <a href="/login">Masuk</a></p>`,
+    <p class="trial switch">Langsung dapat <b>Pro Trial 14 hari</b>, tanpa kartu. Sudah punya akun? <a href="/login">Masuk</a></p>`,
   });
 }
 
