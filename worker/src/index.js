@@ -191,6 +191,31 @@ async function graphGetFallback(url, token, fallbackToken) {
     return graphGet(url, fallbackToken);
   }
 }
+async function threadsConnection(env) {
+  const row = await env.DB.prepare("SELECT access_token, open_id FROM connections WHERE platform = 'threads' ORDER BY created_at DESC LIMIT 1").first().catch(() => null);
+  if (!row?.access_token) throw Object.assign(new Error('Threads belum terhubung. Buka /auth/threads/start dulu.'), { code: 'needs_reauth' });
+  return row;
+}
+async function threadsGet(path, token) {
+  const res = await fetch('https://graph.threads.net/v1.0/' + path, { headers: { authorization: 'Bearer ' + token } });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.error) throw Object.assign(new Error(data.error?.message || ('Threads API ' + res.status)), { code: 'failed' });
+  return data;
+}
+async function syncThreadsDestination(env) {
+  const conn = await threadsConnection(env);
+  const me = await threadsGet('me?fields=id,username,name,threads_profile_picture_url,threads_biography', conn.access_token);
+  try { await env.DB.prepare('ALTER TABLE destinations ADD COLUMN metadata TEXT').run(); } catch (e) {}
+  const metadata = JSON.stringify({ name: me.name || null, biography: me.threads_biography || null, profile_picture_url: me.threads_profile_picture_url || null });
+  const existing = await env.DB.prepare("SELECT id FROM destinations WHERE platform = 'threads' AND chat_id = ?").bind(String(me.id)).first();
+  if (existing) {
+    await env.DB.prepare('UPDATE destinations SET name = ?, username = ?, metadata = ?, updated_at = ? WHERE id = ?').bind(me.username ? '@' + me.username : 'Threads', me.username || null, metadata, now(), existing.id).run();
+    return [{ id: existing.id, platform: 'threads', name: me.username ? '@' + me.username : 'Threads', chat_id: String(me.id), username: me.username || null }];
+  }
+  const id = crypto.randomUUID();
+  await env.DB.prepare('INSERT INTO destinations (id, platform, name, chat_id, username, metadata, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(id, 'threads', me.username ? '@' + me.username : 'Threads', String(me.id), me.username || null, metadata, now(), now()).run();
+  return [{ id, platform: 'threads', name: me.username ? '@' + me.username : 'Threads', chat_id: String(me.id), username: me.username || null }];
+}
 async function syncMetaDestinations(env) {
   const token = await metaConnectionToken(env);
   if (!token) { const err = new Error('Meta belum disambungkan'); err.code = 'needs_reauth'; throw err; }
@@ -733,6 +758,31 @@ async function handleRequest(request, env) {
       try { synced = await syncMetaDestinations(env); } catch (e) {}
       return new Response(metaCallbackPage({ ok: true, destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
     }
+    if (path === '/auth/threads/start') {
+      const redirect = 'https://' + (request.headers.get('x-forwarded-host') || url.host) + '/auth/threads/callback';
+      const scope = 'threads_basic,threads_content_publish,threads_manage_replies,threads_read_replies,threads_manage_insights,threads_manage_mentions';
+      return Response.redirect('https://threads.net/oauth/authorize?client_id=' + (env.THREADS_APP_ID || '1014777031485905') + '&redirect_uri=' + encodeURIComponent(redirect) + '&scope=' + scope + '&response_type=code', 302);
+    }
+    if (path === '/auth/threads/callback') {
+      const code = url.searchParams.get('code');
+      if (!code) return new Response(metaCallbackPage({ ok: false, error: 'Kode Threads tidak ada' }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      const redirect = 'https://' + (request.headers.get('x-forwarded-host') || url.host) + '/auth/threads/callback';
+      const form = new URLSearchParams({ client_id: env.THREADS_APP_ID || '1014777031485905', client_secret: env.THREADS_APP_SECRET || '', grant_type: 'authorization_code', redirect_uri: redirect, code });
+      const res = await fetch('https://graph.threads.net/oauth/access_token', { method: 'POST', body: form });
+      const data = await res.json();
+      if (!data.access_token) return new Response(metaCallbackPage({ ok: false, error: data }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      let token = data.access_token, expires = Date.now() + 3600000;
+      try {
+        const long = await (await fetch('https://graph.threads.net/access_token?grant_type=th_exchange_token&client_secret=' + encodeURIComponent(env.THREADS_APP_SECRET || '') + '&access_token=' + encodeURIComponent(token))).json();
+        if (long.access_token) { token = long.access_token; expires = Date.now() + (long.expires_in || 5184000) * 1000; }
+      } catch (e) {}
+      await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT, open_id TEXT, access_token TEXT, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT)').run();
+      try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN updated_at TEXT').run(); } catch(e) {}
+      await env.DB.prepare('INSERT INTO connections (id, platform, access_token, refresh_token, open_id, scope, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(crypto.randomUUID(), 'threads', token, '', String(data.user_id || ''), 'threads_basic,threads_content_publish', expires, now(), now()).run();
+      let synced = [];
+      try { synced = await syncThreadsDestination(env); } catch (e) {}
+      return new Response(metaCallbackPage({ ok: true, destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+    }
     if (path === '/auth/logout') return new Response(null, { status: 302, headers: { location: '/', 'set-cookie': 'bk_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax' } });
       if (path === '/health') return json({ ok: true, service: 'bereskonten', version: '0.1.0' });
       if (path === '/v1/openapi.json') return json({ openapi: '3.1.0', info: { title: 'BeresKonten API', version: '0.1.0' }, endpoints: ENDPOINTS });
@@ -753,6 +803,10 @@ async function handleRequest(request, env) {
         return json({ data: results });
       }
 
+      if (path === '/v1/accounts/sync-threads' && method === 'POST') {
+        try { return json({ data: await syncThreadsDestination(env) }); }
+        catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message); }
+      }
       if (path === '/v1/accounts/sync-meta' && method === 'POST') {
         try { return json({ data: await syncMetaDestinations(env) }); }
         catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message); }
