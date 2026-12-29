@@ -265,11 +265,14 @@ async function sendToPlatform(env, destination, post, text) {
     if (!externalId) throw platformError('chat_id Instagram (IG User ID) wajib diisi', 400);
     if (!post.media_url) throw platformError('Instagram butuh media_url (foto/video publik)', 400);
     const container = await graphCall(`https://graph.facebook.com/v21.0/${externalId}/media`, token, { image_url: post.media_url, caption: text });
+    for (let i = 0; i < 10; i++) { const st = await graphGet(`https://graph.facebook.com/v21.0/${container.id}?fields=status_code`, token).catch(() => null); if (!st || st.status_code === 'FINISHED') break; if (st.status_code === 'ERROR') throw platformError('Container Instagram gagal diproses Meta', 400); await new Promise(r => setTimeout(r, 3000)); }
     const published = await graphCall(`https://graph.facebook.com/v21.0/${externalId}/media_publish`, token, { creation_id: container.id });
     return { provider_message_id: String(published.id) };
   }
   if (destination.platform === 'threads') {
-    const token = requireToken(env, ['THREADS_ACCESS_TOKEN'], 'Threads');
+    let token = env.THREADS_ACCESS_TOKEN;
+    if (!token) { const conn = await env.DB.prepare("SELECT access_token FROM connections WHERE platform = 'threads' ORDER BY created_at DESC LIMIT 1").first().catch(() => null); token = conn?.access_token; }
+    if (!token) { const err = new Error('Threads belum disambungkan, buka /auth/threads/start'); err.code = 'needs_reauth'; throw err; }
     if (!externalId) throw platformError('chat_id Threads (Threads User ID) wajib diisi', 400);
     const container = await graphCall(`https://graph.threads.net/v1.0/${externalId}/threads`, token,
       post.media_url ? { media_type: 'IMAGE', image_url: post.media_url, text } : { media_type: 'TEXT', text });
