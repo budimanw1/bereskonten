@@ -2,6 +2,7 @@
 // Endpoint sama dengan versi Node di ../src/app.js.
 import { metaCallbackPage } from './meta-callback.js';
 import { GAMIS_JPG_BASE64 } from './gamis-image.js';
+import { handleGoogleAuth } from './google-auth.js';
 const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'facebook', 'x', 'pinterest', 'linkedin', 'discord'];
 const MAX_RETRIES = 3;
 const RETRY_DELAYS_MS = [30_000, 120_000, 600_000];
@@ -393,7 +394,7 @@ async function handleRequest(request, env) {
     const method = request.method;
     try {
 
-      if (path === '/') return page('BeresKonten', '<p><strong>Konten tayang, urusan beres.</strong></p><p>BeresKonten adalah penjadwal dan penerbit konten untuk kreator affiliate, UMKM, dan freelancer Indonesia, dengan fokus TikTok, Instagram, Threads, dan Fanspage.</p><p><a href="/privacy">Kebijakan Privasi</a> · <a href="/terms">Syarat Layanan</a></p>');
+      if (path === '/') return page('BeresKonten', '<p><strong>Konten tayang, urusan beres.</strong></p><p>BeresKonten adalah penjadwal dan penerbit konten untuk kreator affiliate, UMKM, dan freelancer Indonesia, dengan fokus TikTok, Instagram, Threads, dan Fanspage.</p><p><a href="/login">Masuk</a> · <a href="/privacy">Kebijakan Privasi</a> · <a href="/terms">Syarat Layanan</a></p>');
 
       if (path === '/docs' || path.startsWith('/docs/')) return docsPage(path.replace(/^\/docs\/?/, ''));
       if (path === '/docs-old') return page('Dokumentasi BeresKonten', `
@@ -742,6 +743,8 @@ async function handleRequest(request, env) {
       if (path === '/dashboard/mcp') return page('Hubungkan BeresKonten ke AI', settingsNav + `<p>Biar asisten AI bisa jadwalkan post, baca statistik, dan balas komentar buat kamu.</p><p>Claude · ChatGPT · Grok · Gemini · Cursor · Codex · Windsurf · OpenClaw · Hermes · MCP server</p><p><label>URL server MCP <input value="https://bereskonten.pages.dev/mcp" readonly></label> <button type="button">Salin</button></p><ol><li>Tambahkan sebagai custom connector di klien MCP kamu</li><li>Masuk dengan akun BeresKonten saat diminta</li><li>Minta AI jadwalkan post atau cek statistik</li></ol>`);
 
   
+    const googleAuth = await handleGoogleAuth(request, env, url, path);
+    if (googleAuth) return googleAuth;
     if (path === '/auth/meta/start') {
       const appId = env.META_APP_ID || '1602644126258566';
       const redirect = 'https://' + (request.headers.get('x-forwarded-host') || url.host) + '/auth/meta/callback';
