@@ -18,16 +18,16 @@ import insights from './pages/insights.html';
 const dashboard = compose(sections, {
   home, calendar, ideas, media, links, inbox, feed, insights,
 });
+// Assemble static sections once. Account-specific HTML belongs to the request.
 const template = compose(layout, {
   icons, sidebar, composer, dashboard,
-  topbar: '<!--@topbar-->', accountMode: '<!--@accountMode-->',
 });
 
 export function renderDashboard(fill, type) {
   const out = fillDashboard(template, fill);
   const profile = topbar.trimEnd().replace('<!--@username-->', () => fill.username);
   const mode = accountMode.trimEnd().replace('<!--@type-->', () => type);
-  return new Response(out.replace('<!--@topbar--><!--@accountMode-->', () => profile + mode), {
+  return new Response(out.replace('</body>', () => profile + mode + '</body>'), {
     headers: { 'content-type': 'text/html; charset=utf-8' },
   });
 }

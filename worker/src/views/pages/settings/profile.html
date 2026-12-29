@@ -1,0 +1,12 @@
+<form method="post">
+<h2>Profil</h2><label>Nama <input name="name" value="<!--@name-->"></label><br>
+<label>Email <input name="email" value="<!--@email-->"></label> Terkonfirmasi <button type="button">Ganti</button>
+<h2>Keamanan</h2><button type="button">Ganti kata sandi</button> <button type="button">Hubungkan Google</button>
+<h2>Mode</h2><label><input type="radio" name="mode" value="creator"> Creator & Bisnis</label> <label><input type="radio" name="mode" value="developer"> Developer</label>
+<h2>Jam posting</h2><label>Pagi <input type="time" name="morning" value="<!--@morning-->"></label> <label>Siang <input type="time" name="midday" value="<!--@midday-->"></label> <label>Sore <input type="time" name="afternoon" value="<!--@afternoon-->"></label> <label>Malam <input type="time" name="evening" value="<!--@evening-->"></label>
+<h2>Media</h2><label>Hapus media setelah terbit <select name="media_delete"><option>Langsung</option><option>1 hari</option><option>7 hari</option><option selected>30 hari</option></select></label>
+<h2>Bahasa</h2><label><input type="radio" name="lang" value="id"> Bahasa Indonesia</label> <label><input type="radio" name="lang" value="en"> English</label>
+<h2>Tema & warna</h2><label>Tema <select name="theme"><option>Ikuti mode</option><option>Terang</option><option>Gelap</option><option>Sistem</option></select></label> <label>Warna aksen <select name="accent"><option>Pink</option><option>Navy</option><option>Ungu</option><option>Oranye</option><option>Monokrom</option></select></label>
+<h2>Notifikasi</h2><!--@notifications-->
+<p><button>Simpan</button></p></form>
+<h2>Hapus akun</h2><p>Penghapusan permanen, termasuk post, media, akun terhubung, dan API key.</p><button type="button">Hapus akun</button>
