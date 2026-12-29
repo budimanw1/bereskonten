@@ -283,11 +283,55 @@ export default {
         return res;
       }
 
-      if (path === '/demo' || path === '/demo/publish' || path === '/demo/status') {
+      if (path === '/demo' || path === '/demo/publish' || path === '/demo/status' || path === '/dashboard' || path === '/dashboard/schedule') {
         const cookie = request.headers.get('cookie') || '';
         const sess = (cookie.match(/bk_session=([0-9a-f-]{36})/) || [])[1];
         const conn = sess ? await env.DB.prepare("SELECT id FROM connections WHERE id = ? AND platform = 'tiktok'").bind(sess).first().catch(() => null) : null;
         if (!conn) return page('Sambungkan TikTok dulu', '<p><a href="/auth/tiktok/start">Hubungkan akun TikTok</a> untuk membuat konten.</p>');
+
+        if (path === '/dashboard/schedule' && method === 'POST') {
+          const form = await request.formData();
+          const caption = String(form.get('caption') || '').slice(0, 2200);
+          const mediaUrl = String(form.get('media_url') || '');
+          const whenRaw = String(form.get('scheduled_at') || '');
+          const when = whenRaw ? new Date(whenRaw + ':00+07:00') : new Date();
+          let dest = await env.DB.prepare("SELECT * FROM destinations WHERE platform = 'tiktok' ORDER BY created_at DESC").first().catch(() => null);
+          if (!dest) {
+            const id = crypto.randomUUID();
+            await env.DB.prepare('INSERT INTO destinations (id, platform, name, chat_id, username, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+              .bind(id, 'tiktok', 'TikTok', null, null, now(), now()).run();
+            dest = { id };
+          }
+          const postId = crypto.randomUUID();
+          await env.DB.prepare('INSERT INTO posts (id, text, media_url, destination_ids, caption_variants, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+            .bind(postId, caption, mediaUrl, JSON.stringify([dest.id]), '{}', 'draft', now(), now()).run();
+          const post = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(postId).first();
+          await schedulePost(env, post, when.toISOString());
+          return new Response(null, { status: 302, headers: { location: '/dashboard?ok=1' } });
+        }
+        if (path === '/dashboard' && method === 'GET') {
+          const row = await env.DB.prepare("SELECT access_token FROM connections WHERE id = ?").bind(sess).first().catch(() => null);
+          let profileHtml = '';
+          try {
+            const fields = 'avatar_url,display_name,bio_description,is_verified,username,follower_count,following_count,likes_count,video_count';
+            const pr = await fetch(`https://open.tiktokapis.com/v2/user/info/?fields=${fields}`, { headers: { authorization: `Bearer ${row?.access_token || ''}` } });
+            const u = (await pr.json().catch(() => ({}))).data?.user;
+            if (u) profileHtml = `<div class="card"><strong>@${u.username || '-'}</strong> ${u.display_name || ''}<br>Pengikut ${u.follower_count ?? '-'} · Mengikuti ${u.following_count ?? '-'} · Suka ${u.likes_count ?? '-'} · Video ${u.video_count ?? '-'}<br>${u.bio_description || ''}</div>`;
+          } catch {}
+          const { results: posts } = await env.DB.prepare('SELECT * FROM posts ORDER BY created_at DESC LIMIT 20').all().catch(() => ({ results: [] }));
+          const rows = posts.map((x) => `<tr><td>${(x.text || '').replace(/</g, '&lt;').slice(0, 80)}</td><td>${x.status}</td><td>${x.scheduled_at || '-'}</td></tr>`).join('');
+          const ok = url.searchParams.get('ok') ? '<p><strong>Terjadwal.</strong></p>' : '';
+          return page('Dashboard BeresKonten', `${ok}${profileHtml}
+            <h2>Buat konten TikTok</h2>
+            <form method="post" action="/dashboard/schedule">
+            <p><label>Caption<br><textarea name="caption" rows="4" style="width:100%">Konten tayang, urusan beres.</textarea></label></p>
+            <p><label>URL foto JPEG publik<br><input name="media_url" style="width:100%" value="${url.origin}/logo.jpg"></label></p>
+            <p><label>Jadwal (WIB, kosong = sekarang)<br><input type="datetime-local" name="scheduled_at"></label></p>
+            <p>Privasi: <strong>Hanya saya</strong> selama belum lolos audit TikTok.</p>
+            <p><button type="submit">Jadwalkan</button></p></form>
+            <h2>Antrean</h2><table border="1" cellpadding="6" style="border-collapse:collapse"><tr><th>Caption</th><th>Status</th><th>Jadwal UTC</th></tr>${rows || '<tr><td colspan="3">Belum ada konten</td></tr>'}</table>
+            <p><a href="/auth/tiktok/start">Hubungkan ulang TikTok</a></p>`);
+        }
         if (path === '/demo' && method === 'GET') {
           const row = await env.DB.prepare("SELECT access_token FROM connections WHERE id = ?").bind(sess).first().catch(() => null);
           let profileHtml = '';
