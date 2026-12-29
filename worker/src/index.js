@@ -240,6 +240,27 @@ export default {
     try {
 
       if (path === '/') return page('BeresKonten', '<p><strong>Konten tayang, urusan beres.</strong></p><p>BeresKonten adalah penjadwal dan penerbit konten untuk kreator affiliate, UMKM, dan freelancer Indonesia, dengan fokus TikTok, Instagram, Threads, dan Fanspage.</p><p><a href="/privacy">Kebijakan Privasi</a> · <a href="/terms">Syarat Layanan</a></p>');
+
+      if (path === '/docs') return page('Dokumentasi BeresKonten', `
+        <p>Konten tayang, urusan beres. Dokumentasi ini milik BeresKonten sendiri.</p>
+        <h2>Tipe akun</h2>
+        <ul>
+          <li><b>Creator</b> — kreator affiliate dan freelancer: jadwal, antrean, kalender, statistik akun.</li>
+          <li><b>Bisnis</b> — UMKM dan brand: workspace per brand, anggota tim, inbox komentar/DM, link pendek, otomasi.</li>
+          <li><b>Developer</b> — REST API, API key, webhook, MCP, connect link untuk klien.</li>
+        </ul>
+        <h2>Sudah ada</h2>
+        <p>Login TikTok (Login Kit), posting foto Direct Post/draf, dashboard, jadwal + cron tiap menit, antrean, REST API dasar (destinations, posts, deliveries, insights), OpenAPI di /v1/openapi.json.</p>
+        <h2>Belum ada, sedang dibangun</h2>
+        <ul>
+          <li>Instagram, Threads, Fanspage (Meta) — adapter ada, koneksi akun menyusul.</li>
+          <li>Kalender geser, papan ide, pustaka media, link pendek + statistik klik.</li>
+          <li>Inbox komentar & DM, otomasi kata kunci, feed Threads.</li>
+          <li>Workspace, anggota tim, paket & batas, API key per akun, webhook, MCP server, n8n.</li>
+          <li>YouTube, LinkedIn, X, Telegram, Discord, Pinterest.</li>
+          <li>API langganan: cek paket, tagihan QRIS, webhook pembayaran.</li>
+        </ul>
+        <p><a href="/dashboard">Buka dashboard</a></p>`);
       if (path === '/privacy') return page('Kebijakan Privasi', '<p>BeresKonten hanya memakai data yang diperlukan untuk menjadwalkan dan menerbitkan konten yang Anda buat sendiri: isi konten, jadwal, dan token akses platform yang Anda sambungkan. Token disimpan terenkripsi sebagai secret dan tidak dijual atau dibagikan ke pihak lain. Konten hanya diterbitkan ke akun yang Anda sambungkan dan Anda setujui. Anda dapat mencabut akses kapan saja dari pengaturan platform terkait dan meminta penghapusan data melalui halaman ini. Kami tidak meminta kata sandi akun media sosial Anda.</p>');
       if (path === '/terms') return page('Syarat Layanan', '<p>Dengan memakai BeresKonten Anda setuju hanya menerbitkan konten yang Anda miliki haknya, mematuhi aturan tiap platform, dan meninjau konten sebelum tayang. Layanan disediakan apa adanya selama masa pengembangan; ketersediaan fitur tiap platform mengikuti izin resmi platform tersebut.</p>');
 
@@ -284,6 +305,7 @@ export default {
         return res;
       }
 
+      if (path === '/dashboard/type') { const t = ['creator','bisnis','developer'].includes(url.searchParams.get('type')) ? url.searchParams.get('type') : 'creator'; return new Response(null, { status: 302, headers: { location: '/dashboard', 'set-cookie': `bk_type=${t}; Path=/; Max-Age=31536000; SameSite=Lax; Secure` } }); }
       if (path === '/demo' || path === '/demo/publish' || path === '/demo/status' || path === '/dashboard' || path === '/dashboard/schedule') {
         const cookie = request.headers.get('cookie') || '';
         const sess = (cookie.match(/bk_session=([0-9a-f-]{36})/) || [])[1];
@@ -335,6 +357,9 @@ export default {
           let out = DASHBOARD_HTML;
           for (const [k, v] of Object.entries(fill)) { out = out.replace(new RegExp('<!--\\{\\{' + k + '\\}\\}-->[\\s\\S]*?<!--/-->', 'g'), () => String(v)); out = out.split('{{' + k + '}}').join(String(v)); }
           out = out.replace(/\{\{[a-zA-Z]+\}\}/g, '');
+          const bkType = (request.headers.get('cookie') || '').match(/bk_type=(creator|bisnis|developer)/)?.[1] || 'creator';
+          const bar = `<div style="position:fixed;right:14px;bottom:14px;background:#1C2C50;color:#fff;padding:10px 14px;border-radius:14px;z-index:50;font:13px system-ui">Mode akun: <b>${bkType}</b> · <a style="color:#ffb3cd" href="/dashboard/type?type=creator">Creator</a> · <a style="color:#ffb3cd" href="/dashboard/type?type=bisnis">Bisnis</a> · <a style="color:#ffb3cd" href="/dashboard/type?type=developer">Developer</a> · <a style="color:#ffb3cd" href="/docs">Docs</a></div>`;
+          out = out.replace('</body>', bar + '</body>');
           return new Response(out, { headers: { 'content-type': 'text/html; charset=utf-8' } });
         }
         if (path === '/demo' && method === 'GET') {
