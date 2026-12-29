@@ -247,7 +247,7 @@ export default {
         const state = crypto.randomUUID();
         const authUrl = 'https://www.tiktok.com/v2/auth/authorize/?' + new URLSearchParams({
           client_key: (env.TIKTOK_SANDBOX_CLIENT_KEY || env.TIKTOK_CLIENT_KEY),
-          scope: 'user.info.basic,video.publish,video.upload',
+          scope: 'user.info.basic,user.info.profile,user.info.stats,video.list,video.publish,video.upload',
           response_type: 'code',
           redirect_uri: `${url.origin}/auth/tiktok/callback`,
           state,
@@ -289,7 +289,20 @@ export default {
         const conn = sess ? await env.DB.prepare("SELECT id FROM connections WHERE id = ? AND platform = 'tiktok'").bind(sess).first().catch(() => null) : null;
         if (!conn) return page('Sambungkan TikTok dulu', '<p><a href="/auth/tiktok/start">Hubungkan akun TikTok</a> untuk membuat konten.</p>');
         if (path === '/demo' && method === 'GET') {
-          return page('Buat konten TikTok', `<form method="post" action="/demo/publish">
+          const row = await env.DB.prepare("SELECT access_token FROM connections WHERE id = ?").bind(sess).first().catch(() => null);
+          let profileHtml = '';
+          try {
+            const fields = 'open_id,union_id,avatar_url,display_name,bio_description,profile_deep_link,is_verified,username,follower_count,following_count,likes_count,video_count';
+            const pr = await fetch(`https://open.tiktokapis.com/v2/user/info/?fields=${fields}`, { headers: { authorization: `Bearer ${row?.access_token || ''}` } });
+            const pj = await pr.json().catch(() => ({}));
+            const u = pj.data?.user;
+            if (u) profileHtml = `<p><strong>Akun terhubung:</strong> @${u.username || '-'} (${u.display_name || '-'})<br>Pengikut ${u.follower_count ?? '-'} · Mengikuti ${u.following_count ?? '-'} · Suka ${u.likes_count ?? '-'} · Video ${u.video_count ?? '-'}<br>${u.bio_description || ''}</p>`;
+            const vr = await fetch('https://open.tiktokapis.com/v2/video/list/?fields=id,title,create_time,share_url', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${row?.access_token || ''}` }, body: JSON.stringify({ max_count: 5 }) });
+            const vj = await vr.json().catch(() => ({}));
+            const vids = vj.data?.videos || [];
+            if (vids.length) profileHtml += '<p><strong>Video publik terakhir:</strong><br>' + vids.map((v) => `${v.title || v.id}`).join('<br>') + '</p>';
+          } catch {}
+          return page('Buat konten TikTok', profileHtml + `<form method="post" action="/demo/publish">
             <p><label>Caption<br><textarea name="caption" rows="4" style="width:100%">Tes BeresKonten: konten tayang, urusan beres.</textarea></label></p>
             <p><label>URL foto publik<br><input name="media_url" style="width:100%" value="${url.origin}/logo.jpg"></label></p>
             <p>Privasi: <strong>Hanya saya (SELF_ONLY)</strong> — terkunci selama belum lolos audit TikTok.</p><p><label>Mode <select name="mode"><option value="DIRECT_POST">Direct Post (akun privat)</option><option value="MEDIA_UPLOAD">Draf ke kotak masuk</option></select></label></p>
