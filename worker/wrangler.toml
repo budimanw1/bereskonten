@@ -11,7 +11,7 @@ crons = ["* * * * *"]
 [[d1_databases]]
 binding = "DB"
 database_name = "bereskonten-db"
-database_id = "ISI-SETELAH-D1-DIBUAT"
+database_id = "5045ac45-cfe2-478a-8a85-3569a95d8139"
 
 # Secret (jangan tulis nilainya di sini):
 #   wrangler secret put BERESKONTEN_API_KEY

@@ -12,6 +12,12 @@ const ENDPOINTS = [
   'GET /v1/insights/summary',
 ];
 
+
+const page = (title, body) => new Response(
+  `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} — BeresKonten</title></head><body style="font-family:system-ui;max-width:720px;margin:40px auto;padding:0 20px;line-height:1.6"><h1>${title}</h1>${body}</body></html>`,
+  { headers: { 'content-type': 'text/html; charset=utf-8' } },
+);
+
 const now = () => new Date().toISOString();
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
 const fail = (status, code, message) => json({ error: { code, message } }, status);
@@ -220,6 +226,11 @@ export default {
     const path = url.pathname.replace(/\/$/, '') || '/';
     const method = request.method;
     try {
+
+      if (path === '/') return page('BeresKonten', '<p><strong>Konten tayang, urusan beres.</strong></p><p>BeresKonten adalah penjadwal dan penerbit konten untuk kreator affiliate, UMKM, dan freelancer Indonesia, dengan fokus TikTok, Instagram, Threads, dan Fanspage.</p><p><a href="/privacy">Kebijakan Privasi</a> · <a href="/terms">Syarat Layanan</a></p>');
+      if (path === '/privacy') return page('Kebijakan Privasi', '<p>BeresKonten hanya memakai data yang diperlukan untuk menjadwalkan dan menerbitkan konten yang Anda buat sendiri: isi konten, jadwal, dan token akses platform yang Anda sambungkan. Token disimpan terenkripsi sebagai secret dan tidak dijual atau dibagikan ke pihak lain. Konten hanya diterbitkan ke akun yang Anda sambungkan dan Anda setujui. Anda dapat mencabut akses kapan saja dari pengaturan platform terkait dan meminta penghapusan data melalui halaman ini. Kami tidak meminta kata sandi akun media sosial Anda.</p>');
+      if (path === '/terms') return page('Syarat Layanan', '<p>Dengan memakai BeresKonten Anda setuju hanya menerbitkan konten yang Anda miliki haknya, mematuhi aturan tiap platform, dan meninjau konten sebelum tayang. Layanan disediakan apa adanya selama masa pengembangan; ketersediaan fitur tiap platform mengikuti izin resmi platform tersebut.</p>');
+      if (path === '/auth/tiktok/callback') return page('TikTok tersambung', '<p>Otorisasi TikTok diterima. Anda dapat menutup halaman ini dan kembali ke BeresKonten.</p>');
       if (path === '/health') return json({ ok: true, service: 'bereskonten', version: '0.1.0' });
       if (path === '/v1/openapi.json') return json({ openapi: '3.1.0', info: { title: 'BeresKonten API', version: '0.1.0' }, endpoints: ENDPOINTS });
       if (env.BERESKONTEN_API_KEY && request.headers.get('authorization') !== `Bearer ${env.BERESKONTEN_API_KEY}`) {
