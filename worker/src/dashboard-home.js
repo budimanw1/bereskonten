@@ -11,7 +11,7 @@ const platforms = new Map([
   ['instagram', ['Instagram', '/auth/meta/start']],
   ['threads', ['Threads', '/auth/threads/start']],
   ['tiktok', ['TikTok', '/auth/tiktok/start']],
-  ['youtube', ['YouTube']], ['linkedin', ['LinkedIn']], ['x', ['X']],
+  ['youtube', ['YouTube', '/auth/youtube/start']], ['linkedin', ['LinkedIn']], ['x', ['X']],
   ['telegram', ['Telegram']], ['discord', ['Discord']], ['pinterest', ['Pinterest']],
 ]);
 const statusLabels = new Map([
