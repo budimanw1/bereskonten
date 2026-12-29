@@ -9,6 +9,7 @@ import { handleEmailAuth, handleOnboarding } from './email-auth.js';
 import { A11Y_CSS } from './a11y-css.js';
 import { shellPage } from './shell.js';
 import { termsPage, privacyPage } from './legal-pages.js';
+import { ensureWorkspaceSchema, listWorkspaces, createWorkspace, WORKSPACE_COLOURS } from './workspaces.js';
 const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'facebook', 'x', 'pinterest', 'linkedin', 'discord'];
 const MAX_RETRIES = 3;
 const RETRY_DELAYS_MS = [30_000, 120_000, 600_000];
@@ -18,7 +19,7 @@ const ENDPOINTS = [
   'GET /v1/posts', 'POST /v1/posts', 'GET /v1/posts/{id}', 'PATCH /v1/posts/{id}', 'DELETE /v1/posts/{id}',
   'POST /v1/posts/{id}/schedule', 'POST /v1/posts/{id}/publish-now', 'POST /v1/posts/{id}/cancel',
   'GET /v1/deliveries', 'POST /v1/deliveries/{id}/retry', 'POST /v1/deliveries/{id}/mark-done',
-  'GET /v1/insights/summary',
+  'GET /v1/insights/summary', 'GET /v1/workspaces', 'POST /v1/workspaces',
 ];
 
 
@@ -761,7 +762,8 @@ async function handleRequest(request, env) {
           { name: 'create_automation', description: 'Buat otomasi kata kunci', inputSchema: { type: 'object', properties: { keyword: { type: 'string' }, reply: { type: 'string' } }, required: ['keyword','reply'] } },
           { name: 'list_feed', description: 'Feed Threads', inputSchema: { type: 'object', properties: {} } },
           { name: 'list_mentions', description: 'Daftar mention', inputSchema: { type: 'object', properties: {} } },
-          { name: 'list_workspaces', description: 'Daftar workspace', inputSchema: { type: 'object', properties: {} } },
+          { name: 'list_workspaces', description: 'Daftar workspace milik pemilik API key', inputSchema: { type: 'object', properties: {} } },
+          { name: 'create_workspace', description: 'Buat workspace untuk pemilik API key', inputSchema: { type: 'object', properties: { name: { type: 'string' }, colour: { type: 'string' }, timezone: { type: 'string' } }, required: ['name'] } },
           { name: 'list_webhooks', description: 'Daftar webhook', inputSchema: { type: 'object', properties: {} } },
           { name: 'create_webhook', description: 'Buat webhook', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
           { name: 'cancel_scheduled', description: 'Batalkan post terjadwal', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
@@ -817,7 +819,7 @@ async function handleRequest(request, env) {
         if (rpc.method === 'tools/list') return reply({ tools });
         if (rpc.method === 'tools/call') {
           const name = rpc.params?.name; const args = rpc.params?.arguments || {};
-          const routes = { me: ['GET','/v1/me'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], sync_threads_account: ['POST','/v1/accounts/sync-threads'], sync_youtube_channel: ['POST','/v1/accounts/sync-youtube'], youtube_channel: ['GET','/v1/youtube/channel'], list_youtube_videos: ['GET','/v1/youtube/videos'], youtube_video_status: ['GET','/v1/youtube/video-status'], youtube_insights: ['GET','/v1/youtube/insights'], youtube_comments: ['GET','/v1/youtube/comments'], reply_youtube_comment: ['POST','/v1/youtube/reply'], youtube_quota: ['GET','/v1/youtube/quota'], threads_profile: ['GET','/v1/threads/profile'], list_threads_posts: ['GET','/v1/threads/posts'], threads_insights: ['GET','/v1/threads/insights'], threads_post_insights: ['GET','/v1/threads/post-insights'], threads_replies: ['GET','/v1/threads/replies'], reply_threads: ['POST','/v1/threads/reply'], threads_mentions: ['GET','/v1/threads/mentions'], threads_quota: ['GET','/v1/threads/quota'], instagram_profile: ['GET','/v1/instagram/profile'], list_instagram_media: ['GET','/v1/instagram/media'], instagram_insights: ['GET','/v1/instagram/insights'], instagram_media_insights: ['GET','/v1/instagram/media-insights'], instagram_comments: ['GET','/v1/instagram/comments'], reply_instagram_comment: ['POST','/v1/instagram/reply'], instagram_quota: ['GET','/v1/instagram/quota'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], list_feed: ['GET','/v1/feed'], list_mentions: ['GET','/v1/mentions'], list_workspaces: ['GET','/v1/workspaces'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], insights_summary: ['GET','/v1/insights/summary'] };
+          const routes = { me: ['GET','/v1/me'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], sync_threads_account: ['POST','/v1/accounts/sync-threads'], sync_youtube_channel: ['POST','/v1/accounts/sync-youtube'], youtube_channel: ['GET','/v1/youtube/channel'], list_youtube_videos: ['GET','/v1/youtube/videos'], youtube_video_status: ['GET','/v1/youtube/video-status'], youtube_insights: ['GET','/v1/youtube/insights'], youtube_comments: ['GET','/v1/youtube/comments'], reply_youtube_comment: ['POST','/v1/youtube/reply'], youtube_quota: ['GET','/v1/youtube/quota'], threads_profile: ['GET','/v1/threads/profile'], list_threads_posts: ['GET','/v1/threads/posts'], threads_insights: ['GET','/v1/threads/insights'], threads_post_insights: ['GET','/v1/threads/post-insights'], threads_replies: ['GET','/v1/threads/replies'], reply_threads: ['POST','/v1/threads/reply'], threads_mentions: ['GET','/v1/threads/mentions'], threads_quota: ['GET','/v1/threads/quota'], instagram_profile: ['GET','/v1/instagram/profile'], list_instagram_media: ['GET','/v1/instagram/media'], instagram_insights: ['GET','/v1/instagram/insights'], instagram_media_insights: ['GET','/v1/instagram/media-insights'], instagram_comments: ['GET','/v1/instagram/comments'], reply_instagram_comment: ['POST','/v1/instagram/reply'], instagram_quota: ['GET','/v1/instagram/quota'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], list_feed: ['GET','/v1/feed'], list_mentions: ['GET','/v1/mentions'], list_workspaces: ['GET','/v1/workspaces'], create_workspace: ['POST','/v1/workspaces'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], insights_summary: ['GET','/v1/insights/summary'] };
           let route = routes[name];
           if (name === 'publish_post') route = ['POST', `/v1/posts/${args.id}/publish-now`]; if (name === 'schedule_post') route = ['POST', `/v1/posts/${args.id}/schedule`]; if (name === 'get_post_status') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'cancel_scheduled') route = ['POST', `/v1/posts/${args.id}/cancel`]; if (name === 'get_post') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'update_post') route = ['PATCH', `/v1/posts/${args.id}`]; if (name === 'retry_delivery') route = ['POST', `/v1/deliveries/${args.id}/retry`]; if (name === 'account_insights') route = ['GET', `/v1/accounts/${args.id}/insights`]; if (name === 'check_api_quota') route = ['GET', `/v1/accounts/${args.id}/quota`]; if (name === 'disconnect_account') route = ['DELETE', `/v1/accounts/${args.id}`]; if (name === 'delete_idea') route = ['DELETE', `/v1/ideas/${args.id}`]; if (name === 'delete_link') route = ['DELETE', `/v1/links/${args.id}`]; if (name === 'delete_webhook') route = ['DELETE', `/v1/webhooks/${args.id}`]; if (name === 'delete_post') route = ['DELETE', `/v1/posts/${args.id}`];
           if (!route) return json({ jsonrpc: '2.0', id: rpc.id ?? null, error: { code: -32602, message: 'tool tidak dikenal' } });
@@ -836,15 +838,15 @@ async function handleRequest(request, env) {
         request.__bkUser = sessionUser;
       }
       if (path === '/dashboard/api-key') {
-        await env.DB.prepare('CREATE TABLE IF NOT EXISTS api_keys (id TEXT PRIMARY KEY, name TEXT, key_hash TEXT, created_at TEXT)').run();
+        await ensureWorkspaceSchema(env);
         if (method === 'POST') {
           const form = await request.formData();
           const key = 'bk_' + [...crypto.getRandomValues(new Uint8Array(24))].map(b=>b.toString(16).padStart(2,'0')).join('');
           const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)))].map(b=>b.toString(16).padStart(2,'0')).join('');
-          await env.DB.prepare('INSERT INTO api_keys (id, name, key_hash, created_at) VALUES (?, ?, ?, ?)').bind(crypto.randomUUID(), form.get('name') || 'API key', digest, now()).run();
+          await env.DB.prepare('INSERT INTO api_keys (id, name, key_hash, user_id, created_at) VALUES (?, ?, ?, ?, ?)').bind(crypto.randomUUID(), form.get('name') || 'API key', digest, request.__bkUser.id, now()).run();
           return page('API key baru', `<p>Simpan sekarang, key ini hanya ditampilkan sekali:</p><p><code>${key}</code></p><p>Pakai sebagai header <code>Authorization: Bearer ${key}</code> untuk REST API dan MCP di /mcp.</p><p><a href="/dashboard/api-key">Kembali</a></p>`);
         }
-        const { results } = await env.DB.prepare('SELECT name, created_at FROM api_keys ORDER BY created_at DESC').all();
+        const { results } = await env.DB.prepare('SELECT name, created_at FROM api_keys WHERE user_id = ? ORDER BY created_at DESC').bind(request.__bkUser.id).all();
         return new Response(shellPage({ title: 'API key', active: 'api-key', user: request.__bkUser, body: `<form method="post"><label>Nama key <input name="name" value="Muse"></label> <button>Buat API key</button></form><h2>Key yang ada</h2><ul>${results.map(r=>`<li>${r.name} — ${r.created_at}</li>`).join('') || '<li>Belum ada</li>'}</ul>` }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
       }
 
@@ -873,15 +875,27 @@ async function handleRequest(request, env) {
         <h2 id="hapus-akun">Hapus akun</h2><p>Penghapusan permanen, termasuk post, media, akun terhubung, dan API key.</p><button type="button">Hapus akun</button>` }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
       }
 
-      if (path.startsWith('/dashboard/')) {
-        const dashUser = await currentUser(env, request);
-        if (!dashUser) return new Response(null, { status: 302, headers: { location: '/login' } });
-      }
+      const dashUser = request.__bkUser || null;
       const settingsNav = `<nav><p><b>Akun saya</b><br><a href="/dashboard/settings">Profil & preferensi</a><br><a href="/dashboard/billing">Langganan</a><br><a href="/dashboard/affiliate">Afiliasi</a></p><p><b>Workspace</b><br><a href="/dashboard/accounts">Akun</a><br><a href="/dashboard/workspaces">Workspace</a><br><a href="/dashboard/members">Anggota</a></p><p><b>Developer</b><br><a href="/dashboard/api-key">API key</a><br><a href="/dashboard/integrations">Integrasi</a><br><a href="/dashboard/mcp">MCP</a></p></nav>`;
       if (path === '/dashboard/billing') return new Response(shellPage({ title: 'Langganan', active: 'billing', user: dashUser, body: `<p>Paket saat ini: <b>Pro Trial</b> 14 hari. Akun aktif 0/50, storage 25 GB, post tanpa batas, API & MCP nyala.</p><p>Saldo Rp0 <button type="button">Riwayat</button> <button type="button">Top up</button></p><label><input type="checkbox"> Perpanjang otomatis dari saldo</label><p><label>Kode voucher <input></label> <button type="button">Pakai</button></p><p>Periode: <label><input type="radio" name="period" checked> Bulanan</label> <label><input type="radio" name="period"> 3 bln -7%</label> <label><input type="radio" name="period"> 6 bln -10%</label> <label><input type="radio" name="period"> 12 bln -17%</label></p><ul><li>Starter Rp9.900/bln — 10 akun, 5 GB</li><li>Basic Rp14.900/bln — 25 akun, 10 GB</li><li>Pro Rp19.900/bln — 50 akun, 25 GB</li><li>Agency Rp99.000/bln — 200 akun, 100 GB</li></ul><p>Bayar QRIS, VA, e-wallet. Gratis: 2 akun, 30 post/bln, 1 GB, tanpa API/MCP.</p><h2>Riwayat invoice</h2><p>Belum ada invoice.</p> `}), { headers: { 'content-type': 'text/html; charset=utf-8' } });
       if (path === '/dashboard/affiliate') return new Response(shellPage({ title: 'Afiliasi', active: 'affiliate', user: dashUser, body: `<p>Dapat 20% tiap teman yang kamu bawa bayar, masuk ke saldo BeresKonten.</p><p><label>Link referral <input value="https://bereskonten.pages.dev/?ref=kamu" readonly></label> <button type="button">Salin</button></p><p>Referral 0 · Konversi 0 · Total didapat Rp0</p><h2>Referral kamu</h2><p>Belum ada referral.</p> `}), { headers: { 'content-type': 'text/html; charset=utf-8' } });
       if (path === '/dashboard/accounts') return new Response(shellPage({ title: 'Akun', active: 'media', user: dashUser, body: `<p>Akun yang bisa kamu pakai posting dan balas komentar.</p><p>Instagram · Threads · Facebook · TikTok · LinkedIn · YouTube · X · Telegram · Discord · Pinterest</p><p><a href="/auth/tiktok/start"><button>Hubungkan TikTok</button></a></p><p>Instagram (Business/Creator via Facebook), Threads, Facebook (Pages), LinkedIn, YouTube, X, Telegram (bot), Discord (bot), Pinterest: segera hadir.</p> `}), { headers: { 'content-type': 'text/html; charset=utf-8' } });
-      if (path === '/dashboard/workspaces') return new Response(shellPage({ title: 'Workspace', active: 'settings', user: dashUser, body: `<p>Grup akun untuk posting sebagai satu brand. Tiap workspace punya akun, jadwal, dan anggota sendiri.</p><p><b>Main workspace</b> — Default, 0 akun, Aktif <button type="button">Buka</button></p><form><label>Nama workspace <input placeholder="mis. Brand Indonesia"></label><br>Warna: ${['Default','Biru','Hijau','Kuning','Merah','Ungu','Pink','Cyan'].map(c=>`<label><input type="radio" name="colour"> ${c}</label>`).join(' ')}<br><label>Zona waktu <select><option>Asia/Jakarta</option><option>Asia/Tokyo</option></select></label><br><button type="button">Buat workspace</button></form> `}), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      if (path === '/dashboard/workspaces') {
+        if (method === 'POST') {
+          const form = await request.formData();
+          try {
+            await createWorkspace(env, dashUser.id, { name: form.get('name'), colour: form.get('colour'), timezone: form.get('timezone') });
+            return new Response(null, { status: 302, headers: { location: '/dashboard/workspaces?ok=1' } });
+          } catch (err) {
+            return new Response(null, { status: 302, headers: { location: '/dashboard/workspaces?error=' + encodeURIComponent(err.message) } });
+          }
+        }
+        const workspaces = await listWorkspaces(env, dashUser.id);
+        const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const notice = url.searchParams.get('ok') ? '<p>Workspace berhasil dibuat.</p>' : (url.searchParams.get('error') ? `<p>${esc(url.searchParams.get('error'))}</p>` : '');
+        const rows = workspaces.map((w) => `<p><b>${esc(w.name)}</b> — ${esc(w.colour)}, ${esc(w.timezone)}, ${w.account_count} akun${w.is_default ? ', Aktif' : ''} <button type="button">Buka</button></p>`).join('');
+        return new Response(shellPage({ title: 'Workspace', active: 'settings', user: dashUser, body: `<p>Grup akun untuk posting sebagai satu brand. Tiap workspace punya akun, jadwal, dan anggota sendiri.</p>${notice}${rows}<form method="post" action="/dashboard/workspaces"><label>Nama workspace <input name="name" required maxlength="80" placeholder="mis. Brand Indonesia"></label><br>Warna: ${WORKSPACE_COLOURS.map((c, i) => `<label><input type="radio" name="colour" value="${c}"${i === 0 ? ' checked' : ''}> ${c}</label>`).join(' ')}<br><label>Zona waktu <select name="timezone"><option>Asia/Jakarta</option><option>Asia/Tokyo</option></select></label><br><button type="submit">Buat workspace</button></form> ` }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      }
       if (path === '/dashboard/members') return new Response(shellPage({ title: 'Anggota', active: 'settings', user: dashUser, body: `<p>Siapa yang bisa akses workspace ini dan apa yang bisa mereka lakukan.</p><p><b>Kamu</b> — Owner</p><ul><li>Owner: semua, termasuk billing, anggota, hapus workspace</li><li>Admin: kelola akun, post, anggota, bukan billing</li><li>Editor: buat, edit, terbitkan post</li><li>Viewer: hanya lihat post dan statistik</li></ul><form><label>Email <input type="email"></label> Peran: <label><input type="radio" name="role" checked> Admin</label> <label><input type="radio" name="role"> Editor</label> <label><input type="radio" name="role"> Viewer</label><p>Undangan lewat email, kedaluwarsa 7 hari.</p><button type="button">Kirim undangan</button></form><h2>Aktivitas</h2><p>Mode Developer diaktifkan · Workspace dibuat</p> `}), { headers: { 'content-type': 'text/html; charset=utf-8' } });
       if (path === '/dashboard/integrations') return new Response(shellPage({ title: 'Integrasi', active: 'integrations', user: dashUser, body: `<h2>Webhook</h2><p>BeresKonten mengirim POST ke URL kamu tiap event terjadi, ditandatangani biar bisa diverifikasi.</p><form><label>URL <input placeholder="https://server-kamu.example/webhook"></label><br>${['Post terbit','Post gagal','Post terjadwal','Post dihapus','Akun terhubung','Akun terputus','Akun perlu hubung ulang'].map(e=>`<label><input type="checkbox"> ${e}</label><br>`).join('')}<button type="button">Tambah webhook</button></form><h2>Aplikasi OAuth</h2><p>Aplikasi yang kamu izinkan akses akun BeresKonten. Belum ada.</p> `}), { headers: { 'content-type': 'text/html; charset=utf-8' } });
       if (path === '/dashboard/mcp') return new Response(shellPage({ title: 'Hubungkan BeresKonten ke AI', active: 'mcp', user: dashUser, body: `<p>Biar asisten AI bisa jadwalkan post, baca statistik, dan balas komentar buat kamu.</p><p>Claude · ChatGPT · Grok · Gemini · Cursor · Codex · Windsurf · OpenClaw · Hermes · MCP server</p><p><label>URL server MCP <input value="https://bereskonten.pages.dev/mcp" readonly></label> <button type="button">Salin</button></p><ol><li>Tambahkan sebagai custom connector di klien MCP kamu</li><li>Masuk dengan akun BeresKonten saat diminta</li><li>Minta AI jadwalkan post atau cek statistik</li></ol> `}), { headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -977,12 +991,20 @@ async function handleRequest(request, env) {
       const brandAsset = brandAssetResponse(path); if (brandAsset) return brandAsset;
       if (path === '/health') return json({ ok: true, service: 'bereskonten', version: '0.1.0' });
       if (path === '/v1/openapi.json') return json({ openapi: '3.1.0', info: { title: 'BeresKonten API', version: '0.1.0' }, endpoints: ENDPOINTS });
-      if (env.BERESKONTEN_API_KEY && request.headers.get('authorization') !== `Bearer ${env.BERESKONTEN_API_KEY}`) {
-        await env.DB.prepare('CREATE TABLE IF NOT EXISTS api_keys (id TEXT PRIMARY KEY, name TEXT, key_hash TEXT, created_at TEXT)').run();
-        const presented = (request.headers.get('authorization') || '').replace(/^Bearer /, '');
-        const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(presented)))].map(b=>b.toString(16).padStart(2,'0')).join('');
-        const found = presented ? await env.DB.prepare('SELECT id FROM api_keys WHERE key_hash = ?').bind(digest).first() : null;
-        if (!found) return fail(401, 'unauthorized', 'Header Authorization: Bearer <api_key> wajib dan harus benar');
+      // REST /v1 selalu wajib API key. Key dari dashboard terikat user
+      // pemiliknya; key lama/master tanpa user tidak bisa akses data per-user.
+      let apiUserId = null;
+      if (path.startsWith('/v1/') && path !== '/v1/openapi.json') {
+        const presented = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+        if (env.BERESKONTEN_API_KEY && presented === env.BERESKONTEN_API_KEY) {
+          apiUserId = null;
+        } else {
+          await ensureWorkspaceSchema(env);
+          const digest = presented ? await sha256(presented) : '';
+          const found = presented ? await env.DB.prepare('SELECT id, user_id FROM api_keys WHERE key_hash = ?').bind(digest).first() : null;
+          if (!found) return fail(401, 'unauthorized', 'Header Authorization: Bearer <api_key> wajib dan harus benar');
+          apiUserId = found.user_id || null;
+        }
       }
       const body = method === 'GET' || method === 'DELETE' ? {} : await request.json().catch(() => ({}));
 
@@ -1164,7 +1186,15 @@ async function handleRequest(request, env) {
       }
       if (path === '/v1/feed' && method === 'GET') return handleRequest(new Request(url.origin + '/v1/threads/posts?' + url.searchParams, { headers: { authorization: request.headers.get('authorization') || '' } }), env);
       if (path === '/v1/mentions' && method === 'GET') return handleRequest(new Request(url.origin + '/v1/threads/mentions?' + url.searchParams, { headers: { authorization: request.headers.get('authorization') || '' } }), env);
-      if (path === '/v1/workspaces' && method === 'GET') return json({ data: [{ id: 'main', name: 'Main workspace' }] });
+      if (path === '/v1/workspaces') {
+        if (!apiUserId) return fail(403, 'api_key_not_bound_to_user', 'API key ini belum terikat user. Buat API key baru dari dashboard agar workspace terisolasi per user');
+        if (method === 'GET') return json({ data: await listWorkspaces(env, apiUserId) });
+        if (method === 'POST') {
+          try { return json({ data: await createWorkspace(env, apiUserId, body) }, 201); }
+          catch (err) { return fail(err.status || 400, err.code || 'invalid_workspace', err.message); }
+        }
+        return fail(405, 'method_not_allowed', 'Method tidak didukung untuk /v1/workspaces');
+      }
       if (path === '/v1/automations') {
         await env.DB.prepare('CREATE TABLE IF NOT EXISTS automations (id TEXT PRIMARY KEY, keyword TEXT, reply TEXT, created_at TEXT)').run();
         if (method === 'POST') { const id = crypto.randomUUID(); await env.DB.prepare('INSERT INTO automations (id, keyword, reply, created_at) VALUES (?, ?, ?, ?)').bind(id, body.keyword || '', body.reply || '', now()).run(); return json({ id }); }
