@@ -1,0 +1,1 @@
+{"description":"BeresKonten — Konten tayang, urusan beres. Penjadwal dan penerbit konten multi-platform untuk kreator affiliate, UMKM, dan freelancer Indonesia.","engines":{"node":">=20"},"name":"bereskonten","private":true,"scripts":{"start":"node src/server.js","test":"node --test"},"type":"module","version":"0.1.0"}

@@ -1,0 +1,69 @@
+# BeresKonten REST API v1
+
+Base URL lokal: `http://localhost:3210`. Semua endpoint `/v1` wajib:
+
+```http
+Authorization: Bearer <BERESKONTEN_API_KEY>
+Content-Type: application/json
+```
+
+## Tujuan (destinations)
+
+```bash
+# Tambah channel Telegram (otomatis)
+curl -X POST localhost:3210/v1/destinations -H "Authorization: Bearer $KEY" \
+  -d '{"platform":"telegram","name":"Channel Promo","chat_id":"@promoku"}'
+
+# Tambah Instagram (manual sampai izin API resmi didapat)
+curl -X POST localhost:3210/v1/destinations -H "Authorization: Bearer $KEY" \
+  -d '{"platform":"instagram","name":"IG Toko","username":"tokoku"}'
+
+curl localhost:3210/v1/destinations -H "Authorization: Bearer $KEY"
+curl -X POST localhost:3210/v1/destinations/<id>/test -H "Authorization: Bearer $KEY"
+```
+
+Respons destination menyertakan `capability`: `automatic` (Telegram) atau `action_needed` (platform lain).
+
+## Konten (posts)
+
+```bash
+# Buat draf promo dengan kedaluwarsa dan varian caption per tujuan
+curl -X POST localhost:3210/v1/posts -H "Authorization: Bearer $KEY" \
+  -H "Idempotency-Key: promo-2026-12-30-1" \
+  -d '{
+    "text": "Promo gendongan hari ini, cek link di bio",
+    "destination_ids": ["<id-telegram>", "<id-instagram>"],
+    "caption_variants": {"<id-instagram>": "Promo gendongan, link di bio ya bun"},
+    "expires_at": "2026-12-30T23:59:00+07:00"
+  }'
+
+# Jadwalkan (WIB ditulis +07:00)
+curl -X POST localhost:3210/v1/posts/<id>/schedule -H "Authorization: Bearer $KEY" \
+  -d '{"scheduled_at":"2026-12-30T12:00:00+07:00"}'
+
+# Atau tayangkan sekarang
+curl -X POST localhost:3210/v1/posts/<id>/publish-now -H "Authorization: Bearer $KEY" -d '{}'
+
+curl "localhost:3210/v1/posts?status=scheduled" -H "Authorization: Bearer $KEY"
+curl -X POST localhost:3210/v1/posts/<id>/cancel -H "Authorization: Bearer $KEY" -d '{}'
+```
+
+`Idempotency-Key` yang sama dengan isi sama mengembalikan post yang sama; isi berbeda ditolak `409`.
+
+## Pengiriman (deliveries)
+
+Satu post ke banyak tujuan menghasilkan satu delivery per tujuan.
+
+Status: `scheduled`, `sending`, `published`, `retry_wait`, `action_required` (manual, menunggu upload sendiri), `failed`, `needs_reauth`, `unknown` (hasil tidak diketahui, cek manual sebelum kirim ulang), `expired`, `cancelled`.
+
+```bash
+curl "localhost:3210/v1/deliveries?post_id=<id>" -H "Authorization: Bearer $KEY"
+curl -X POST localhost:3210/v1/deliveries/<id>/mark-done -H "Authorization: Bearer $KEY" -d '{}'
+curl -X POST localhost:3210/v1/deliveries/<id>/retry -H "Authorization: Bearer $KEY" -d '{}'
+```
+
+## Insight
+
+```bash
+curl localhost:3210/v1/insights/summary -H "Authorization: Bearer $KEY"
+```
