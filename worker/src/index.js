@@ -1,6 +1,7 @@
 // BeresKonten API — Cloudflare Worker + D1 + Cron Trigger.
 // Endpoint sama dengan versi Node di ../src/app.js.
 import { metaCallbackPage } from './meta-callback.js';
+import { brandAssetResponse } from './brand-assets.js';
 import { GAMIS_JPG_BASE64 } from './gamis-image.js';
 import { handleGoogleAuth } from './google-auth.js';
 const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'facebook', 'x', 'pinterest', 'linkedin', 'discord'];
@@ -790,6 +791,7 @@ async function handleRequest(request, env) {
       return new Response(metaCallbackPage({ ok: true, destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
     }
     if (path === '/auth/logout') return new Response(null, { status: 302, headers: { location: '/', 'set-cookie': 'bk_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax' } });
+      const brandAsset = brandAssetResponse(path); if (brandAsset) return brandAsset;
       if (path === '/health') return json({ ok: true, service: 'bereskonten', version: '0.1.0' });
       if (path === '/v1/openapi.json') return json({ openapi: '3.1.0', info: { title: 'BeresKonten API', version: '0.1.0' }, endpoints: ENDPOINTS });
       if (env.BERESKONTEN_API_KEY && request.headers.get('authorization') !== `Bearer ${env.BERESKONTEN_API_KEY}`) {
