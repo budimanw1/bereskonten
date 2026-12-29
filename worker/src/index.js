@@ -4,6 +4,7 @@ import { metaCallbackPage } from './meta-callback.js';
 import { brandAssetResponse } from './brand-assets.js';
 import { GAMIS_JPG_BASE64 } from './gamis-image.js';
 import { handleGoogleAuth, currentUser, destroySession, userProfileHtml } from './google-auth.js';
+import { dashboardHomeHtml } from './dashboard-home.js';
 const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'facebook', 'x', 'pinterest', 'linkedin', 'discord'];
 const MAX_RETRIES = 3;
 const RETRY_DELAYS_MS = [30_000, 120_000, 600_000];
@@ -525,7 +526,7 @@ async function handleRequest(request, env) {
         const sess = (cookie.match(/bk_session=([0-9a-f-]{36})/) || [])[1];
         const conn = sess ? await env.DB.prepare("SELECT id FROM connections WHERE id = ? AND platform = 'tiktok'").bind(sess).first().catch(() => null) : null;
         const googleUser = await currentUser(env, request);
-        if (!conn && !(googleUser && path === '/dashboard' && method === 'GET')) {
+        if (!conn && !(googleUser && ((path === '/dashboard' && method === 'GET') || (path === '/dashboard/schedule' && method === 'POST')))) {
           if (!googleUser && path === '/dashboard') return new Response(null, { status: 302, headers: { location: '/login' } });
           return page('Sambungkan TikTok dulu', '<p><a href="/auth/tiktok/start">Hubungkan akun TikTok</a> untuk membuat konten.</p>');
         }
@@ -536,7 +537,10 @@ async function handleRequest(request, env) {
           const mediaUrl = String(form.get('media_url') || form.get('photo') || '');
           const whenRaw = String(form.get('scheduled_at') || form.get('at') || '');
           const when = whenRaw ? new Date(whenRaw + ':00+07:00') : new Date();
-          let dest = await env.DB.prepare("SELECT * FROM destinations WHERE platform = 'tiktok' ORDER BY created_at DESC").first().catch(() => null);
+          const wantedDest = String(form.get('destination_id') || '');
+          let dest = wantedDest
+            ? await env.DB.prepare('SELECT * FROM destinations WHERE id = ?').bind(wantedDest).first().catch(() => null)
+            : await env.DB.prepare("SELECT * FROM destinations WHERE platform = 'tiktok' ORDER BY created_at DESC").first().catch(() => null);
           if (!dest) {
             const id = crypto.randomUUID();
             await env.DB.prepare('INSERT INTO destinations (id, platform, name, chat_id, username, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
@@ -551,36 +555,17 @@ async function handleRequest(request, env) {
           return new Response(null, { status: 302, headers: { location: '/dashboard?ok=1' } });
         }
         if (path === '/dashboard' && method === 'GET') {
-          const row = await env.DB.prepare("SELECT access_token FROM connections WHERE id = ?").bind(sess).first().catch(() => null);
-          let profileHtml = '';
-          try {
-            const fields = 'avatar_url,display_name,bio_description,is_verified,username,follower_count,following_count,likes_count,video_count';
-            const pr = await fetch(`https://open.tiktokapis.com/v2/user/info/?fields=${fields}`, { headers: { authorization: `Bearer ${row?.access_token || ''}` } });
-            const u = (await pr.json().catch(() => ({}))).data?.user;
-            if (u) profileHtml = `<div class="card"><strong>@${u.username || '-'}</strong> ${u.display_name || ''}<br>Pengikut ${u.follower_count ?? '-'} · Mengikuti ${u.following_count ?? '-'} · Suka ${u.likes_count ?? '-'} · Video ${u.video_count ?? '-'}<br>${u.bio_description || ''}</div>`;
-          } catch {}
+          const { results: destinations } = await env.DB.prepare('SELECT id, platform, name, username FROM destinations ORDER BY platform, created_at').all().catch(() => ({ results: [] }));
           const { results: posts } = await env.DB.prepare('SELECT * FROM posts ORDER BY created_at DESC LIMIT 20').all().catch(() => ({ results: [] }));
-          const rows = posts.map((x) => `<tr><td>${(x.text || '').replace(/</g, '&lt;').slice(0, 80)}</td><td>${x.status}</td><td>${x.scheduled_at || '-'}</td></tr>`).join('');
           const counts = { scheduled: 0, published: 0, draft: 0, failed: 0 };
           for (const x of posts) if (counts[x.status] !== undefined) counts[x.status]++;
-          let uname = '-', fol = '-', folw = '-', likes = '-', vids = '-';
-          try {
-            const fields = 'username,follower_count,following_count,likes_count,video_count';
-            const pr = await fetch(`https://open.tiktokapis.com/v2/user/info/?fields=${fields}`, { headers: { authorization: `Bearer ${row?.access_token || ''}` } });
-            const u = (await pr.json().catch(() => ({}))).data?.user;
-            if (u) { uname = u.username || '-'; fol = u.follower_count ?? '-'; folw = u.following_count ?? '-'; likes = u.likes_count ?? '-'; vids = u.video_count ?? '-'; }
-          } catch {}
-          const queueRows = posts.map((x) => `<tr><td>${(x.text || '').replace(/</g, '&lt;').slice(0, 80)}</td><td>${x.status}</td><td>${x.scheduled_at || '-'}</td></tr>`).join('');
-          const fill = { username: uname, followers: fol, following: folw, likes, videos: vids, scheduled: counts.scheduled, published: counts.published, drafts: counts.draft, failed: counts.failed, formAction: '/dashboard/schedule', formMethod: 'post', csrfToken: '', workspace: 'BeresKonten', today: new Date().toISOString().slice(0,10), feedback: url.searchParams.get('ok') ? 'Terjadwal.' : '', queueRows: queueRows || '<tr><td colspan="4">Belum ada konten. Klik Buat post.</td></tr>', calendarItems: '<p>Belum ada jadwal.</p>', accounts: '<p>TikTok @' + uname + '</p>', privacyOptions: '<option value="SELF_ONLY">Hanya saya</option>', ideas: '<p>Belum ada ide. Tambah ide pertamamu.</p>', media: '<p>Belum ada media.</p>', links: '<p>Belum ada link pendek.</p>', comments: '<p>Belum ada komentar.</p>', feed: '<p>Belum ada feed.</p>', statistics: '<p>Statistik muncul setelah post terbit.</p>', connections: '<p>TikTok terhubung sebagai @' + uname + '. Instagram, Threads, Fanspage belum terhubung.</p>' };
-          let out = DASHBOARD_HTML;
-          for (const [k, v] of Object.entries(fill)) { out = out.replace(new RegExp('<!--\\{\\{' + k + '\\}\\}-->[\\s\\S]*?<!--/-->', 'g'), () => String(v)); out = out.split('{{' + k + '}}').join(String(v)); }
-          out = out.replace(/\{\{[a-zA-Z]+\}\}/g, '');
-          const bkType = (request.headers.get('cookie') || '').match(/bk_type=(creator|bisnis|developer)/)?.[1] || 'creator';
-          const bar = `<div style="position:fixed;right:14px;bottom:14px;background:#1C2C50;color:#fff;padding:10px 14px;border-radius:14px;z-index:50;font:13px system-ui">Mode akun: <b>${bkType}</b> · <a style="color:#ffb3cd" href="/dashboard/type?type=creator">Creator</a> · <a style="color:#ffb3cd" href="/dashboard/type?type=bisnis">Bisnis</a> · <a style="color:#ffb3cd" href="/dashboard/type?type=developer">Developer</a> · <a style="color:#ffb3cd" href="/docs">Docs</a></div>`;
-          const profile = googleUser
-            ? `<div style="position:fixed;right:14px;top:14px;z-index:50;max-width:min(360px,calc(100vw - 28px))">${userProfileHtml(googleUser)}<div style="background:#fff;border:1px solid #e1e6ef;border-radius:14px;padding:10px 14px;font:13px system-ui;box-shadow:0 8px 30px #1c2c5012"><a href="/dashboard/settings">Pengaturan</a> · <a href="/dashboard/billing">Langganan</a> · <a href="/dashboard/api-key">API key</a></div></div>`
-            : `<div style="position:fixed;right:14px;top:14px;background:#fff;border:1px solid #e1e6ef;border-radius:14px;padding:10px 14px;z-index:50;font:13px system-ui;box-shadow:0 8px 30px #1c2c5012"><b>@${uname}</b> · <a href="/dashboard/settings">Pengaturan</a> · <a href="/dashboard/billing">Langganan</a> · <a href="/auth/logout">Keluar</a></div>`; out = out.replace('</body>', '<style>header{width:311px}nav a{font-size:17px;padding:7px 8px}nav{gap:2px}.primary{border-radius:22px;min-height:44px}</style>' + profile + bar + '</body>');
-          return new Response(out, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+          const activity = [];
+          for (let i = 29; i >= 0; i--) {
+            const day = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10);
+            activity.push({ day, count: posts.filter((x) => String(x.created_at || '').slice(0, 10) === day).length });
+          }
+          return new Response(dashboardHomeHtml({ user: googleUser, destinations, counts, posts, activity, ok: url.searchParams.get('ok') ? 'Konten terjadwal.' : '' }),
+            { headers: { 'content-type': 'text/html; charset=utf-8' } });
         }
         if (path === '/demo' && method === 'GET') {
           const row = await env.DB.prepare("SELECT access_token FROM connections WHERE id = ?").bind(sess).first().catch(() => null);
@@ -780,13 +765,17 @@ async function handleRequest(request, env) {
       return Response.redirect('https://threads.net/oauth/authorize?client_id=' + (env.THREADS_APP_ID || '1014777031485905') + '&redirect_uri=' + encodeURIComponent(redirect) + '&scope=' + scope + '&response_type=code', 302);
     }
     if (path === '/auth/threads/callback') {
+      const threadsFail = (error) => new Response(metaCallbackPage({ ok: false, platform: 'Threads', error }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      const oauthError = url.searchParams.get('error_message') || url.searchParams.get('error_description') || url.searchParams.get('error');
+      if (oauthError) return threadsFail({ error_message: oauthError, error_type: url.searchParams.get('error_type') || '' });
       const code = url.searchParams.get('code');
-      if (!code) return new Response(metaCallbackPage({ ok: false, error: 'Kode Threads tidak ada' }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      if (!code) return threadsFail('Kode Threads tidak ada. Coba hubungkan lagi.');
+      if (!env.THREADS_APP_SECRET) return threadsFail('Secret aplikasi Threads belum terpasang di server BeresKonten.');
       const redirect = 'https://' + (request.headers.get('x-forwarded-host') || url.host) + '/auth/threads/callback';
-      const form = new URLSearchParams({ client_id: env.THREADS_APP_ID || '1014777031485905', client_secret: env.THREADS_APP_SECRET || '', grant_type: 'authorization_code', redirect_uri: redirect, code });
-      const res = await fetch('https://graph.threads.net/oauth/access_token', { method: 'POST', body: form });
-      const data = await res.json();
-      if (!data.access_token) return new Response(metaCallbackPage({ ok: false, error: data }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      const form = new URLSearchParams({ client_id: env.THREADS_APP_ID || '1014777031485905', client_secret: env.THREADS_APP_SECRET, grant_type: 'authorization_code', redirect_uri: redirect, code });
+      const res = await fetch('https://graph.threads.net/oauth/access_token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: form });
+      const data = await res.json().catch(() => ({}));
+      if (!data.access_token) return threadsFail({ error_message: data.error_message || data.error?.message || 'Threads menolak penukaran kode login.', error_type: data.error_type || data.error?.type || '' });
       let token = data.access_token, expires = Date.now() + 3600000;
       try {
         const long = await (await fetch('https://graph.threads.net/access_token?grant_type=th_exchange_token&client_secret=' + encodeURIComponent(env.THREADS_APP_SECRET || '') + '&access_token=' + encodeURIComponent(token))).json();
@@ -797,7 +786,7 @@ async function handleRequest(request, env) {
       await env.DB.prepare('INSERT INTO connections (id, platform, access_token, refresh_token, open_id, scope, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(crypto.randomUUID(), 'threads', token, '', String(data.user_id || ''), 'threads_basic,threads_content_publish', expires, now(), now()).run();
       let synced = [];
       try { synced = await syncThreadsDestination(env); } catch (e) {}
-      return new Response(metaCallbackPage({ ok: true, destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      return new Response(metaCallbackPage({ ok: true, platform: 'Threads', destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
     }
     if (path === '/auth/logout') { await destroySession(env, request); return new Response(null, { status: 302, headers: { location: '/login', 'set-cookie': 'bk_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax' } }); }
       const brandAsset = brandAssetResponse(path); if (brandAsset) return brandAsset;

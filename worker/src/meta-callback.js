@@ -1,17 +1,20 @@
 // Halaman callback Meta — hasil enhance ChatGPT (6.3 Astra High), dipasang Arya.
 // Dipanggil metaCallbackPage({ ok: true, destinations }) / ({ ok: false, error }).
-export function metaCallbackPage({ ok, destinations = [], error } = {}) {
+export function metaCallbackPage({ ok, destinations = [], error, platform = 'Meta', retryUrl } = {}) {
   const URLS = {
     dashboard: '/dashboard',
     meta: '/auth/meta/start',
     instagram: '/auth/meta/start',
-    threads: '/dashboard/accounts',
+    threads: '/auth/threads/start',
     tiktok: '/auth/tiktok/start',
   };
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const success = ok === true;
   const accounts = Array.isArray(destinations) ? destinations.filter((d) => d && typeof d === 'object') : [];
-  const title = success ? 'Meta berhasil tersambung' : 'Meta belum tersambung';
+  const title = success ? `${platform} berhasil tersambung` : `${platform} belum tersambung`;
+  const errorText = typeof error === 'string' ? error : (error?.error_message || error?.message || '');
+  const errorType = (error && typeof error === 'object' && (error.error_type || error.type)) || '';
+  const retry = retryUrl || (platform === 'Threads' ? URLS.threads : URLS.meta);
   const icons = {
     check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l4 4L19 6"/></svg>',
     error: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 17h.01"/></svg>',
@@ -66,19 +69,20 @@ export function metaCallbackPage({ ok, destinations = [], error } = {}) {
     </section>` : `
     <div class="hero">
       <div class="status-icon failure">${icons.error}</div>
-      <h1 id="page-title">Meta belum tersambung</h1>
-      <p class="description">Proses menghubungkan akun Meta belum berhasil. Tenang, kamu bisa mencobanya kembali.</p>
+      <h1 id="page-title">${esc(platform)} belum tersambung</h1>
+      <p class="description">Proses menghubungkan akun ${esc(platform)} belum berhasil. Tenang, kamu bisa mencobanya kembali.</p>
+      ${errorText ? `<p class="description" role="alert">Pesan dari ${esc(platform)}: ${esc(errorText)}${errorType ? ` (${esc(errorType)})` : ''}</p>` : ''}
     </div>
     <section class="guide" aria-labelledby="retry-title">
       <h2 id="retry-title">Sebelum mencoba lagi</h2>
       <ol class="steps">
-        <li>Pastikan kamu masuk ke akun Meta yang benar.</li>
+        <li>Pastikan kamu masuk ke akun yang benar.</li>
         <li>Pilih Fanspage atau akun yang ingin dihubungkan.</li>
         <li>Tinjau dan setujui izin yang diperlukan hingga proses selesai.</li>
       </ol>
     </section>
     <nav class="actions" aria-label="Pilihan tindakan">
-      <a class="button primary" href="${URLS.meta}">${icons.retry} Coba lagi</a>
+      <a class="button primary" href="${esc(retry)}">${icons.retry} Coba lagi</a>
       <a class="button secondary" href="${URLS.dashboard}">Ke dashboard</a>
     </nav>`;
 
