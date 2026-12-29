@@ -6,7 +6,7 @@
 // menyatakan pengiriman belum aktif (token tetap dibuat dan tersimpan hash-nya).
 import { ensureAuthTables, createSession, loginPage, currentUser } from './google-auth.js';
 import { A11Y_CSS } from './a11y-css.js';
-import { AUTH_CSS } from './auth-css.js';
+import { AUTH_CSS, AUTH_BRAND_HTML } from './auth-css.js';
 
 const TRIAL_DAYS = 14;
 const SESSION_DAYS = 30;
@@ -81,7 +81,7 @@ async function sendVerificationEmail(env, request, url, email, name, token) {
   } catch { return false; }
 }
 
-function authCard({ title, sub, inner }) {
+function authCard({ title, sub, inner, split = false }) {
   return `<!doctype html><html lang="id"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} | BeresKonten</title><link rel="icon" href="/favicon.ico">
@@ -100,16 +100,16 @@ input{width:100%;margin-top:6px;padding:12px;border:1.5px solid #d6ddeb;border-r
 .trial{margin-top:16px;font-size:13px;color:#586680;text-align:center}.trial b{color:#bc215b}
 .legal{margin-top:14px;font-size:12px;color:#8a97ad;text-align:center}.legal a{color:#8a97ad}
 .links{margin-top:18px;text-align:center;font-size:13.5px}.links a{color:#bc215b;font-weight:650}${A11Y_CSS}${AUTH_CSS}</style></head>
-<body><main class="card"><p class="logo">Beres<span>Konten</span></p><p class="tagline">Konten tayang, urusan beres.</p>
+<body>${split ? `<div class="auth-split">${AUTH_BRAND_HTML}` : ''}<main class="card"><p class="logo">Beres<span>Konten</span></p><p class="tagline">Konten tayang, urusan beres.</p>
 <h1>${esc(title)}</h1><p class="sub">${esc(sub)}</p>${inner}
 <p class="legal">Dengan melanjutkan, kamu menyetujui <a href="/terms">Syarat Layanan</a> dan <a href="/privacy">Kebijakan Privasi</a> BeresKonten.</p>
-</main></body></html>`;
+</main>${split ? '</div>' : ''}</body></html>`;
 }
 
 export function registerPage({ message = '', name = '', email = '' } = {}) {
   return authCard({
     title: 'Buat akun BeresKonten',
-    sub: 'Jadwalkan dan terbitkan konten ke semua platformmu.',
+    sub: 'Jadwalkan dan terbitkan konten ke semua platformmu.', split: true,
     inner: `${message ? `<p class="banner" role="alert">${esc(message)}</p>` : ''}
     <a class="google" href="/auth/google/start">Daftar dengan Google</a>
     <p class="divider">atau pakai email</p>

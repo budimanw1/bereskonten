@@ -47,4 +47,58 @@ form.auth-form .btn,form.auth-form button[type=submit]{min-height:44px;margin-to
 @media(max-width:360px){
   .field{grid-template-columns:84px minmax(0,1fr);column-gap:8px}
 }
+/* Dua bagian: kiri brand, kanan form. HP: brand jadi header ringkas. */
+.auth-split{width:min(430px,100%);display:grid}
+.brand-panel{background:linear-gradient(160deg,#121e39,#1C2C50 60%,#24365f);color:#fff;border-radius:20px 20px 0 0;padding:12px 18px}
+.brand-top{display:flex;align-items:center;gap:12px}
+.brand-top img{width:44px;height:44px;border-radius:50%;flex:none}
+.brand-name{font-size:24px;font-weight:800;letter-spacing:-.6px;line-height:1.1}
+.brand-name span{color:#ff9ec0}
+.brand-tag{font-size:13px;color:#dbe4f5;line-height:1.35}
+.brand-lead,.brand-points,.brand-platforms{display:none}
+.auth-split main.card{width:100%;border-radius:0 0 20px 20px}
+.auth-split .logo,.auth-split .tagline{display:none}
+.auth-split h1{margin-top:2px}
+@media(min-width:900px){
+  .auth-split{width:min(1060px,100%);grid-template-columns:1.05fr .95fr;align-items:stretch;filter:drop-shadow(0 24px 60px rgba(6,12,30,.45))}
+  .brand-panel{border-radius:24px 0 0 24px;padding:clamp(28px,5dvh,48px);display:flex;flex-direction:column;justify-content:center;gap:18px}
+  .brand-top img{width:64px;height:64px}
+  .brand-name{font-size:34px}
+  .brand-tag{font-size:15px}
+  .brand-lead{display:block;font-size:clamp(20px,3.4dvh,27px);font-weight:750;line-height:1.3;letter-spacing:-.4px;max-width:18ch}
+  .brand-points{display:grid;gap:12px;list-style:none;font-size:15.5px;line-height:1.45;color:#eef2fb}
+  .brand-points li{padding-left:30px;position:relative}
+  .brand-points li::before{content:"✓";position:absolute;left:0;top:0;width:22px;height:22px;border-radius:50%;background:#b81c58;color:#fff;font-weight:800;font-size:13px;display:grid;place-items:center}
+  .brand-platforms{display:flex;flex-wrap:wrap;gap:7px}
+  .brand-platforms span{font-size:12.5px;font-weight:650;color:#fff;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.35);border-radius:999px;padding:5px 10px}
+  .auth-split main.card{border-radius:0 24px 24px 0;box-shadow:none;display:flex;flex-direction:column;justify-content:center;padding:clamp(24px,4.5dvh,42px) clamp(28px,4vw,46px)}
+}
+@media(max-width:899px){
+  .brand-panel{padding:10px 16px}
+  .auth-split main.card{padding-top:14px}
+}
+@media(max-height:600px){
+  .brand-panel{padding:8px 14px}
+  .brand-top{gap:10px}
+  .brand-top img{width:36px;height:36px}
+  .brand-name{font-size:20px}
+  .brand-tag{font-size:12px}
+  .auth-split main.card{padding:12px 16px}
+  .banner{margin-top:7px}
+}
+
 `;
+
+// Panel brand kiri untuk login/register desktop; di HP jadi header ringkas.
+export const AUTH_BRAND_HTML = `
+<aside class="brand-panel" aria-label="Tentang BeresKonten">
+  <div class="brand-top"><img src="/bereskonten-avatar.png" alt="" width="64" height="64">
+  <div><p class="brand-name">Beres<span>Konten</span></p><p class="brand-tag">Konten tayang, urusan beres.</p></div></div>
+  <p class="brand-lead">Satu dashboard untuk jadwal, terbit, dan pantau kontenmu.</p>
+  <ul class="brand-points">
+    <li>Jadwalkan ke 10 platform dari satu tempat</li>
+    <li>Hubungkan AI lewat MCP untuk bantu posting</li>
+    <li>Pro Trial 14 hari, tanpa kartu kredit</li>
+  </ul>
+  <p class="brand-platforms" aria-label="Platform yang didukung"><span>Instagram</span><span>Facebook</span><span>Threads</span><span>TikTok</span><span>YouTube</span><span>LinkedIn</span><span>X</span><span>Pinterest</span><span>Telegram</span><span>Discord</span></p>
+</aside>`;

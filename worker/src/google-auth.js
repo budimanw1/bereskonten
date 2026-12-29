@@ -4,7 +4,7 @@
 // Butuh secret Cloudflare GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET.
 
 import { A11Y_CSS } from './a11y-css.js';
-import { AUTH_CSS } from './auth-css.js';
+import { AUTH_CSS, AUTH_BRAND_HTML } from './auth-css.js';
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GOOGLE_USERINFO_URL = 'https://openidconnect.googleapis.com/v1/userinfo';
@@ -72,6 +72,7 @@ export function loginPage({ message = '' } = {}) {
 </style>
 </head>
 <body>
+  <div class="auth-split">${AUTH_BRAND_HTML}
   <main class="card">
     <p class="logo">Beres<span>Konten</span></p>
     <p class="tagline">Konten tayang, urusan beres.</p>
@@ -88,7 +89,7 @@ export function loginPage({ message = '' } = {}) {
     <p class="trial switch">Belum punya akun? <a href="/register">Daftar gratis</a> — <b>Pro Trial 14 hari</b>, tanpa kartu kredit.</p>
     <div class="auth-foot"><a class="back" href="/">&larr; Kembali ke beranda</a>
     <p class="legal">Dengan masuk, kamu menyetujui <a href="/terms">Syarat Layanan</a> dan <a href="/privacy">Kebijakan Privasi</a> BeresKonten.</p></div>
-  </main>
+  </main></div>
 </body>
 </html>`;
 }
