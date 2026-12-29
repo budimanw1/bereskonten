@@ -273,10 +273,48 @@ export default {
           return page('TikTok gagal tersambung', `<p>${tokenBody.error_description || tokenBody.message || 'Penukaran kode gagal.'}</p>`);
         }
         await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT NOT NULL, external_id TEXT, access_token TEXT NOT NULL, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)').run();
+        const connId = crypto.randomUUID();
         await env.DB.prepare('INSERT INTO connections (id, platform, external_id, access_token, refresh_token, scope, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .bind(crypto.randomUUID(), 'tiktok', tokenBody.open_id || null, tokenBody.access_token, tokenBody.refresh_token || null, tokenBody.scope || null,
+          .bind(connId, 'tiktok', tokenBody.open_id || null, tokenBody.access_token, tokenBody.refresh_token || null, tokenBody.scope || null,
             tokenBody.expires_in ? new Date(Date.now() + tokenBody.expires_in * 1000).toISOString() : null, now(), now()).run();
-        return page('TikTok tersambung', '<p>Akun TikTok berhasil disambungkan ke BeresKonten. Anda dapat menutup halaman ini.</p>');
+        const res = page('TikTok tersambung', '<p>Akun TikTok berhasil disambungkan ke BeresKonten.</p><p><a href="/demo">Lanjut buat konten demo</a></p>');
+        res.headers.set('set-cookie', `bk_session=${connId}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=86400`);
+        return res;
+      }
+
+      if (path === '/demo' || path === '/demo/publish') {
+        const cookie = request.headers.get('cookie') || '';
+        const sess = (cookie.match(/bk_session=([0-9a-f-]{36})/) || [])[1];
+        const conn = sess ? await env.DB.prepare("SELECT id FROM connections WHERE id = ? AND platform = 'tiktok'").bind(sess).first().catch(() => null) : null;
+        if (!conn) return page('Sambungkan TikTok dulu', '<p><a href="/auth/tiktok/start">Hubungkan akun TikTok</a> untuk membuat konten.</p>');
+        if (path === '/demo' && method === 'GET') {
+          return page('Buat konten TikTok', `<form method="post" action="/demo/publish">
+            <p><label>Caption<br><textarea name="caption" rows="4" style="width:100%">Tes BeresKonten: konten tayang, urusan beres.</textarea></label></p>
+            <p><label>URL foto publik<br><input name="media_url" style="width:100%" value="${url.origin}/logo.png"></label></p>
+            <p>Privasi: <strong>Hanya saya (SELF_ONLY)</strong> — terkunci selama belum lolos audit TikTok.</p>
+            <p><button type="submit">Terbitkan sekarang</button></p></form>`);
+        }
+        if (path === '/demo/publish' && method === 'POST') {
+          const form = await request.formData();
+          const caption = String(form.get('caption') || '').slice(0, 2200);
+          const mediaUrl = String(form.get('media_url') || '');
+          let dest = await env.DB.prepare("SELECT * FROM destinations WHERE platform = 'tiktok' ORDER BY created_at").first();
+          if (!dest) {
+            const id = crypto.randomUUID();
+            await env.DB.prepare('INSERT INTO destinations (id, platform, name, chat_id, username, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+              .bind(id, 'tiktok', 'TikTok tersambung', null, null, now(), now()).run();
+            dest = await env.DB.prepare('SELECT * FROM destinations WHERE id = ?').bind(id).first();
+          }
+          const postId = crypto.randomUUID();
+          await env.DB.prepare('INSERT INTO posts (id, text, media_url, destination_ids, caption_variants, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+            .bind(postId, caption, mediaUrl, JSON.stringify([dest.id]), '{}', 'draft', now(), now()).run();
+          const post = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(postId).first();
+          await schedulePost(env, post, now());
+          const delivery = await env.DB.prepare('SELECT * FROM deliveries WHERE post_id = ?').bind(postId).first();
+          await attemptDelivery(env, delivery);
+          const done = await env.DB.prepare('SELECT * FROM deliveries WHERE id = ?').bind(delivery.id).first();
+          return page('Hasil terbit', `<p>Status: <strong>${done.status}</strong></p><p>${done.error || 'Konten terkirim ke TikTok sebagai posting privat (Hanya saya).'}</p><p><a href="/demo">Buat lagi</a></p>`);
+        }
       }
       if (path === '/tiktok-developers-site-verification.txt') return new Response('tiktok-developers-site-verification=7h4O3Qw3I6T7rFyq4jWQ2r0C1zYg6FqM', { headers: { 'content-type': 'text/plain' } });
       if (['/favicon.ico', '/favicon.png', '/apple-touch-icon.png', '/logo.png', '/og-image.png', '/icon-192.png', '/icon-512.png'].includes(path)) {
