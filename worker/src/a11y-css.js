@@ -4,10 +4,14 @@
 // sebagai warna identitas (logo besar, aksen dekoratif).
 // Kontras terukur: putih di #b81c58 = 6,28:1; #bc215b di putih = 5,99:1;
 // #47566e di putih = 7,44:1 (AAA); navy di putih = 13,77:1.
+import { tokens, accessibility } from './ui-system.js';
+
 export const A11Y_CSS = `
-:root{--bk-pink-text:#bc215b;--bk-pink-btn:#b81c58;--bk-pink-btn-hover:#a81c52;--bk-muted:#47566e;--bk-border-strong:#8fa0b8}
+${tokens}
+${accessibility}
+:root{--bk-pink-text:#bc215b;--bk-pink-btn:var(--bk-action);--bk-pink-btn-hover:#a81c52;--bk-muted:#47566e;--bk-border-strong:var(--bk-control)}
 html{font-size:16px;-webkit-text-size-adjust:100%}
-body{font-size:1rem;line-height:1.6;overflow-x:hidden}
+body{font-size:1rem;line-height:1.6;overflow-wrap:anywhere}
 p,li,td,th,label{overflow-wrap:break-word}
 .muted,.tagline,.sub,.trial,small,dt{color:var(--bk-muted)}
 .legal,.legal a{color:var(--bk-muted)}
@@ -24,7 +28,7 @@ input[type=radio],input[type=checkbox]{min-height:24px;width:24px;height:24px;ac
 label{min-height:44px}
 aside a,.google,.google-btn,.links a,.back{display:flex;align-items:center;min-height:44px}
 .links a,.back{display:inline-flex;padding:0 6px}
-:focus{outline:none}
+:focus{outline:revert}
 :focus-visible{outline:3px solid var(--bk-pink-btn);outline-offset:2px;box-shadow:0 0 0 5px #fff;border-radius:6px}
 .health,.done{color:#0b5c3a}
 .bar i{background:var(--bk-pink-btn)}

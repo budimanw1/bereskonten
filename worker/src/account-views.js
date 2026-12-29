@@ -1,0 +1,167 @@
+// Presentation only. Keep action, method, input names and option values aligned with the existing forms.
+import { escapeUI as esc } from './ui-system.js';
+import { icon, platformIcon } from './dashboard-icons.js';
+
+function block(glyph, title, content, id = '', extra = '') {
+  return `<section class="block ${extra}"${id ? ` id="${id}"` : ''}>
+    <h2>${icon(glyph)}${title}</h2>${content}</section>`;
+}
+const note = text => `<p class="preview-msg">${text}</p>`;
+const choices = (legend, children) => `<fieldset><legend>${legend}</legend><div class="choices">${children}</div></fieldset>`;
+const copy = (id, label) => `<button type="button" data-copy="${id}" aria-describedby="${id}-status">${label}</button>`;
+const feedback = id => `<p role="status" id="${id}-status"></p>`;
+const unavailable = text => `<button type="button" disabled>${text}</button>`;
+const entry = (name, text) => `<div class="subtle"><h3>${name}</h3><p>${text}</p></div>`;
+const radios = (name, options, current) => options.map(([value, text]) =>
+  `<label class="choice"><input type="radio" name="${name}" value="${value}"${value === current ? ' checked' : ''}>${text}</label>`).join('');
+const select = (name, title, options, current) =>
+  `<label>${title}<select name="${name}">${options.map(opt => `<option${opt === current ? ' selected' : ''}>${opt}</option>`).join('')}</select></label>`;
+
+export function settingsView(user, values, saved) {
+  const v = values || {};
+  const times = [['morning','Pagi','06:30'],['midday','Siang','12:00'],['afternoon','Sore','16:00'],['evening','Malam','19:30']];
+  const notices = ['Post gagal','Akun perlu hubung ulang','Rekap mingguan','Post outlier','Mulai','Pengumuman BeresKonten'];
+  const firstVisit = Object.keys(v).length === 0;
+  return `${saved ? '<p class="notice" role="status">Pengaturan tersimpan.</p>' : ''}
+    <nav class="tabs" aria-label="Bagian pengaturan">
+      <a href="#profil">Profil</a><a href="#preferensi">Preferensi</a><a href="#jam-posting">Jadwal</a>
+      <a href="#notifikasi">Notifikasi</a><a href="#keamanan">Keamanan</a><a href="#hapus-akun">Hapus akun</a>
+    </nav>
+    <form method="post">
+    ${block('user', 'Profil', `
+      <div class="lineup">
+        <div><strong>${esc(user?.name || user?.email)}</strong><p>${esc(user?.email)} · ${user?.email_verified_at ? 'Email terverifikasi' : 'Verifikasi email belum tercatat'}</p></div>
+        <a href="/auth/logout">Keluar</a>
+      </div>
+      <div class="sets">
+        <label>Nama<input autocomplete="name" name="name" value="${esc(v.name ?? user?.name)}"></label>
+        <label>Email<input autocomplete="email" name="email" inputmode="email" value="${esc(v.email ?? user?.email)}"></label>
+      </div>
+      <p>Perubahan email profil tidak mengganti alamat yang dipakai untuk masuk.</p>`,'profil')}
+    ${block('gear','Preferensi',`
+      ${choices('Mode',radios('mode',[['creator','Creator & Bisnis'],['developer','Developer']],v.mode))}
+      ${choices('Bahasa',radios('lang',[['id','Bahasa Indonesia'],['en','English']],v.lang))}
+      <div class="sets">
+        ${select('theme','Tema',['Ikuti mode','Terang','Gelap','Sistem'],v.theme)}
+        ${select('accent','Warna aksen',['Pink','Navy','Ungu','Oranye','Monokrom'],v.accent)}
+      </div>`,'preferensi')}
+    ${block('clock','Jadwal & media',`
+      <p>Jam posting dalam Waktu Indonesia Barat (WIB).</p>
+      <div class="sets times">${times.map(([k,l,t]) => `<label>${l}<input type="time" name="${k}" value="${esc(v[k] ?? t)}"></label>`).join('')}</div>
+      ${select('media_delete','Hapus media setelah terbit',['Langsung','1 hari','7 hari','30 hari'],v.media_delete ?? '30 hari')}`,'jam-posting')}
+    ${block('bell','Notifikasi',`
+      ${choices('Pilih pemberitahuan yang ingin diterima', notices.map(n =>
+        `<label class="choice"><input type="checkbox" name="notif_${n}"${firstVisit || v['notif_' + n] ? ' checked' : ''}>${n}</label>`).join(''))}
+      <div class="actions"><button class="primary" type="submit">Simpan pengaturan</button></div>`,'notifikasi')}
+    </form>
+    ${block('gear','Keamanan',`<p>Metode masuk saat ini · ${esc(user?.provider || 'Akun BeresKonten')}</p>
+      ${note('Perubahan kata sandi dan penautan Google belum tersedia dari halaman ini.')}
+      <div class="row wrap">${unavailable('Ganti kata sandi')}${unavailable('Hubungkan Google')}</div>`,'keamanan')}
+    ${block('alert','Hapus akun',`<p>Penghapusan akun bersifat permanen dan mencakup post, media, akun terhubung, serta API key.</p>
+      <p>Penghapusan mandiri belum tersedia. <a href="/docs/bantuan">Buka bantuan</a></p>${unavailable('Hapus akun')}`,'hapus-akun','danger')}`;
+}
+
+export function keyListView(keys) {
+  return `<div class="split">
+    ${block('gear','Buat API key',`<p>Gunakan nama yang menjelaskan tujuan integrasi. Simpan key setelah dibuat.</p>
+      <form method="post"><label>Nama key<input name="name" value="Muse"></label>
+      <div class="actions"><button class="primary" type="submit">Buat API key</button></div></form>`)}
+    ${block('link','Panduan koneksi',`<p>Gunakan API key untuk menghubungkan aplikasi dengan BeresKonten.</p>
+      <div class="options-stack"><a href="/docs/api-reference">Referensi REST API</a><a href="/dashboard/mcp">Hubungkan klien MCP</a></div>`)}
+  </div>
+  ${block('list','API key yang ada',keys.length ? `<ul class="account-list">${keys.map(r =>
+    `<li><strong>${esc(r.name)}</strong><time>${esc(r.created_at)}</time></li>`).join('')}</ul>` : '<p>Belum ada API key. Buat key pertama lewat formulir di atas.</p>')}`;
+}
+
+export function newKeyView(key) {
+  return block('check','API key berhasil dibuat',`
+    ${note('Simpan sekarang. Key hanya ditampilkan sekali. Jangan bagikan kepada orang lain.')}
+    <code class="key" id="created-key" tabindex="0">${esc(key)}</code>
+    <div class="lineup">${copy('created-key','Salin API key')}<a href="/dashboard/api-key">Kembali ke daftar key</a></div>
+    ${feedback('created-key')}
+    <p>Gunakan header <code>Authorization: Bearer &lt;API_KEY&gt;</code> untuk REST API atau MCP di <code>/mcp</code>.</p>`);
+}
+
+export function billingView(user) {
+  const plans = [['Starter','9.900','10 akun · 5 GB'],['Basic','14.900','25 akun · 10 GB'],['Pro','19.900','50 akun · 25 GB'],['Agency','99.000','200 akun · 100 GB']];
+  return block('clock','Status langganan',`
+    <div class="lineup"><strong>${user?.trial_active ? `Pro Trial · sisa ${esc(user.trial_days_left)} hari` : 'Masa uji coba tidak aktif'}</strong>
+    <a href="/docs/paket">Panduan paket</a></div>
+    <p>Pro Trial berlangsung 14 hari, dengan kuota 50 akun, penyimpanan 25 GB, post tanpa batas, serta akses API dan MCP.</p>
+    ${note('Pembayaran, isi saldo, dan penggunaan voucher belum tersedia di halaman ini.')}
+    <fieldset disabled><legend>Saldo & perpanjangan</legend><div class="options-stack">
+      <div class="row wrap">${unavailable('Riwayat')}${unavailable('Top up')}</div>
+      <label class="choice"><input type="checkbox">Perpanjang otomatis dari saldo</label>
+      <div class="lineup align-end"><label>Kode voucher<input></label>${unavailable('Pakai')}</div>
+    </div></fieldset>`) +
+    block('list','Perbandingan paket',`
+      <p>Gratis · 2 akun, 30 post per bulan, 1 GB, tanpa API dan MCP.</p>
+      <div class="plans">${plans.map(([name,price,quota]) => `<div class="subtle"><h3>${name}</h3>
+        <p class="price">Rp${price}<small> /bulan</small></p><p>${quota}</p></div>`).join('')}</div>
+      <p>Periode bulanan, 3 bulan (hemat 7%), 6 bulan (hemat 10%), atau 12 bulan (hemat 17%). Metode pembayaran meliputi QRIS, VA, dan e-wallet.</p>`) +
+    block('feed','Riwayat invoice','<p>Belum ada invoice yang ditampilkan.</p>');
+}
+
+export function accountsView() {
+  const items = [['instagram','Instagram Business atau Creator','meta'],['facebook','Facebook Fanspage','meta'],
+    ['threads','Threads','threads'],['tiktok','TikTok','tiktok'],['youtube','YouTube','youtube']];
+  return block('link','Hubungkan akun sosial',`
+    <p>Instagram dan Fanspage menggunakan koneksi Meta. Pilih platform untuk melanjutkan proses otorisasi.</p>
+    <ul class="account-list">${items.map(([iconKey,name,provider]) =>
+      `<li><strong class="with">${platformIcon(iconKey)}${name}</strong>
+      <a href="/auth/${provider}/start" aria-label="Hubungkan ${name}">Hubungkan</a></li>`).join('')}</ul>
+    <a class="primary" href="/dashboard#akun">Lihat koneksi di dasbor</a>`)
+    + block('idea','Platform lain','<p>Koneksi langsung LinkedIn, X, Telegram, Discord, dan Pinterest belum tersedia dari halaman ini.</p>');
+}
+
+export function workspacesView() {
+  return block('dash','Workspace utama',`<div class="lineup"><p>Ruang kerja default untuk mengelola akun dan jadwal konten.</p>
+    <a class="primary" href="/dashboard">Buka dasbor</a></div><a href="/dashboard/members">Lihat anggota dan peran</a>`) +
+    block('plus','Workspace baru',`${note('Pembuatan workspace tambahan belum tersedia.')}
+    <fieldset disabled><legend>Detail workspace</legend><div class="options-stack">
+      <label>Nama workspace<input placeholder="Misalnya, Brand Indonesia"></label>
+      ${choices('Warna',radios('colour',['Default','Biru','Hijau','Kuning','Merah','Ungu','Pink','Cyan'].map(v=>[v,v]),'Default'))}
+      <label>Zona waktu<select><option>Asia/Jakarta</option><option>Asia/Tokyo</option></select></label>
+      ${unavailable('Buat workspace')}</div></fieldset>`);
+}
+
+export function membersView(user) {
+  return block('user','Anggota workspace',`<div class="lineup"><strong>${esc(user?.name || user?.email)} · Kamu</strong><a href="/dashboard/workspaces">Lihat workspace</a></div>
+    <div class="sets">${entry('Owner','Kelola semua akses, termasuk tagihan dan penghapusan workspace.')}
+    ${entry('Admin','Kelola akun, post, dan anggota tanpa akses tagihan.')}
+    ${entry('Editor','Buat, edit, dan terbitkan post.') }${entry('Viewer','Lihat post dan statistik.')}</div>`)
+    + block('mail','Undang anggota',`${note('Pengiriman undangan melalui email belum tersedia.')}
+      <fieldset disabled><legend>Undangan berlaku selama 7 hari</legend><div class="options-stack">
+      <label>Email<input type="email" placeholder="nama@contoh.id"></label>
+      ${choices('Peran',radios('role',['Admin','Editor','Viewer'].map(r=>[r,r]),'Admin'))}
+      ${unavailable('Kirim undangan')}</div></fieldset>`)
+    + block('clock','Aktivitas','<p>Belum ada aktivitas anggota yang ditampilkan.</p>');
+}
+
+export function integrationsView() {
+  const events = ['Post terbit','Post gagal','Post terjadwal','Post dihapus','Akun terhubung','Akun terputus','Akun perlu hubung ulang'];
+  return block('link','Webhook',`<p>Terima pemberitahuan peristiwa BeresKonten melalui permintaan POST ke server kamu.</p>
+    ${note('Penambahan webhook dari halaman ini belum tersedia.')}
+    <fieldset disabled><legend>Konfigurasi webhook</legend><div class="options-stack">
+    <label>URL tujuan<input type="url" placeholder="https://server-kamu.example/webhook"></label>
+    ${choices('Peristiwa',events.map(e=>`<label class="choice"><input type="checkbox"> ${e}</label>`).join(''))}
+    ${unavailable('Tambah webhook')}</div></fieldset><a href="/docs/api/webhook">Panduan webhook</a>`)
+    + block('gear','Aplikasi OAuth','<p>Belum ada aplikasi yang ditampilkan.</p>');
+}
+
+export function mcpView() {
+  return block('link','Koneksi MCP',`<p>Hubungkan asisten AI untuk membantu penjadwalan, statistik, dan komentar.</p>
+    <div class="lineup align-end"><label>URL server MCP<input id="server" value="https://bereskonten.pages.dev/mcp" readonly></label>
+    ${copy('server','Salin URL')}</div>${feedback('server')}`)
+    + block('list','Cara menghubungkan',`<ol><li>Tambahkan URL di atas sebagai konektor khusus pada klien MCP.</li>
+    <li>Ikuti petunjuk autentikasi di klien yang digunakan.</li><li>Minta asisten menampilkan statistik atau jadwal konten.</li></ol>
+    <p>Claude · ChatGPT · Grok · Gemini · Cursor · Codex · Windsurf · OpenClaw · Hermes</p>
+    <div class="row wrap"><a href="/docs/mcp">Panduan MCP</a><a href="/dashboard/api-key">Kelola API key</a></div>`);
+}
+
+export function affiliateView() {
+  return block('user','Program afiliasi',`<p>Komisi 20% dari pembayaran teman yang kamu ajak masuk ke saldo BeresKonten.</p>
+    ${note('Tautan referral pribadi belum tersedia.')}
+    <a href="/dashboard/billing">Lihat langganan</a>`) + block('chart','Referral kamu','<p>Belum ada referral, konversi, atau komisi yang ditampilkan.</p>');
+}
+

@@ -1,3 +1,4 @@
+import { tokens, accessibility, wordmarkStyles, publicBrand } from './ui-system.js';
 // Halaman callback Meta — hasil enhance ChatGPT (6.3 Astra High), dipasang Arya.
 // Dipanggil metaCallbackPage({ ok: true, destinations }) / ({ ok: false, error }).
 export function metaCallbackPage({ ok, destinations = [], error, platform = 'Meta', retryUrl } = {}) {
@@ -92,6 +93,9 @@ export function metaCallbackPage({ ok, destinations = [], error, platform = 'Met
 <meta name="theme-color" content="#1C2C50"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer">
 <title>${esc(title)} | BeresKonten</title>
 <style>
+${tokens}
+${accessibility}
+${wordmarkStyles}
 :root{color-scheme:light;--navy:#1C2C50;--navy-hover:#12203e;--pink:#EC4380;--background:#f5f7fb;--muted:#52617a;--border:#e0e6ef;--green:#10734c;--green-soft:#e8f8ef;--red:#b42336;--red-soft:#fff0f2;--radius:16px}
 *{box-sizing:border-box}body{margin:0;min-height:100dvh;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--background);color:var(--navy);line-height:1.6;-webkit-font-smoothing:antialiased}
 h1,h2,p,ul,ol{margin:0}svg{display:block;width:20px;height:20px;flex-shrink:0}a{color:inherit;text-decoration:none}
@@ -146,9 +150,13 @@ h2{font-size:15px;font-weight:700}
 .footer-dot{display:inline-block;width:6px;height:6px;margin:0 5px 2px;border-radius:50%;background:var(--pink)}
 @media(max-width:520px){.page{padding:26px 14px 22px}.brand{margin-bottom:22px;font-size:21px}.panel{padding:28px 20px;border-radius:20px}.status-icon{width:66px;height:66px}.status-icon svg{width:33px;height:33px}.description{font-size:14px}.account-card{grid-template-columns:42px minmax(0,1fr);gap:8px 12px;padding:14px}.platform-icon{grid-row:span 2;width:42px;height:42px}.badge{grid-column:2;justify-self:start}.guide{padding:16px}.social-buttons{grid-template-columns:1fr}.social-buttons .button{font-size:14px}}
 @media(prefers-reduced-motion:reduce){.button{transition:none}.button:hover,.button:active{transform:none}}
+.button.primary{background:var(--bk-action);color:white}
+.button.primary:hover{background:var(--bk-hover)}
+.panel{border-radius:var(--bk-radius)}
+header.brand .bk-brand{font-size:1.3rem}
 </style></head>
 <body><div class="page">
-<header class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>BeresKonten</span></header>
+<header class="brand">${publicBrand}</header>
 <main class="panel" aria-labelledby="page-title">${body}</main>
 <footer class="footer">BeresKonten<span class="footer-dot" aria-hidden="true"></span>Konten tayang, urusan beres.</footer>
 </div></body></html>`;

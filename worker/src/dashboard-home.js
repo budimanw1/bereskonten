@@ -1,7 +1,6 @@
 // Server-rendered dashboard. Keep the session, D1 queries and scheduling in index.js.
 import { userProfileHtml } from './google-auth.js';
-import { A11Y_CSS } from './a11y-css.js';
-import { dashboardStyles } from './dashboard-styles.js';
+import { appFrame, shellStyles } from './shell.js';
 import { dashboardClient } from './dashboard-client.js';
 import { icon, platformIcon } from './dashboard-icons.js';
 
@@ -39,34 +38,6 @@ function publicMedia(value) {
     const url = new URL(value);
     return url.protocol === 'https:' && !url.username && !url.password ? url.href : '';
   } catch { return ''; }
-}
-
-function sidebar(total) {
-  const nav = (href, glyph, text) =>
-    `<a class="nav" href="${href}" title="${text}" aria-label="${text}">${icon(glyph)}<span>${text}</span></a>`;
-  return `<aside id="side" aria-label="Navigasi utama">
-    <a href="/dashboard" class="brand" aria-label="BeresKonten"><img src="/bereskonten-app.png" alt=""><b>Beres<span>Konten</span></b></a>
-    <a class="primary" href="#buat-post" aria-label="Buat post">${icon('plus')}<span>Buat post</span></a>
-    <nav>
-      <div class="group">Ruang kerja</div>
-      ${nav('#dasbor','dash','Dasbor')}
-      ${nav('#post-terakhir','list','Antrean')}
-      ${nav('#kalender','calendar','Kalender')}
-      ${nav('#ide','idea','Papan ide')}
-      ${nav('#media','photo','Pustaka media')}
-      ${nav('#tautan','link','Tautan singkat')}
-      <div class="group">Aktivitas</div>
-      ${nav('/dashboard/accounts','mail','Kotak masuk')}
-      ${nav('#linimasa','feed','Linimasa')}
-      ${nav('#aktivitas','chart','Statistik')}
-    </nav>
-    <div class="foot">
-      ${nav('#akun','link','Koneksi akun')}
-      ${nav('/dashboard/settings','gear','Pengaturan')}
-      ${nav('#panduan','user','Panduan & akses')}
-    </div>
-    <div class="side-info">${total} akun terhubung</div>
-  </aside>`;
 }
 
 function summary(posts, counts, today) {
@@ -116,7 +87,7 @@ function postRow(p, byId) {
     </td>
     <td>${when ? `${date} <div class="meta">${when.slice(11).replace(':','.')}</div>` : '—'}</td>
     <td><span class="tag s${tone}">${esc(state)}</span></td>
-    <td><button data-detail class="ico" aria-label="Detail konten">${icon('more')}</button></td>
+    <td><button data-detail class="ico" aria-label="Detail konten ${esc(title.slice(0,56))}">${icon('more')}</button></td>
   </tr>`;
 }
 
@@ -220,7 +191,6 @@ export function dashboardHomeHtml({ user, destinations = [], counts = {}, posts 
   const now = new Date();
   const today = wib(now).slice(0,10);
   const localDate = now.toLocaleDateString('id-ID', { weekday:'long', day:'numeric', month:'short', year:'numeric', timeZone:'Asia/Jakarta' });
-  const name = user?.name || user?.email || 'Profil';
   const byId = new Map(destinations.map(d => [d.id, d]));
   const statusOptions = [...new Set([...Array.from(statusLabels.keys()).slice(0,4), ...posts.map(p => p.status)])];
   const scope = counts.total > posts.length ? `Filter dan kalender mencakup ${posts.length} post terbaru dari ${Number(counts.total)} post.` : '';
@@ -229,21 +199,9 @@ export function dashboardHomeHtml({ user, destinations = [], counts = {}, posts 
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Dasbor · BeresKonten</title><link rel="icon" href="/favicon.ico">
   <link rel="apple-touch-icon" href="/bereskonten-app.png">
-  <style>${A11Y_CSS}\n${dashboardStyles}</style>
+  <style>${shellStyles}</style>
 </head><body id="dasbor" data-today="${today}">
-<a class="skip" href="#konten">Lewati ke konten utama</a>
-<button id="shade" aria-label="Tutup navigasi" hidden></button>
-${sidebar(destinations.length)}
-<main id="konten">
-  <header>
-    <button class="ico" id="toggle" aria-controls="side" aria-label="Buka atau tutup navigasi">${icon('panel')}</button>
-    <a class="plain with workspace" href="/dashboard/workspaces"><span class="coffee">${icon('coffee')}</span><span class="cut">Workspace utama</span>${icon('down')}</a>
-    <div class="grow"></div>
-    <button class="search" id="find" aria-label="Cari konten">${icon('search')}<span class="desk">Cari konten…</span><kbd>Ctrl K</kbd></button>
-    <a class="ico ${counts.failed ? 'bell' : ''}" href="#post-terakhir" data-filter="failed" aria-label="${Number(counts.failed)||0} post gagal">${icon('bell')}</a>
-    <div class="separator"></div>
-    <a class="plain with" href="#profil" aria-label="Buka profil"><span class="profile">${esc(name.slice(0,2).toUpperCase())}</span><span class="cut labelname">${esc(name.split(/[ @]/)[0])}</span>${icon('down')}</a>
-  </header>
+${appFrame({ user, total: destinations.length, counts })}
   <div id="view">
     <div class="heading between">
       <div><h1>Dasbor</h1><p>Konten tayang, urusan beres.</p></div>
@@ -269,8 +227,8 @@ ${sidebar(destinations.length)}
           <input type="date" aria-label="Tanggal tayang WIB" id="day">
           <button class="plain rose" id="reset">Reset</button>
         </div>
-        <div class="tablewrap">
-          <table><thead><tr><th>Konten</th><th>Jadwal (WIB)</th><th>Status</th><th aria-label="Aksi"></th></tr></thead>
+        <div class="tablewrap" tabindex="0" role="region" aria-label="Antrean konten, gulir untuk melihat semua kolom">
+          <table aria-label="Antrean konten"><thead><tr><th scope="col">Konten</th><th scope="col">Jadwal (WIB)</th><th scope="col">Status</th><th aria-label="Aksi"></th></tr></thead>
           <tbody>${posts.map(p => postRow(p, byId)).join('')}</tbody></table>
           <div class="empty" id="empty" ${posts.length ? 'hidden' : ''}>${posts.length ? 'Tidak ada post yang cocok di antrean terbaru.' : 'Belum ada post.'}
             <a class="plain rose" href="${destinations.length ? '#buat-post' : '#akun'}">${destinations.length ? 'Buat post' : 'Hubungkan akun'}</a></div>

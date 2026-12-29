@@ -1,10 +1,11 @@
+import { shellClient } from './shell.js';
 // Static browser code. All user-supplied values live in escaped HTML, never in this script.
 export const dashboardClient = String.raw`
 (() => {
   const $ = id => document.getElementById(id);
   const rows = Array.from(document.querySelectorAll('tbody tr'));
   const today = document.body.dataset.today;
-  const mobile = matchMedia('(max-width:1050px)');
+  ${shellClient}
   const popup = $('popup');
   const panels = $('panels');
   const fields = ['query','status','platform','day'].map($);
@@ -12,19 +13,6 @@ export const dashboardClient = String.raw`
   let month = new Date(today.slice(0,7) + '-01T00:00:00Z');
   let activePanel = null;
   let lastTrigger = null;
-
-  function menu(open) {
-    const drawer = mobile.matches;
-    document.body.classList.toggle('open', drawer && open);
-    document.body.classList.toggle('slim', !drawer && !open);
-    $('side').inert = drawer && !open;
-    $('shade').hidden = !drawer || !open;
-    $('toggle').setAttribute('aria-expanded', String(open));
-  }
-  $('toggle').onclick = () => menu($('toggle').getAttribute('aria-expanded') !== 'true');
-  $('shade').onclick = () => menu(false);
-  mobile.addEventListener('change', () => menu(!mobile.matches));
-  menu(!mobile.matches);
 
   function render(page = 0) {
     const [query, status, platform, day] = fields.map(el => el.value.trim().toLowerCase());
@@ -83,12 +71,12 @@ export const dashboardClient = String.raw`
   }
   $('find').onclick = search;
   document.addEventListener('keydown', e => {
-    if (popup.open) return;
+    if (popup.open || document.body.classList.contains('open')) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       search();
     }
-    if (e.key === 'Escape' && mobile.matches) { menu(false); $('toggle').focus(); }
+
   });
 
   // Date keys already refer to WIB. UTC arithmetic avoids shifting them in other browser timezones.
@@ -117,10 +105,12 @@ export const dashboardClient = String.raw`
       const selected = key === $('day').value;
       const b = document.createElement('button');
       b.className = 'day';
+      b.dataset.key = key;
       b.classList.toggle('other', i < start || i >= start + end);
       b.classList.toggle('today', key === today);
       b.classList.toggle('mark', selected || (!$('day').value && key === today));
       b.setAttribute('aria-pressed', String(selected));
+      if (key === today) b.setAttribute('aria-current', 'date');
       b.setAttribute('aria-label', key + ' · ' + list.length + ' konten');
       b.textContent = d.getUTCDate();
       const dots = document.createElement('span');
@@ -134,6 +124,7 @@ export const dashboardClient = String.raw`
       b.onclick = () => {
         month = new Date(key.slice(0,7) + '-01T00:00:00Z');
         selectDay(selected ? '' : key);
+        grid.querySelector('[data-key="' + key + '"]')?.focus({ preventScroll: true });
       };
       grid.append(b);
     }
@@ -160,13 +151,14 @@ export const dashboardClient = String.raw`
     popup.setAttribute('aria-label', title);
     if (!popup.open) popup.showModal();
     popup.scrollTop = 0;
-    $('close').focus();
+    $('close').focus({preventScroll:true});
   }
   $('close').onclick = () => popup.close();
   popup.onclose = () => {
     if (popup.open) return;
     restore();
-    if (lastTrigger?.isConnected) lastTrigger.focus({preventScroll:true});
+    if (lastTrigger?.isConnected && !lastTrigger.closest('[inert]')) lastTrigger.focus();
+    else toggle.focus();
   };
   function navigate(key) {
     if (mobile.matches) menu(false);
