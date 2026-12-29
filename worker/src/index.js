@@ -294,7 +294,8 @@ export default {
 
       if (path === '/') return page('BeresKonten', '<p><strong>Konten tayang, urusan beres.</strong></p><p>BeresKonten adalah penjadwal dan penerbit konten untuk kreator affiliate, UMKM, dan freelancer Indonesia, dengan fokus TikTok, Instagram, Threads, dan Fanspage.</p><p><a href="/privacy">Kebijakan Privasi</a> · <a href="/terms">Syarat Layanan</a></p>');
 
-      if (path === '/docs') return page('Dokumentasi BeresKonten', `
+      if (path === '/docs' || path.startsWith('/docs/')) return docsPage(path.replace(/^\/docs\/?/, ''));
+      if (path === '/docs-old') return page('Dokumentasi BeresKonten', `
         <p>Konten tayang, urusan beres. Dokumentasi ini milik BeresKonten sendiri.</p>
         <h2>Tipe akun</h2>
         <ul>
