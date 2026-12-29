@@ -196,3 +196,42 @@ export async function handleGoogleAuth(request, env, url, path) {
 
   return null;
 }
+
+// --- Sesi login (cookie bk_session -> sessions -> users) ---
+export function sessionIdFromRequest(request) {
+  return ((request.headers.get('cookie') || '').match(/bk_session=([0-9a-f-]{36})/) || [])[1] || null;
+}
+
+export async function currentUser(env, request) {
+  const sessionId = sessionIdFromRequest(request);
+  if (!sessionId) return null;
+  try {
+    await ensureAuthTables(env);
+    const row = await env.DB.prepare(
+      `SELECT u.id, u.email, u.name, u.picture, u.provider, u.trial_ends_at, u.created_at,
+              s.expires_at AS session_expires_at
+       FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?`
+    ).bind(sessionId).first();
+    if (!row) return null;
+    if (row.session_expires_at && new Date(row.session_expires_at).getTime() <= Date.now()) {
+      await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(sessionId).run().catch(() => {});
+      return null;
+    }
+    const trialMs = row.trial_ends_at ? new Date(row.trial_ends_at).getTime() - Date.now() : 0;
+    return { ...row, session_id: sessionId, trial_days_left: Math.max(0, Math.ceil(trialMs / 86400000)), trial_active: trialMs > 0 };
+  } catch (e) { return null; }
+}
+
+export async function destroySession(env, request) {
+  const sessionId = sessionIdFromRequest(request);
+  if (sessionId) { try { await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(sessionId).run(); } catch (e) {} }
+}
+
+export function userProfileHtml(user) {
+  if (!user) return '';
+  const trial = user.trial_active
+    ? `Pro Trial · sisa <b>${user.trial_days_left} hari</b>`
+    : 'Pro Trial sudah berakhir';
+  const pic = user.picture ? `<img src="${esc(user.picture)}" alt="" width="40" height="40" style="border-radius:50%;object-fit:cover;flex:none">` : '';
+  return `<div style="display:flex;align-items:center;gap:12px;background:#fff;border:1px solid #e1e6ef;border-radius:16px;padding:12px 16px;margin:0 0 16px;font:14px system-ui;color:#1C2C50">${pic}<div style="min-width:0"><b>${esc(user.name || user.email)}</b><br><span style="color:#586680">${esc(user.email)}</span><br><span style="color:#bc215b">${trial}</span></div><a href="/auth/logout" style="margin-left:auto;font-weight:650;color:#bc215b">Keluar</a></div>`;
+}

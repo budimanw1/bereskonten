@@ -3,7 +3,7 @@
 import { metaCallbackPage } from './meta-callback.js';
 import { brandAssetResponse } from './brand-assets.js';
 import { GAMIS_JPG_BASE64 } from './gamis-image.js';
-import { handleGoogleAuth } from './google-auth.js';
+import { handleGoogleAuth, currentUser, destroySession, userProfileHtml } from './google-auth.js';
 const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'facebook', 'x', 'pinterest', 'linkedin', 'discord'];
 const MAX_RETRIES = 3;
 const RETRY_DELAYS_MS = [30_000, 120_000, 600_000];
@@ -524,7 +524,11 @@ async function handleRequest(request, env) {
         const cookie = request.headers.get('cookie') || '';
         const sess = (cookie.match(/bk_session=([0-9a-f-]{36})/) || [])[1];
         const conn = sess ? await env.DB.prepare("SELECT id FROM connections WHERE id = ? AND platform = 'tiktok'").bind(sess).first().catch(() => null) : null;
-        if (!conn) return page('Sambungkan TikTok dulu', '<p><a href="/auth/tiktok/start">Hubungkan akun TikTok</a> untuk membuat konten.</p>');
+        const googleUser = await currentUser(env, request);
+        if (!conn && !(googleUser && path === '/dashboard' && method === 'GET')) {
+          if (!googleUser && path === '/dashboard') return new Response(null, { status: 302, headers: { location: '/login' } });
+          return page('Sambungkan TikTok dulu', '<p><a href="/auth/tiktok/start">Hubungkan akun TikTok</a> untuk membuat konten.</p>');
+        }
 
         if (path === '/dashboard/schedule' && method === 'POST') {
           const form = await request.formData();
@@ -573,7 +577,9 @@ async function handleRequest(request, env) {
           out = out.replace(/\{\{[a-zA-Z]+\}\}/g, '');
           const bkType = (request.headers.get('cookie') || '').match(/bk_type=(creator|bisnis|developer)/)?.[1] || 'creator';
           const bar = `<div style="position:fixed;right:14px;bottom:14px;background:#1C2C50;color:#fff;padding:10px 14px;border-radius:14px;z-index:50;font:13px system-ui">Mode akun: <b>${bkType}</b> · <a style="color:#ffb3cd" href="/dashboard/type?type=creator">Creator</a> · <a style="color:#ffb3cd" href="/dashboard/type?type=bisnis">Bisnis</a> · <a style="color:#ffb3cd" href="/dashboard/type?type=developer">Developer</a> · <a style="color:#ffb3cd" href="/docs">Docs</a></div>`;
-          const profile = `<div style="position:fixed;right:14px;top:14px;background:#fff;border:1px solid #e1e6ef;border-radius:14px;padding:10px 14px;z-index:50;font:13px system-ui;box-shadow:0 8px 30px #1c2c5012"><b>@${uname}</b> · <a href="/dashboard/settings">Pengaturan</a> · <a href="/dashboard/billing">Langganan</a> · <a href="/auth/logout">Keluar</a></div>`; out = out.replace('</body>', '<style>header{width:311px}nav a{font-size:17px;padding:7px 8px}nav{gap:2px}.primary{border-radius:22px;min-height:44px}</style>' + profile + bar + '</body>');
+          const profile = googleUser
+            ? `<div style="position:fixed;right:14px;top:14px;z-index:50;max-width:min(360px,calc(100vw - 28px))">${userProfileHtml(googleUser)}<div style="background:#fff;border:1px solid #e1e6ef;border-radius:14px;padding:10px 14px;font:13px system-ui;box-shadow:0 8px 30px #1c2c5012"><a href="/dashboard/settings">Pengaturan</a> · <a href="/dashboard/billing">Langganan</a> · <a href="/dashboard/api-key">API key</a></div></div>`
+            : `<div style="position:fixed;right:14px;top:14px;background:#fff;border:1px solid #e1e6ef;border-radius:14px;padding:10px 14px;z-index:50;font:13px system-ui;box-shadow:0 8px 30px #1c2c5012"><b>@${uname}</b> · <a href="/dashboard/settings">Pengaturan</a> · <a href="/dashboard/billing">Langganan</a> · <a href="/auth/logout">Keluar</a></div>`; out = out.replace('</body>', '<style>header{width:311px}nav a{font-size:17px;padding:7px 8px}nav{gap:2px}.primary{border-radius:22px;min-height:44px}</style>' + profile + bar + '</body>');
           return new Response(out, { headers: { 'content-type': 'text/html; charset=utf-8' } });
         }
         if (path === '/demo' && method === 'GET') {
@@ -691,6 +697,11 @@ async function handleRequest(request, env) {
         return json({ jsonrpc: '2.0', id: rpc.id ?? null, error: { code: -32601, message: 'method tidak dikenal' } });
       }
 
+      if (path === '/dashboard/api-key' || path === '/dashboard/settings') {
+        const sessionUser = await currentUser(env, request);
+        if (!sessionUser) return new Response(null, { status: 302, headers: { location: '/login' } });
+        request.__bkUser = sessionUser;
+      }
       if (path === '/dashboard/api-key') {
         await env.DB.prepare('CREATE TABLE IF NOT EXISTS api_keys (id TEXT PRIMARY KEY, name TEXT, key_hash TEXT, created_at TEXT)').run();
         if (method === 'POST') {
@@ -714,13 +725,13 @@ async function handleRequest(request, env) {
         }
         const row = await env.DB.prepare('SELECT data FROM settings WHERE id = ?').bind('main').first();
         const v = row ? JSON.parse(row.data) : {};
-        return page('Pengaturan', `
+        return page('Pengaturan', userProfileHtml(request.__bkUser) + `
         <nav><p><b>Akun saya</b><br><a href="/dashboard/settings">Profil & preferensi</a><br><a href="/dashboard/billing">Langganan</a><br><a href="/dashboard/affiliate">Afiliasi</a></p>
         <p><b>Workspace</b><br><a href="/dashboard/accounts">Akun</a><br><a href="/dashboard/workspaces">Workspace</a><br><a href="/dashboard/members">Anggota</a></p>
         <p><b>Developer</b><br><a href="/dashboard/api-key">API key</a><br><a href="/dashboard/integrations">Integrasi</a><br><a href="/dashboard/mcp">MCP</a></p></nav>
         <form method="post">
-        <h2>Profil</h2><label>Nama <input name="name" value="${v.name||''}"></label><br>
-        <label>Email <input name="email" value="${v.email||''}"></label> Terkonfirmasi <button type="button">Ganti</button>
+        <h2>Profil</h2><label>Nama <input name="name" value="${v.name||request.__bkUser?.name||''}"></label><br>
+        <label>Email <input name="email" value="${v.email||request.__bkUser?.email||''}"></label> Terkonfirmasi <button type="button">Ganti</button>
         <h2>Keamanan</h2><button type="button">Ganti kata sandi</button> <button type="button">Hubungkan Google</button>
         <h2>Mode</h2><label><input type="radio" name="mode" value="creator"> Creator & Bisnis</label> <label><input type="radio" name="mode" value="developer"> Developer</label>
         <h2>Jam posting</h2><label>Pagi <input type="time" name="morning" value="${v.morning||'06:30'}"></label> <label>Siang <input type="time" name="midday" value="${v.midday||'12:00'}"></label> <label>Sore <input type="time" name="afternoon" value="${v.afternoon||'16:00'}"></label> <label>Malam <input type="time" name="evening" value="${v.evening||'19:30'}"></label>
@@ -788,7 +799,7 @@ async function handleRequest(request, env) {
       try { synced = await syncThreadsDestination(env); } catch (e) {}
       return new Response(metaCallbackPage({ ok: true, destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
     }
-    if (path === '/auth/logout') return new Response(null, { status: 302, headers: { location: '/', 'set-cookie': 'bk_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax' } });
+    if (path === '/auth/logout') { await destroySession(env, request); return new Response(null, { status: 302, headers: { location: '/login', 'set-cookie': 'bk_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax' } }); }
       const brandAsset = brandAssetResponse(path); if (brandAsset) return brandAsset;
       if (path === '/health') return json({ ok: true, service: 'bereskonten', version: '0.1.0' });
       if (path === '/v1/openapi.json') return json({ openapi: '3.1.0', info: { title: 'BeresKonten API', version: '0.1.0' }, endpoints: ENDPOINTS });
