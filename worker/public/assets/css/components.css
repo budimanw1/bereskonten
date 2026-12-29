@@ -1,0 +1,17 @@
+button,.btn,input,textarea,select{font:inherit;color:inherit;border:1px solid #ced6e3;border-radius:10px;background:white;padding:10px 12px}
+input:not([type=checkbox]),textarea,select{width:100%}
+textarea{resize:vertical;display:block}
+input{accent-color:var(--rose)}
+button,.btn,.row,.brand,nav a,.choice,.stat,.platform{display:flex;align-items:center;gap:9px}
+button,.btn,.choice{justify-content:center;font-weight:650;text-decoration:none;cursor:pointer;min-height:42px}
+button:hover,.btn:hover,.choice:hover,nav a:hover{background:var(--bg)}
+.primary{background:#ca2866;color:white;border-color:transparent}
+.primary:hover{background:#ab184f}
+.icon{border:0;background:transparent;color:var(--ink);padding:8px;min-width:38px;text-decoration:none}
+.icon:hover,.link:hover{color:var(--rose);background:var(--soft)}
+.link{background:none;border:0;padding:0;color:var(--rose);min-height:30px;font-size:13px;text-decoration:underline}
+.row{justify-content:space-between;flex-wrap:wrap}
+.stack,.grid,.panels,.stats,.choices{display:grid;gap:var(--gap)}
+.stack{gap:14px}
+.grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))}
+.card,dialog{background:white;border:1px solid var(--line);border-radius:18px;padding:var(--gap);box-shadow:0 3px 8px #1c2c5004}

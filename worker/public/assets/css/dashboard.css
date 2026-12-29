@@ -1,0 +1,42 @@
+.date{font-size:13px}
+.stats,.choices,.numbers{grid-template-columns:repeat(2,minmax(0,1fr))}
+.stats{gap:10px}
+.stat{position:relative;padding:14px;gap:10px;overflow:hidden}
+.stat i,.avatar,.app{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:12px;background:var(--tint);color:var(--color)}
+.stat strong{display:block;font-size:25px;line-height:1.2}
+.stat p{font-size:13px;font-weight:550}
+.blue{--color:#345dcc;--tint:#eaf1ff}
+.green{--color:#09785f;--tint:#def7ee}
+.gold{--color:#985609;--tint:#fff2d8}
+.red{--color:#bd364d;--tint:#ffe8ee}
+.badge{display:inline-flex;align-items:center;gap:6px;border-radius:20px;background:var(--tint);color:var(--color);padding:5px 10px;font-size:12px;font-weight:650;white-space:nowrap}
+.badge:before{content:"";background:currentColor;border-radius:50%;width:6px;height:6px}
+.profile{background:radial-gradient(circle at 103% -25%,#ec43804d,transparent 48%),repeating-radial-gradient(circle at 102% -20%,transparent 0 15px,#ffffff12 16px,transparent 17px 26px),var(--n);color:white;overflow-wrap:anywhere;padding:22px}
+.reconnect{display:inline-block;margin-top:14px;color:white;font-size:12px}
+.profile small,.profile dt{color:#d9e2f7}
+.profile .platform{font-size:20px;gap:13px}
+.app{width:46px;height:46px;background:#10131f;color:white}
+.app svg{width:28px;height:28px}
+.numbers{display:grid;gap:14px;border-top:1px solid #ffffff32;padding-top:16px;margin-top:18px}
+dd{font-size:19px;font-weight:700}
+.platform{font-weight:600;gap:12px}
+.platform>svg{width:24px;height:24px}
+.connect{display:grid;gap:12px}
+.connect .row{border-top:1px solid var(--line);padding-top:12px}
+.connect a{font-size:12px;font-weight:650}
+.connect .icon{display:inline-grid;vertical-align:middle;place-items:center;margin-left:4px}
+.connect .icon svg{width:16px;height:16px}
+.queue{padding:0;overflow:hidden}
+.queue>.row{padding:var(--gap)}
+#filter{width:auto;font-size:13px}
+table{border-collapse:collapse;width:100%;text-align:left}
+td,th{padding:14px 10px;border-top:1px solid var(--line)}
+th{font-size:12px;background:#f8f9fc;color:var(--ink);font-weight:600}
+td{font-size:13px;overflow-wrap:anywhere}
+td:first-child,th:first-child{padding-left:var(--gap)}
+td b,.profile small,.preview small{display:block}
+td a{font-weight:600;color:var(--n);text-decoration-style:dotted}
+td .icon{min-height:38px}
+td .icon svg{width:17px}
+td small{display:block;margin-top:3px}
+#empty{padding:22px;text-align:center}

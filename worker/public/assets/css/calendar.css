@@ -1,0 +1,14 @@
+#cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+#cal>*{background:white;padding:4px;font-size:12px}
+#cal>b{text-align:center;background:var(--bg);padding:9px 0}
+.day{min-height:72px}
+.day.out{background:#f7f9fc!important;color:var(--ink)}
+.day time{display:inline-grid;place-items:center;border-radius:50%;width:25px;height:25px}
+.day [aria-current]{background:var(--n);color:white}
+#cal .drop{box-shadow:inset 0 0 0 2px var(--p);background:var(--soft)}
+.event{display:block;width:100%;font-size:clamp(9px,2.8vw,11px);min-height:34px;text-align:left;padding:4px 1px;color:#274ca2;background:#eaf1ff;border:0;margin-top:4px;cursor:grab;overflow-wrap:anywhere}
+.event span{display:none}
+#ubah{align-items:end}
+.board article{background:#f9fafd;border-radius:12px;padding:14px;overflow-wrap:anywhere}
+.board article+article{margin-top:10px}
+.media svg{display:block;width:60px;height:60px;margin:22px auto;stroke-width:1}

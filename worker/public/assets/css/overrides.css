@@ -1,0 +1,5 @@
+/* Keep after the responsive rules, as in the original dashboard. */
+header{width:311px}
+nav a{font-size:17px;padding:7px 8px}
+nav{gap:2px}
+.primary{border-radius:22px;min-height:44px}

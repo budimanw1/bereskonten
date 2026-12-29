@@ -1,0 +1,45 @@
+<dialog id="buat" open aria-labelledby="judul">
+<form class="stack" id="post" action="{{formAction}}" method="{{formMethod}}">
+<input type="hidden" name="csrf" value="{{csrfToken}}">
+<div class="row"><h2 id="judul">Buat post</h2><a href="#dasbor" id="close" class="btn icon" aria-label="Tutup komposer"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></a></div>
+<fieldset><legend>Pilih akun tujuan</legend>
+<div class="choices" id="accounts">
+<!--{{accounts}}-->
+<label class="choice"><input type="checkbox" name="accounts" value="tt" checked><svg viewBox="0 0 24 24"><use href="#tt"/></svg><span>TikTok<br><small>@kopisore.id</small></span></label>
+<label class="choice"><input type="checkbox" name="accounts" value="insta"><svg viewBox="0 0 24 24"><use href="#insta"/></svg><span>Instagram<br><small>@kopisore.id</small></span></label>
+<label class="choice"><input type="checkbox" name="accounts" value="threads"><svg viewBox="0 0 24 24"><use href="#threads"/></svg><span>Threads<br><small>@kopisore.id</small></span></label>
+<label class="choice"><input type="checkbox" name="accounts" value="fb"><svg viewBox="0 0 24 24"><use href="#fb"/></svg><span>Fanspage<br><small>Kopi Sore</small></span></label>
+<!--/-->
+</div></fieldset>
+<div class="composer">
+<div class="stack">
+<fieldset><legend>Teks konten</legend>
+<div id="tabs" class="tabs" role="group" aria-label="Versi teks" hidden></div>
+<div id="texts">
+<div><label for="caption">Semua akun</label><textarea name="caption" id="caption" rows="4" maxlength="500" placeholder="Tulis caption dan tagar di sini…" required></textarea></div>
+<!--{{overrides}}-->
+<div><label for="ct">TikTok</label><textarea id="ct" name="caption_tt" rows="4" maxlength="500"></textarea></div>
+<div><label for="ci">Instagram</label><textarea id="ci" name="caption_insta" rows="4" maxlength="500"></textarea></div>
+<div><label for="ch">Threads</label><textarea id="ch" name="caption_threads" rows="4" maxlength="500"></textarea></div>
+<div><label for="cf">Fanspage</label><textarea id="cf" name="caption_fb" rows="4" maxlength="500"></textarea></div>
+<!--/-->
+</div>
+<div class="row"><small>Kosongkan untuk memakai teks “Semua”.</small><small id="count">Maks. 500 karakter</small></div></fieldset>
+<div><label for="url">URL foto JPEG</label><input id="url" type="url" name="photo" pattern="https://.+[.][jJ][pP][eE]?[gG]([?#].*)?" title="Gunakan tautan HTTPS berakhiran .jpg atau .jpeg" placeholder="https://contoh.id/foto.jpg" required></div>
+<div class="grid">
+<div><label for="at">Jadwal (WIB)</label><input type="datetime-local" id="at" name="at"></div>
+<div><label for="privacy">Privasi</label><select id="privacy" name="privacy" required>
+<option value="">Pilih privasi</option>
+<!--{{privacyOptions}}--><option value="SELF_ONLY">Hanya saya (TikTok)</option><option value="PUBLIC_TO_EVERYONE">Publik</option><!--/-->
+</select></div>
+</div>
+</div>
+<section class="preview"><h2>Pratinjau</h2><figure class="card"><b id="target">Akun tujuan</b>
+<div class="photo" id="photo"><svg viewBox="0 0 24 24"><use href="#pic"/></svg></div>
+<figcaption id="copy">Teks dan foto akan muncul di sini.</figcaption></figure>
+<small id="load" role="status"></small></section>
+</div>
+<p id="error" role="alert" aria-live="assertive"></p>
+<div class="actions"><button name="aksi" value="draf" formnovalidate>Simpan draf</button><button name="aksi" value="sekarang">Sekarang</button><button class="primary" name="aksi" value="jadwal"><svg viewBox="0 0 24 24"><use href="#date"/></svg>Jadwalkan</button></div>
+</form>
+</dialog>

@@ -21,3 +21,8 @@ database_id = "5045ac45-cfe2-478a-8a85-3569a95d8139"
 #   wrangler secret put META_PAGE_ACCESS_TOKEN
 #   wrangler secret put INSTAGRAM_ACCESS_TOKEN
 #   wrangler secret put THREADS_ACCESS_TOKEN
+
+# Only CSS, browser scripts and images are public. HTML stays in the Worker.
+[assets]
+directory = "./public"
+binding = "ASSETS"

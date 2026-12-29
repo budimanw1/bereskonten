@@ -1,0 +1,55 @@
+<section class="home" id="dasbor">
+<div class="row"><div><h1>Dasbor</h1><p>Konten tayang, urusan beres.</p></div>
+<div class="row date"><svg viewBox="0 0 24 24"><use href="#date"/></svg><!--{{today}}--><time id="hari" datetime="2026-12-29">Selasa, 29 Desember 2026</time><!--/--><b class="badge blue">WIB</b></div></div>
+<div class="stats">
+<div class="card stat blue"><i><svg viewBox="0 0 24 24"><use href="#date"/></svg></i><div><p>Terjadwal</p><strong data-total="terjadwal"><!--{{scheduled}}-->3<!--/--></strong></div></div>
+<div class="card stat green"><i><svg viewBox="0 0 24 24"><use href="#ok"/></svg></i><div><p>Terbit</p><strong data-total="terbit"><!--{{published}}-->1<!--/--></strong></div></div>
+<div class="card stat gold"><i><svg viewBox="0 0 24 24"><use href="#edit"/></svg></i><div><p>Draf</p><strong data-total="draf"><!--{{drafts}}-->1<!--/--></strong></div></div>
+<div class="card stat red"><i><svg viewBox="0 0 24 24"><use href="#warn"/></svg></i><div><p>Gagal</p><strong data-total="gagal"><!--{{failed}}-->1<!--/--></strong></div></div>
+</div>
+<div class="panels">
+<section class="card queue" id="antrean">
+<div class="row"><h2>Antrean konten</h2>
+<form class="row" method="get" action="#antrean" id="filters">
+<label for="filter" class="sr">Filter status</label>
+<select id="filter" name="status"><option value="">Semua status</option><option>Terjadwal</option><option>Terbit</option><option>Draf</option><option>Gagal</option></select>
+<button>Terapkan</button></form></div>
+<form id="queue" method="post" action="/antrean">
+<input type="hidden" name="csrf" value="{{csrfToken}}">
+<input type="hidden" name="confirmed" value="0">
+<table aria-label="Antrean konten"><thead><tr><th>Konten</th><th>Jadwal (WIB)</th><th>Status</th><th>Aksi</th></tr></thead>
+<tbody id="rows">
+<!--{{queueRows}}-->
+<tr data-status="terjadwal"><td><div class="platform"><svg viewBox="0 0 24 24"><use href="#tt"/></svg><div><b>Es kopi susu gula aren</b><small>TikTok</small></div></div></td><td><a href="#kalender" data-id="1" title="Ubah jadwal">30 Des 2026<small>09.00</small></a></td><td><span class="badge blue">Terjadwal</span></td><td><button name="hapus" value="1" class="icon" aria-label="Hapus es kopi"><svg viewBox="0 0 24 24"><use href="#bin"/></svg></button></td></tr>
+<tr data-status="terjadwal"><td><div class="platform"><svg viewBox="0 0 24 24"><use href="#insta"/></svg><div><b>Promo akhir tahun</b><small>Instagram</small></div></div></td><td><a href="#kalender" data-id="2">31 Des 2026<small>16.30</small></a></td><td><span class="badge blue">Terjadwal</span></td><td><button name="hapus" value="2" class="icon" aria-label="Hapus promo"><svg viewBox="0 0 24 24"><use href="#bin"/></svg></button></td></tr>
+<tr data-status="terjadwal"><td><div class="platform"><svg viewBox="0 0 24 24"><use href="#fb"/></svg><div><b>Jam buka tahun baru</b><small>Fanspage</small></div></div></td><td><a href="#kalender" data-id="3">1 Jan 2027<small>07.00</small></a></td><td><span class="badge blue">Terjadwal</span></td><td><button name="hapus" value="3" class="icon" aria-label="Hapus jam buka"><svg viewBox="0 0 24 24"><use href="#bin"/></svg></button></td></tr>
+<tr data-status="gagal"><td><div class="platform"><svg viewBox="0 0 24 24"><use href="#insta"/></svg><div><b>Menu favorit minggu ini</b><small>Instagram sedang sibuk.</small></div></div></td><td>29 Des 2026<small>08.00</small></td><td><span class="badge red">Gagal</span><button name="ulang" value="4" class="link">Coba lagi</button></td><td><button name="hapus" value="4" class="icon" aria-label="Hapus menu favorit"><svg viewBox="0 0 24 24"><use href="#bin"/></svg></button></td></tr>
+<tr data-status="draf"><td><div class="platform"><svg viewBox="0 0 24 24"><use href="#threads"/></svg><div><b>Kopi panas atau dingin?</b><small>Threads</small></div></div></td><td>Belum diatur</td><td><span class="badge gold">Draf</span></td><td><button name="hapus" value="5" class="icon" aria-label="Hapus jajak pendapat"><svg viewBox="0 0 24 24"><use href="#bin"/></svg></button></td></tr>
+<tr data-status="terbit"><td><div class="platform"><svg viewBox="0 0 24 24"><use href="#tt"/></svg><div><b>Di balik meja barista</b><small>TikTok</small></div></div></td><td>28 Des 2026<small>15.00</small></td><td><span class="badge green">Terbit</span></td><td><button name="hapus" value="6" class="icon" aria-label="Hapus riwayat barista"><svg viewBox="0 0 24 24"><use href="#bin"/></svg></button></td></tr>
+<!--/-->
+</tbody></table>
+<p id="empty" role="status" hidden>Tidak ada konten dengan status ini.</p>
+</form>
+</section>
+<aside class="stack" id="akun" aria-label="Akun sosial">
+<section class="card profile">
+<div class="platform"><span class="app"><svg viewBox="0 0 24 24"><use href="#tt"/></svg></span><div><small>Akun TikTok</small><b>@<!--{{username}}-->kopisore.id<!--/--></b></div></div>
+<dl class="numbers">
+<div><dt>Pengikut</dt><dd><!--{{followers}}-->12.840<!--/--></dd></div>
+<div><dt>Mengikuti</dt><dd><!--{{following}}-->386<!--/--></dd></div>
+<div><dt>Suka</dt><dd><!--{{likes}}-->96.250<!--/--></dd></div>
+<div><dt>Video</dt><dd><!--{{videos}}-->142<!--/--></dd></div>
+</dl>
+<a class="reconnect" href="/hubungkan/tiktok">Hubungkan ulang TikTok</a>
+</section>
+<section class="card connect"><h2>Koneksi platform</h2>
+<!--{{connections}}-->
+<div class="row"><span class="platform"><svg viewBox="0 0 24 24"><use href="#tt"/></svg>TikTok</span><div><span class="badge green">Terhubung</span><a class="icon" href="/hubungkan/tiktok" aria-label="Hubungkan ulang TikTok" title="Hubungkan ulang TikTok"><svg viewBox="0 0 24 24"><use href="#sync"/></svg></a></div></div>
+<div class="row"><span class="platform"><svg viewBox="0 0 24 24"><use href="#insta"/></svg>Instagram</span><div><span class="badge green">Terhubung</span><a class="icon" href="/hubungkan/instagram" aria-label="Hubungkan ulang Instagram" title="Hubungkan ulang Instagram"><svg viewBox="0 0 24 24"><use href="#sync"/></svg></a></div></div>
+<div class="row"><span class="platform"><svg viewBox="0 0 24 24"><use href="#threads"/></svg>Threads</span><div><span class="badge green">Terhubung</span><a class="icon" href="/hubungkan/threads" aria-label="Hubungkan ulang Threads" title="Hubungkan ulang Threads"><svg viewBox="0 0 24 24"><use href="#sync"/></svg></a></div></div>
+<div class="row"><span class="platform"><svg viewBox="0 0 24 24"><use href="#fb"/></svg>Fanspage</span><div><span class="badge green">Terhubung</span><a class="icon" href="/hubungkan/fanspage" aria-label="Hubungkan ulang Fanspage" title="Hubungkan ulang Fanspage"><svg viewBox="0 0 24 24"><use href="#sync"/></svg></a></div></div>
+<!--/-->
+</section>
+</aside>
+</div>
+</section>

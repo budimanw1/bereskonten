@@ -1,0 +1,24 @@
+<section class="view" id="kalender">
+<h1>Kalender konten</h1>
+<div class="card stack">
+<div class="row" id="tools" hidden>
+<div class="row"><button id="prev" aria-label="Periode sebelumnya">‹</button><h2 id="period" aria-live="polite"></h2><button id="next" aria-label="Periode berikutnya">›</button></div>
+<div class="row"><button id="now">Hari ini</button><button id="month" aria-pressed="true">Bulan</button><button id="week" aria-pressed="false">Minggu</button></div>
+</div>
+<p id="hint" role="status">Pilih konten dan waktu baru untuk mengubah jadwal dalam WIB.</p>
+<div id="cal" hidden></div>
+<form id="ubah" method="post" action="/jadwal" class="grid">
+<input type="hidden" name="csrf" value="{{csrfToken}}">
+<div><label for="item">Konten terjadwal</label>
+<select id="item" name="id" required><option value="">Pilih konten</option>
+<!--{{calendarItems}}-->
+<option value="1" data-at="2026-12-30T09:00">Es kopi susu gula aren · TikTok · 30 Des 09.00</option>
+<option value="2" data-at="2026-12-31T16:30">Promo akhir tahun · Instagram · 31 Des 16.30</option>
+<option value="3" data-at="2027-01-01T07:00">Jam buka tahun baru · Fanspage · 1 Jan 07.00</option>
+<!--/-->
+</select></div>
+<div><label for="newAt">Jadwal baru (WIB)</label><input id="newAt" type="datetime-local" name="at" required></div>
+<button class="primary">Simpan jadwal</button>
+</form>
+</div>
+</section>
