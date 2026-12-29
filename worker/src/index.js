@@ -291,13 +291,13 @@ export default {
           return page('Buat konten TikTok', `<form method="post" action="/demo/publish">
             <p><label>Caption<br><textarea name="caption" rows="4" style="width:100%">Tes BeresKonten: konten tayang, urusan beres.</textarea></label></p>
             <p><label>URL foto publik<br><input name="media_url" style="width:100%" value="${url.origin}/logo.png"></label></p>
-            <p>Privasi: <strong>Hanya saya (SELF_ONLY)</strong> — terkunci selama belum lolos audit TikTok.</p>
+            <p>Privasi: <strong>Hanya saya (SELF_ONLY)</strong> — terkunci selama belum lolos audit TikTok.</p><p><label>Mode <select name="mode"><option value="DIRECT_POST">Direct Post (akun privat)</option><option value="MEDIA_UPLOAD">Draf ke kotak masuk</option></select></label></p>
             <p><button type="submit">Terbitkan sekarang</button></p></form>`);
         }
         if (path === '/demo/publish' && method === 'POST') {
           const form = await request.formData();
           const caption = String(form.get('caption') || '').slice(0, 2200);
-          const mediaUrl = String(form.get('media_url') || '');
+          const mediaUrl = String(form.get('media_url') || ''); const mode = form.get('mode') === 'MEDIA_UPLOAD' ? 'MEDIA_UPLOAD' : 'DIRECT_POST';
           try {
             const result = await sendToPlatform(env, { platform: 'tiktok', chat_id: null }, { media_url: mediaUrl, caption_variants: '{}', post_mode: mode }, caption);
             return page('Hasil terbit', `<p>Status: <strong>published</strong></p><p>Konten terkirim ke TikTok sebagai draf di kotak masuk kreator untuk diselesaikan di aplikasi TikTok. ID kiriman: ${result.provider_message_id || '-'}</p><p><a href="/demo">Buat lagi</a></p>`);
