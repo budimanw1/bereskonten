@@ -638,7 +638,25 @@ export default {
       if (path === '/dashboard/integrations') return page('Integrasi', settingsNav + `<h2>Webhook</h2><p>BeresKonten mengirim POST ke URL kamu tiap event terjadi, ditandatangani biar bisa diverifikasi.</p><form><label>URL <input placeholder="https://server-kamu.example/webhook"></label><br>${['Post terbit','Post gagal','Post terjadwal','Post dihapus','Akun terhubung','Akun terputus','Akun perlu hubung ulang'].map(e=>`<label><input type="checkbox"> ${e}</label><br>`).join('')}<button type="button">Tambah webhook</button></form><h2>Aplikasi OAuth</h2><p>Aplikasi yang kamu izinkan akses akun BeresKonten. Belum ada.</p>`);
       if (path === '/dashboard/mcp') return page('Hubungkan BeresKonten ke AI', settingsNav + `<p>Biar asisten AI bisa jadwalkan post, baca statistik, dan balas komentar buat kamu.</p><p>Claude · ChatGPT · Grok · Gemini · Cursor · Codex · Windsurf · OpenClaw · Hermes · MCP server</p><p><label>URL server MCP <input value="https://bereskonten.pages.dev/mcp" readonly></label> <button type="button">Salin</button></p><ol><li>Tambahkan sebagai custom connector di klien MCP kamu</li><li>Masuk dengan akun BeresKonten saat diminta</li><li>Minta AI jadwalkan post atau cek statistik</li></ol>`);
 
-      if (path === '/auth/logout') return new Response(null, { status: 302, headers: { location: '/', 'set-cookie': 'bk_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax' } });
+  
+    if (path === '/auth/meta/start') {
+      const appId = env.META_APP_ID || '1602644126258566';
+      const redirect = 'https://' + (request.headers.get('x-forwarded-host') || url.host) + '/auth/meta/callback';
+      const scope = 'pages_manage_posts,pages_read_engagement,instagram_basic,instagram_content_publish,instagram_manage_comments,threads_basic,threads_content_publish';
+      return Response.redirect('https://www.facebook.com/v21.0/dialog/oauth?client_id=' + appId + '&redirect_uri=' + encodeURIComponent(redirect) + '&scope=' + scope + '&response_type=code', 302);
+    }
+    if (path === '/auth/meta/callback') {
+      const code = url.searchParams.get('code');
+      if (!code) return page('Meta belum tersambung', '<p>Kode tidak ada.</p>');
+      const redirect = 'https://' + (request.headers.get('x-forwarded-host') || url.host) + '/auth/meta/callback';
+      const tokenUrl = 'https://graph.facebook.com/v21.0/oauth/access_token?client_id=' + (env.META_APP_ID || '1602644126258566') + '&redirect_uri=' + encodeURIComponent(redirect) + '&client_secret=' + (env.META_APP_SECRET || '') + '&code=' + code;
+      const res = await fetch(tokenUrl); const data = await res.json();
+      if (!data.access_token) return page('Meta gagal', '<p>' + JSON.stringify(data) + '</p>');
+      await ensureConnections(env);
+      await env.DB.prepare('INSERT INTO connections (id, platform, access_token, refresh_token, open_id, scope, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(crypto.randomUUID(), 'meta', data.access_token, '', '', '', Date.now() + 5184000000, now()).run();
+      return page('Meta tersambung', '<p>Akun Meta tersambung ke BeresKonten.</p><p><a href="/dashboard">Ke dashboard</a></p>');
+    }
+    if (path === '/auth/logout') return new Response(null, { status: 302, headers: { location: '/', 'set-cookie': 'bk_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax' } });
       if (path === '/health') return json({ ok: true, service: 'bereskonten', version: '0.1.0' });
       if (path === '/v1/openapi.json') return json({ openapi: '3.1.0', info: { title: 'BeresKonten API', version: '0.1.0' }, endpoints: ENDPOINTS });
       if (env.BERESKONTEN_API_KEY && request.headers.get('authorization') !== `Bearer ${env.BERESKONTEN_API_KEY}`) {
