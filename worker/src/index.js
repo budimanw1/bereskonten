@@ -545,6 +545,16 @@ export default {
           { name: 'list_links', description: 'Daftar link pendek', inputSchema: { type: 'object', properties: {} } },
           { name: 'create_link', description: 'Buat link pendek', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
           { name: 'list_media', description: 'Daftar media', inputSchema: { type: 'object', properties: {} } },
+          { name: 'list_inbox', description: 'Daftar percakapan inbox DM', inputSchema: { type: 'object', properties: {} } },
+          { name: 'list_automations', description: 'Daftar otomasi', inputSchema: { type: 'object', properties: {} } },
+          { name: 'create_automation', description: 'Buat otomasi kata kunci', inputSchema: { type: 'object', properties: { keyword: { type: 'string' }, reply: { type: 'string' } }, required: ['keyword','reply'] } },
+          { name: 'list_feed', description: 'Feed Threads', inputSchema: { type: 'object', properties: {} } },
+          { name: 'list_mentions', description: 'Daftar mention', inputSchema: { type: 'object', properties: {} } },
+          { name: 'list_workspaces', description: 'Daftar workspace', inputSchema: { type: 'object', properties: {} } },
+          { name: 'list_webhooks', description: 'Daftar webhook', inputSchema: { type: 'object', properties: {} } },
+          { name: 'create_webhook', description: 'Buat webhook', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
+          { name: 'cancel_scheduled', description: 'Batalkan post terjadwal', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
+          { name: 'delete_post', description: 'Hapus post', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'insights_summary', description: 'Ringkasan statistik', inputSchema: { type: 'object', properties: {} } },
         ];
         const reply = (result) => json({ jsonrpc: '2.0', id: rpc.id ?? null, result });
@@ -553,9 +563,9 @@ export default {
         if (rpc.method === 'tools/list') return reply({ tools });
         if (rpc.method === 'tools/call') {
           const name = rpc.params?.name; const args = rpc.params?.arguments || {};
-          const routes = { me: ['GET','/v1/me'], list_accounts: ['GET','/v1/accounts'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], list_media: ['GET','/v1/media'], insights_summary: ['GET','/v1/insights/summary'] };
+          const routes = { me: ['GET','/v1/me'], list_accounts: ['GET','/v1/accounts'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], list_feed: ['GET','/v1/feed'], list_mentions: ['GET','/v1/mentions'], list_workspaces: ['GET','/v1/workspaces'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], insights_summary: ['GET','/v1/insights/summary'] };
           let route = routes[name];
-          if (name === 'publish_post') route = ['POST', `/v1/posts/${args.id}/publish-now`];
+          if (name === 'publish_post') route = ['POST', `/v1/posts/${args.id}/publish-now`]; if (name === 'cancel_scheduled') route = ['POST', `/v1/posts/${args.id}/cancel`]; if (name === 'delete_post') route = ['DELETE', `/v1/posts/${args.id}`];
           if (!route) return json({ jsonrpc: '2.0', id: rpc.id ?? null, error: { code: -32602, message: 'tool tidak dikenal' } });
           const inner = await fetch(new URL(route[1], url.origin), { method: route[0], headers: { authorization: request.headers.get('authorization') || '', 'content-type': 'application/json' }, body: route[0] === 'POST' ? JSON.stringify(args) : undefined });
           const data = await inner.text();
@@ -646,6 +656,21 @@ export default {
         const { results } = await env.DB.prepare('SELECT * FROM links ORDER BY created_at DESC').all(); return json({ data: results });
       }
       if (path === '/v1/media' && method === 'GET') return json({ data: [] });
+
+      if (path === '/v1/inbox' && method === 'GET') return json({ data: [] });
+      if (path === '/v1/feed' && method === 'GET') return json({ data: [] });
+      if (path === '/v1/mentions' && method === 'GET') return json({ data: [] });
+      if (path === '/v1/workspaces' && method === 'GET') return json({ data: [{ id: 'main', name: 'Main workspace' }] });
+      if (path === '/v1/automations') {
+        await env.DB.prepare('CREATE TABLE IF NOT EXISTS automations (id TEXT PRIMARY KEY, keyword TEXT, reply TEXT, created_at TEXT)').run();
+        if (method === 'POST') { const id = crypto.randomUUID(); await env.DB.prepare('INSERT INTO automations (id, keyword, reply, created_at) VALUES (?, ?, ?, ?)').bind(id, body.keyword || '', body.reply || '', now()).run(); return json({ id }); }
+        const { results } = await env.DB.prepare('SELECT * FROM automations ORDER BY created_at DESC').all(); return json({ data: results });
+      }
+      if (path === '/v1/webhooks') {
+        await env.DB.prepare('CREATE TABLE IF NOT EXISTS webhooks (id TEXT PRIMARY KEY, url TEXT, created_at TEXT)').run();
+        if (method === 'POST') { const id = crypto.randomUUID(); await env.DB.prepare('INSERT INTO webhooks (id, url, created_at) VALUES (?, ?, ?)').bind(id, body.url || '', now()).run(); return json({ id }); }
+        const { results } = await env.DB.prepare('SELECT * FROM webhooks ORDER BY created_at DESC').all(); return json({ data: results });
+      }
       if (path === '/v1/destinations' && method === 'GET') {
         const { results } = await env.DB.prepare('SELECT * FROM destinations ORDER BY created_at').all();
         return json({ data: results.map(publicDestination) });
