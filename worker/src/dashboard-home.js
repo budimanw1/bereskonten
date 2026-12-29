@@ -27,6 +27,7 @@ export function dashboardHomeHtml({ user, destinations = [], counts = {}, posts 
     ? destinations.map((d) => `<li><span class="dot"></span>${esc(d.name || d.username || d.platform)} <small>${esc(d.platform)}</small></li>`).join('')
     : '<li class="muted">Belum ada akun</li>';
 
+  const connectedCards = []; const pendingCards = [];
   const cards = PLATFORM_CARDS.map(([key, label, connect]) => {
     const list = byPlatform[key] || [];
     const body = list.length
@@ -35,7 +36,9 @@ export function dashboardHomeHtml({ user, destinations = [], counts = {}, posts 
     const action = connect
       ? `<a class="btn${list.length ? ' ghost' : ''}" href="${connect}">${list.length ? 'Hubungkan lagi' : 'Hubungkan'}</a>`
       : '<span class="muted">Segera hadir</span>';
-    return `<section class="card"><h3>${label}</h3><ul>${body}</ul>${action}</section>`;
+    const html = `<section class="card"><h3>${label}</h3><ul>${body}</ul>${action}</section>`;
+    (list.length ? connectedCards : pendingCards).push(html);
+    return html;
   }).join('');
 
   const maxAct = Math.max(1, ...activity.map((a) => a.count));
@@ -104,6 +107,19 @@ td,th{padding:10px 12px;border-bottom:1px solid #eef1f6;text-align:left}
 .checklist ul{list-style:none;margin:8px 0 0;padding:0}.checklist li{padding:4px 0}
 .checklist .done{color:#10734c}
 @media(max-width:820px){.layout{grid-template-columns:1fr}aside{border-right:0;border-bottom:1px solid #e1e6ef}}
+
+main{padding-top:18px}
+.stats{grid-template-columns:repeat(4,1fr);gap:10px}.stat{padding:12px 14px}.stat b{font-size:22px}
+.grid{gap:10px}.card{padding:14px}
+.accounts-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.accounts-grid .card{padding:12px 14px}.accounts-grid h3{font-size:14px;margin:0}
+.accounts-grid ul{margin:4px 0 8px;padding-left:16px;font-size:14px}
+.two-col{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
+.chart{height:84px}
+details.guides summary,details.more-platforms summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:700}
+.guides .grid{grid-template-columns:repeat(3,1fr)}
+h2{margin:20px 0 10px;font-size:17px}
+@media(max-width:820px){.stats{grid-template-columns:repeat(2,1fr)}.accounts-grid,.two-col,.guides .grid{grid-template-columns:1fr}}
 ${A11Y_CSS}</style></head><body><a class="skip" href="#konten">Lewati ke konten utama</a><div class="layout">
 ${sidebarHtml({ user, active: 'overview', destinations, counts, platformsConnected })}
 <main id="konten">
@@ -117,19 +133,23 @@ ${user ? userProfileHtml(user) : '<p class="card">Kamu belum masuk. <a href="/lo
 <button class="btn ghost" type="button" style="float:right;padding:4px 12px" onclick="document.getElementById('get-started').hidden=true">Sembunyikan</button></h3>
 <ul style="list-style:none;padding:0;margin:8px 0 0">${getStarted.map(([label, done, href]) => `<li style="padding:6px 0" class="${done ? 'health' : ''}">${done ? '✓' : '○'} <a href="${href}">${esc(label)}</a></li>`).join('')}</ul>
 </section>
-<h2>Pelajari BeresKonten</h2>
-<div class="grid">${guides.map(([t, d, href]) => `<section class="card"><h3>${esc(t)}</h3><p class="muted">${esc(d)}</p><p><a href="${href}">Buka</a></p></section>`).join('')}</div>
+<details class="guides card" style="margin-top:14px"><summary>Pelajari BeresKonten (${guides.length} panduan)</summary>
+<div class="grid" style="margin-top:10px">${guides.map(([t, d, href]) => `<section class="card"><h3>${esc(t)}</h3><p class="muted">${esc(d)}</p><p><a href="${href}">Buka</a></p></section>`).join('')}</div></details>
 <section class="stats">
 <div class="card stat"><b>${destinations.length}</b>Akun terhubung</div>
 <div class="card stat"><b>${counts.published || 0}</b>Post terbit</div>
 <div class="card stat"><b>${counts.scheduled || 0}</b>Terjadwal</div>
 <div class="card stat"><b>${counts.failed || 0}</b>Gagal</div>
 </section>
-<h2 id="aktivitas">Aktivitas 30 hari terakhir</h2>
-<section class="card"><div class="chart" role="img" aria-label="Grafik batang aktivitas post 30 hari terakhir">${bars}</div>
-<p class="muted">${totalAct ? `${totalAct} post dibuat dalam 30 hari terakhir.` : 'Belum ada aktivitas post dalam 30 hari terakhir.'}</p></section>
+<div class="two-col"><section><h2 id="aktivitas">Aktivitas 30 hari terakhir</h2>
+<div class="card"><div class="chart" role="img" aria-label="Grafik batang aktivitas post 30 hari terakhir">${bars}</div>
+<p class="muted">${totalAct ? `${totalAct} post dibuat dalam 30 hari terakhir.` : 'Belum ada aktivitas post dalam 30 hari terakhir.'}</p></div></section>
+<section><h2 id="post-terakhir">Post terakhir</h2>
+<table><caption class="muted" style="text-align:left;padding:10px 12px">Post terakhir dan statusnya</caption><tr><th scope="col">Konten</th><th scope="col">Status</th><th scope="col">Jadwal</th></tr>${rows}</table></section></div>
 <h2 id="akun">Akun terhubung</h2>
-<div class="grid">${cards}</div>
+${connectedCards.length ? `<div class="accounts-grid">${connectedCards.join('')}</div>` : '<p class="card muted">Belum ada akun terhubung. Hubungkan platform pertamamu di bawah ini.</p>'}
+<details class="more-platforms card" style="margin-top:10px"><summary>Platform belum terhubung (${pendingCards.length})</summary>
+<div class="accounts-grid" style="margin-top:10px">${pendingCards.join('')}</div></details>
 <h2 id="buat-post">Buat post / jadwalkan</h2>
 <form class="card" method="post" action="/dashboard/schedule">
 <label for="f-tujuan">Tujuan posting</label><select id="f-tujuan" name="destination_id">${destOptions || '<option value="">Hubungkan akun dulu</option>'}</select>
@@ -139,8 +159,6 @@ ${user ? userProfileHtml(user) : '<p class="card">Kamu belum masuk. <a href="/lo
 <button class="btn" type="submit">Jadwalkan</button>
 <p class="muted">Kosongkan jadwal untuk tayang secepatnya lewat antrean.</p>
 </form>
-<h2 id="post-terakhir">Post terakhir</h2>
-<table><caption class="muted" style="text-align:left;padding:10px 12px">Post terakhir dan statusnya</caption><tr><th scope="col">Konten</th><th scope="col">Status</th><th scope="col">Jadwal</th></tr>${rows}</table>
 </main></div>
 <dialog id="all-platforms" style="border:1px solid #e1e6ef;border-radius:18px;padding:22px;max-width:min(560px,92vw)">
 <h3>Semua platform</h3><p class="muted">Satu akun BeresKonten bisa menampung banyak akun di tiap platform.</p>
