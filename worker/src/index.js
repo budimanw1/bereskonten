@@ -181,7 +181,14 @@ async function facebookContext(env, destinationId) {
     const err = new Error('Fanspage belum terhubung, hubungkan Meta dulu lalu sinkronkan akun');
     err.code = 'needs_reauth'; throw err;
   }
-  return { destination, pageId: destination.chat_id, token: await facebookPageToken(env, destination.chat_id) };
+  return { destination, pageId: destination.chat_id, token: await facebookPageToken(env, destination.chat_id), metaToken: await metaConnectionToken(env) };
+}
+async function graphGetFallback(url, token, fallbackToken) {
+  try { return await graphGet(url, token); }
+  catch (e) {
+    if (!fallbackToken || fallbackToken === token || e.code === 'unknown') throw e;
+    return graphGet(url, fallbackToken);
+  }
 }
 async function syncMetaDestinations(env) {
   const token = await metaConnectionToken(env);
@@ -754,9 +761,9 @@ async function handleRequest(request, env) {
       }
       if (path === '/v1/comments' && method === 'GET') {
         try {
-          const { destination, pageId, token } = await facebookContext(env, url.searchParams.get('destination_id'));
+          const { destination, pageId, token, metaToken } = await facebookContext(env, url.searchParams.get('destination_id'));
           const limit = Math.min(Number(url.searchParams.get('limit')) || 10, 50);
-          const feed = await graphGet(`https://graph.facebook.com/v21.0/${pageId}/feed?fields=id,message,created_time,permalink_url,comments.limit(50){id,message,from{id,name},created_time,like_count,comment_count}&limit=${limit}`, token);
+          const feed = await graphGetFallback(`https://graph.facebook.com/v21.0/${pageId}/feed?fields=id,message,created_time,permalink_url,comments.limit(50){id,message,from{id,name},created_time,like_count,comment_count}&limit=${limit}`, token, metaToken);
           const data = [];
           for (const post of feed.data || []) for (const c of post.comments?.data || []) data.push({ id: c.id, post_id: post.id, post_message: post.message || null, permalink_url: post.permalink_url || null, message: c.message, from: c.from || null, created_time: c.created_time, like_count: c.like_count || 0, reply_count: c.comment_count || 0, destination_id: destination.id, platform: 'facebook' });
           return json({ data });
@@ -776,9 +783,9 @@ async function handleRequest(request, env) {
 
       if (path === '/v1/inbox' && method === 'GET') {
         try {
-          const { destination, pageId, token } = await facebookContext(env, url.searchParams.get('destination_id'));
+          const { destination, pageId, token, metaToken } = await facebookContext(env, url.searchParams.get('destination_id'));
           const limit = Math.min(Number(url.searchParams.get('limit')) || 20, 50);
-          const conv = await graphGet(`https://graph.facebook.com/v21.0/${pageId}/conversations?fields=id,updated_time,participants,messages.limit(5){id,message,from{id,name},created_time}&limit=${limit}`, token);
+          const conv = await graphGetFallback(`https://graph.facebook.com/v21.0/${pageId}/conversations?fields=id,updated_time,participants,messages.limit(5){id,message,from{id,name},created_time}&limit=${limit}`, token, metaToken);
           return json({ data: (conv.data || []).map(c => ({ id: c.id, updated_time: c.updated_time, participants: c.participants?.data || [], messages: c.messages?.data || [], destination_id: destination.id, platform: 'facebook' })) });
         } catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message + ' (DM butuh izin pages_messaging di aplikasi Meta)'); }
       }
@@ -979,13 +986,13 @@ async function handleRequest(request, env) {
       const accInsights = path.match(/^\/v1\/accounts\/([^/]+)\/insights$/);
       if (accInsights && method === 'GET') {
         try {
-          const { destination, pageId, token } = await facebookContext(env, accInsights[1] === 'facebook' ? null : accInsights[1]);
-          const page = await graphGet(`https://graph.facebook.com/v21.0/${pageId}?fields=id,name,followers_count,fan_count,link`, token);
-          const feed = await graphGet(`https://graph.facebook.com/v21.0/${pageId}/feed?fields=id,message,created_time,permalink_url,shares,likes.summary(true),comments.summary(true)&limit=25`, token);
+          const { destination, pageId, token, metaToken } = await facebookContext(env, accInsights[1] === 'facebook' ? null : accInsights[1]);
+          const page = await graphGetFallback(`https://graph.facebook.com/v21.0/${pageId}?fields=id,name,followers_count,fan_count,link`, token, metaToken);
+          const feed = await graphGetFallback(`https://graph.facebook.com/v21.0/${pageId}/feed?fields=id,message,created_time,permalink_url,shares,likes.summary(true),comments.summary(true)&limit=25`, token, metaToken);
           const posts = (feed.data || []).map(post => ({ id: post.id, message: post.message || null, created_time: post.created_time, permalink_url: post.permalink_url || null, likes: post.likes?.summary?.total_count || 0, comments: post.comments?.summary?.total_count || 0, shares: post.shares?.count || 0 }));
           let pageInsights = null, pageInsightsError = null;
           try {
-            const ins = await graphGet(`https://graph.facebook.com/v21.0/${pageId}/insights?metric=page_impressions,page_engaged_users,page_post_engagements&period=day`, token);
+            const ins = await graphGetFallback(`https://graph.facebook.com/v21.0/${pageId}/insights?metric=page_impressions,page_engaged_users,page_post_engagements&period=day`, token, metaToken);
             pageInsights = ins.data || [];
           } catch (e) { pageInsightsError = e.message + ' (butuh izin read_insights)'; }
           return json({ destination_id: destination.id, platform: 'facebook', page, totals: { posts: posts.length, likes: posts.reduce((a, x) => a + x.likes, 0), comments: posts.reduce((a, x) => a + x.comments, 0), shares: posts.reduce((a, x) => a + x.shares, 0) }, posts, page_insights: pageInsights, page_insights_error: pageInsightsError });
