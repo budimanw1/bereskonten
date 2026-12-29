@@ -81,7 +81,7 @@ async function graphCall(url, token, payload) {
     throw err;
   }
   const body = await res.json().catch(() => ({}));
-  if (!res.ok || body.error) throw platformError(body.error?.message || `HTTP ${res.status}`, res.status);
+  if (!res.ok || (body.error && body.error.code && body.error.code !== 'ok')) throw platformError(`${body.error?.code || ''} ${body.error?.message || `HTTP ${res.status}`}`.trim(), res.status);
   return body;
 }
 function requireToken(env, names, label) {
