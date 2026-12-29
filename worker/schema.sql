@@ -40,3 +40,14 @@ CREATE TABLE IF NOT EXISTS idempotency (
   hash TEXT NOT NULL,
   post_id TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS connections (
+  id TEXT PRIMARY KEY,
+  platform TEXT NOT NULL,
+  external_id TEXT,
+  access_token TEXT NOT NULL,
+  refresh_token TEXT,
+  scope TEXT,
+  expires_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);

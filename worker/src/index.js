@@ -118,7 +118,16 @@ async function sendToPlatform(env, destination, post, text) {
     return { provider_message_id: String(published.id) };
   }
   if (destination.platform === 'tiktok') {
-    const token = requireToken(env, ['TIKTOK_ACCESS_TOKEN'], 'TikTok');
+    let token = env.TIKTOK_ACCESS_TOKEN;
+    if (!token) {
+      const conn = await env.DB.prepare("SELECT access_token FROM connections WHERE platform = 'tiktok' ORDER BY updated_at DESC").first().catch(() => null);
+      token = conn?.access_token;
+    }
+    if (!token) {
+      const err = new Error('TikTok belum disambungkan, buka /auth/tiktok/start untuk otorisasi');
+      err.code = 'needs_reauth';
+      throw err;
+    }
     if (!post.media_url) throw platformError('TikTok foto butuh media_url publik', 400);
     // Belum lolos audit TikTok: Direct Post terkunci SELF_ONLY. Setelah audit, set TIKTOK_PRIVACY_LEVEL=PUBLIC_TO_EVERYONE.
     const result = await graphCall('https://open.tiktokapis.com/v2/post/publish/content/init/', token, {
@@ -230,7 +239,44 @@ export default {
       if (path === '/') return page('BeresKonten', '<p><strong>Konten tayang, urusan beres.</strong></p><p>BeresKonten adalah penjadwal dan penerbit konten untuk kreator affiliate, UMKM, dan freelancer Indonesia, dengan fokus TikTok, Instagram, Threads, dan Fanspage.</p><p><a href="/privacy">Kebijakan Privasi</a> · <a href="/terms">Syarat Layanan</a></p>');
       if (path === '/privacy') return page('Kebijakan Privasi', '<p>BeresKonten hanya memakai data yang diperlukan untuk menjadwalkan dan menerbitkan konten yang Anda buat sendiri: isi konten, jadwal, dan token akses platform yang Anda sambungkan. Token disimpan terenkripsi sebagai secret dan tidak dijual atau dibagikan ke pihak lain. Konten hanya diterbitkan ke akun yang Anda sambungkan dan Anda setujui. Anda dapat mencabut akses kapan saja dari pengaturan platform terkait dan meminta penghapusan data melalui halaman ini. Kami tidak meminta kata sandi akun media sosial Anda.</p>');
       if (path === '/terms') return page('Syarat Layanan', '<p>Dengan memakai BeresKonten Anda setuju hanya menerbitkan konten yang Anda miliki haknya, mematuhi aturan tiap platform, dan meninjau konten sebelum tayang. Layanan disediakan apa adanya selama masa pengembangan; ketersediaan fitur tiap platform mengikuti izin resmi platform tersebut.</p>');
-      if (path === '/auth/tiktok/callback') return page('TikTok tersambung', '<p>Otorisasi TikTok diterima. Anda dapat menutup halaman ini dan kembali ke BeresKonten.</p>');
+
+      if (path === '/auth/tiktok/start') {
+        if (!env.TIKTOK_CLIENT_KEY) return page('TikTok belum siap', '<p>TIKTOK_CLIENT_KEY belum diset di server.</p>');
+        const state = crypto.randomUUID();
+        const authUrl = 'https://www.tiktok.com/v2/auth/authorize/?' + new URLSearchParams({
+          client_key: env.TIKTOK_CLIENT_KEY,
+          scope: 'user.info.basic,video.publish,video.upload',
+          response_type: 'code',
+          redirect_uri: `${url.origin}/auth/tiktok/callback`,
+          state,
+        }).toString();
+        return Response.redirect(authUrl, 302);
+      }
+      if (path === '/auth/tiktok/callback') {
+        const code = url.searchParams.get('code');
+        if (!code) return page('TikTok belum tersambung', '<p>Kode otorisasi tidak ditemukan. Coba lagi dari /auth/tiktok/start.</p>');
+        if (!env.TIKTOK_CLIENT_KEY || !env.TIKTOK_CLIENT_SECRET) return page('TikTok belum siap', '<p>Client key/secret TikTok belum diset di server.</p>');
+        const tokenRes = await fetch('https://open.tiktokapis.com/v2/oauth/token/', {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            client_key: env.TIKTOK_CLIENT_KEY,
+            client_secret: env.TIKTOK_CLIENT_SECRET,
+            code,
+            grant_type: 'authorization_code',
+            redirect_uri: `${url.origin}/auth/tiktok/callback`,
+          }).toString(),
+        });
+        const tokenBody = await tokenRes.json().catch(() => ({}));
+        if (!tokenRes.ok || !tokenBody.access_token) {
+          return page('TikTok gagal tersambung', `<p>${tokenBody.error_description || tokenBody.message || 'Penukaran kode gagal.'}</p>`);
+        }
+        await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT NOT NULL, external_id TEXT, access_token TEXT NOT NULL, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)').run();
+        await env.DB.prepare('INSERT INTO connections (id, platform, external_id, access_token, refresh_token, scope, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .bind(crypto.randomUUID(), 'tiktok', tokenBody.open_id || null, tokenBody.access_token, tokenBody.refresh_token || null, tokenBody.scope || null,
+            tokenBody.expires_in ? new Date(Date.now() + tokenBody.expires_in * 1000).toISOString() : null, now(), now()).run();
+        return page('TikTok tersambung', '<p>Akun TikTok berhasil disambungkan ke BeresKonten. Anda dapat menutup halaman ini.</p>');
+      }
       if (path === '/health') return json({ ok: true, service: 'bereskonten', version: '0.1.0' });
       if (path === '/v1/openapi.json') return json({ openapi: '3.1.0', info: { title: 'BeresKonten API', version: '0.1.0' }, endpoints: ENDPOINTS });
       if (env.BERESKONTEN_API_KEY && request.headers.get('authorization') !== `Bearer ${env.BERESKONTEN_API_KEY}`) {
