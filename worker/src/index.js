@@ -4,7 +4,7 @@ import { metaCallbackPage } from './meta-callback.js';
 import { brandAssetResponse } from './brand-assets.js';
 import { GAMIS_JPG_BASE64 } from './gamis-image.js';
 import { handleGoogleAuth, currentUser, destroySession } from './google-auth.js';
-import { dashboardHomeHtml } from './dashboard-home.js';
+import { dashboardPage, pages as dashboardPages } from './dashboard-pages.js';
 import { handleEmailAuth, handleOnboarding } from './email-auth.js';
 import { A11Y_CSS } from './a11y-css.js';
 import { shellPage } from './shell.js';
@@ -849,7 +849,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       }
 
       if (path === '/dashboard/type') { const t = ['creator','bisnis','developer'].includes(url.searchParams.get('type')) ? url.searchParams.get('type') : 'creator'; return new Response(null, { status: 302, headers: { location: '/dashboard', 'set-cookie': `bk_type=${t}; Path=/; Max-Age=31536000; SameSite=Lax; Secure` } }); }
-      if (path === '/demo' || path === '/demo/publish' || path === '/demo/status' || path === '/dashboard' || path === '/dashboard/schedule') {
+      if (path === '/demo' || path === '/demo/publish' || path === '/demo/status' || dashboardPages.has(path) || path === '/dashboard/schedule') {
         const cookie = request.headers.get('cookie') || '';
         const sess = (cookie.match(/bk_tiktok_conn=([0-9a-f-]{36})/) || cookie.match(/bk_session=([0-9a-f-]{36})/) || [])[1];
         const conn = sess ? await env.DB.prepare("SELECT id FROM connections WHERE id = ? AND platform = 'tiktok'").bind(sess).first().catch(() => null) : null;
@@ -884,18 +884,28 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           await schedulePost(env, post, when.toISOString());
           return new Response(null, { status: 302, headers: { location: '/dashboard?ok=1' } });
         }
-        if (path === '/dashboard' && method === 'GET') {
+        if (dashboardPages.has(path) && (method === 'GET' || method === 'POST')) {
           if (googleUser && !googleUser.onboarded_at) return new Response(null, { status: 302, headers: { location: '/welcome' } });
           await ensureIsolation(env).catch(() => {});
           const homeWs = await accessibleWsIds(env, googleUser?.id);
           const homeWsPh = homeWs.map(() => '?').join(',') || "''";
           const { results: destinations } = await env.DB.prepare(`SELECT id, platform, name, username FROM destinations WHERE user_id = ? OR workspace_id IN (${homeWsPh}) ORDER BY platform, created_at`).bind(googleUser?.id || '', ...homeWs).all().catch(() => ({ results: [] }));
-          const { results: posts } = await env.DB.prepare(`SELECT * FROM posts WHERE user_id = ? OR workspace_id IN (${homeWsPh}) ORDER BY created_at DESC LIMIT 20`).bind(googleUser?.id || '', ...homeWs).all().catch(() => ({ results: [] }));
+          const model = { user: googleUser, destinations };
+          if (!['/dashboard','/dashboard/queue','/dashboard/stats'].includes(path)) {
+            return dashboardPage(env, request, url, model, csrfGuard);
+          }
           const counts = { scheduled: 0, published: 0, draft: 0, failed: 0, total: 0, apiKeys: 0 };
           const { results: statusRows } = await env.DB.prepare(`SELECT status, COUNT(*) AS n FROM posts WHERE user_id = ? OR workspace_id IN (${homeWsPh}) GROUP BY status`).bind(googleUser?.id || '', ...homeWs).all().catch(() => ({ results: [] }));
           for (const r of statusRows) { counts.total += r.n; if (counts[r.status] !== undefined) counts[r.status] = r.n; }
-          const keyRow = await env.DB.prepare('SELECT COUNT(*) AS n FROM api_keys WHERE user_id = ?').bind(googleUser?.id || '').first().catch(() => null);
-          counts.apiKeys = keyRow?.n || 0;
+          model.counts = counts;
+          if (path === '/dashboard/queue') {
+            const limit = 20;
+            model.pages = Math.max(1, Math.ceil(counts.total / limit));
+            model.number = Math.min(model.pages, Math.max(1, parseInt(url.searchParams.get('page'), 10) || 1));
+            const { results } = await env.DB.prepare(`SELECT text, status, scheduled_at, created_at FROM posts WHERE user_id = ? OR workspace_id IN (${homeWsPh}) ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`).bind(googleUser.id, ...homeWs, limit, (model.number - 1) * limit).all();
+            model.posts = results;
+          }
+          if (path !== '/dashboard/stats') return dashboardPage(env, request, url, model, csrfGuard);
           const { results: actRows } = await env.DB.prepare(`SELECT substr(created_at,1,10) AS day, COUNT(*) AS n FROM posts WHERE created_at >= date('now','-29 days') AND (user_id = ? OR workspace_id IN (${homeWsPh})) GROUP BY day`).bind(googleUser?.id || '', ...homeWs).all().catch(() => ({ results: [] }));
           const actMap = Object.fromEntries(actRows.map((r) => [r.day, r.n]));
           const activity = [];
@@ -903,8 +913,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
             const day = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10);
             activity.push({ day, count: actMap[day] || 0 });
           }
-          return new Response(dashboardHomeHtml({ user: googleUser, destinations, counts, posts, activity, ok: url.searchParams.get('ok') ? 'Konten terjadwal.' : '' }),
-            { headers: { 'content-type': 'text/html; charset=utf-8' } });
+          return dashboardPage(env, request, url, { ...model, activity }, csrfGuard);
         }
         if (path === '/demo' && method === 'GET') {
           const row = await env.DB.prepare("SELECT access_token FROM connections WHERE id = ?").bind(sess).first().catch(() => null);

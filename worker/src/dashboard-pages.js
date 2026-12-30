@@ -1,0 +1,65 @@
+import { listIdeas, createIdea, createIdeaColumn, moveIdea } from './ideas.js';
+import { calendarPosts, importPostsCsv } from './calendar.js';
+import { listLinks, createLink, linkStats } from './links.js';
+import { listAutomations, createAutomation, updateAutomation } from './automations.js';
+import { dashboardHomeHtml } from './dashboard-home.js';
+
+export const pages = new Map([
+  ['/dashboard','overview'], ['/dashboard/compose','compose'], ['/dashboard/queue','queue'],
+  ['/dashboard/calendar','calendar'], ['/dashboard/ideas','ideas'], ['/dashboard/links','links'],
+  ['/dashboard/inbox','inbox'], ['/dashboard/stats','stats']
+]);
+
+// HTML form bindings only. Ownership and validation stay in the domain modules.
+export async function dashboardPage(env, request, url, model, csrfGuard) {
+  const page = pages.get(url.pathname);
+  const uid = model.user.id;
+  const q = url.searchParams;
+  const ws = q.get('workspace_id') || undefined;
+  const data = { ...model, page, ok: q.has('ok'), month: q.get('month') };
+  let status = 200;
+  try {
+    if (request.method === 'POST') {
+      if (!await csrfGuard(env, request, url)) return new Response('Permintaan ditolak.', {status:403});
+      const form = await request.formData();
+      const field = key => String(form.get(key) || '');
+      const scope = { workspace_id: field('workspace_id') || undefined };
+      const id = field('id');
+      switch (page + '/' + field('action')) {
+        case 'ideas/column': await createIdeaColumn(env, uid, {...scope,name:field('name')}); break;
+        case 'ideas/add': await createIdea(env, uid, {...scope,text:field('text'),column_id:field('column_id')}); break;
+        case 'ideas/move': await moveIdea(env, uid, id, {...scope,column_id:field('column_id')}); break;
+        case 'links/create': await createLink(env, uid, {...scope,url:field('url'),slug:field('slug')}, url.origin); break;
+        case 'inbox/create': await createAutomation(env, uid, {...scope,platform:field('platform'),keyword:field('keyword'),reply:field('reply')}); break;
+        case 'inbox/toggle': await updateAutomation(env, uid, id, {...scope,enabled:field('enabled') === '1'}); break;
+        case 'calendar/import': {
+          const file = form.get('csv');
+          if (!file?.size || !file.text) return new Response('Pilih berkas CSV.', {status:400});
+          const result = await importPostsCsv(env, uid, {csv:await file.text(),workspace_id:ws});
+          url.searchParams.set('created',result.created);
+          url.searchParams.set('failed',result.failed);
+          url.searchParams.set('rows',result.rows.filter(r=>r.status==='failed').slice(0,20).map(r=>r.row).join(','));
+          break;
+        }
+        default: return new Response('Aksi tidak tersedia.', {status:405});
+      }
+      url.searchParams.set('ok','1');
+      return Response.redirect(url.href,303);
+    }
+    if (page === 'ideas') data.board = await listIdeas(env,uid,ws);
+    if (page === 'links') {
+      data.links = await listLinks(env,uid,ws,url.origin);
+      if (q.get('link')) data.detail = await linkStats(env,uid,q.get('link'),{workspace_id:ws,origin:url.origin,days:30});
+    }
+    if (page === 'inbox') data.rules = await listAutomations(env,uid,ws);
+    if (page === 'calendar') {
+      if (!/^\d{4}-(0[1-9]|1[012])$/.test(data.month)) data.month = new Date(Date.now()+7*3600000).toISOString().slice(0,7);
+      data.calendar = await calendarPosts(env,{ownerUserId:uid,workspace_id:ws,date:data.month+'-01',view:'month'});
+      if (q.has('created')) data.report = {created:Number(q.get('created')),failed:Number(q.get('failed')),rows:q.get('rows')};
+    }
+  } catch (err) {
+    status = err.status >= 400 && err.status < 500 ? err.status : 500;
+    data.error = status === 500 ? 'Permintaan gagal. Muat ulang halaman dan coba lagi.' : err.message;
+  }
+  return new Response(dashboardHomeHtml(data),{status,headers:{'content-type':'text/html; charset=utf-8','cache-control':'private, no-store'}});
+}

@@ -1,261 +1,89 @@
-// Server-rendered dashboard. Keep the session, D1 queries and scheduling in index.js.
-import { userProfileHtml } from './google-auth.js';
-import { appFrame, shellStyles } from './shell.js';
-import { dashboardClient } from './dashboard-client.js';
-import { icon, platformIcon } from './dashboard-icons.js';
+import { shellPage } from './shell.js';
+import { escapeUI as esc } from './ui-system.js';
+import { pageStyles } from './dashboard-page-styles.js';
 
-const esc = value => String(value ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
-const platforms = new Map([
-  ['facebook', ['Facebook Fanspage', '/auth/meta/start']],
-  ['instagram', ['Instagram', '/auth/meta/start']],
-  ['threads', ['Threads', '/auth/threads/start']],
-  ['tiktok', ['TikTok', '/auth/tiktok/start']],
-  ['youtube', ['YouTube', '/auth/youtube/start']], ['linkedin', ['LinkedIn', '/auth/linkedin/start']], ['x', ['X']],
-  ['telegram', ['Telegram']], ['discord', ['Discord']], ['pinterest', ['Pinterest']],
-]);
-const statusLabels = new Map([
-  ['scheduled', ['Terjadwal', 0]], ['published', ['Terbit', 1]],
-  ['draft', ['Draf', 2]], ['failed', ['Gagal', 3]],
-  ['partially_published', ['Terbit sebagian', 2]], ['action_required', ['Perlu tindakan', 2]],
-  ['action_needed', ['Perlu tindakan', 2]], ['cancelled', ['Dibatalkan', 4]],
-  ['expired', ['Kedaluwarsa', 4]], ['sending', ['Mengirim', 0]],
-  ['unknown', ['Belum pasti', 4]], ['needs_reauth', ['Perlu login', 3]],
-]);
-const label = key => platforms.get(key)?.[0] || key || 'Akun';
-const account = d => d.name || d.username || label(d.platform);
-const wib = value => {
-  if (!value || !Number.isFinite(Date.parse(value))) return '';
-  return new Date(Date.parse(value) + 7 * 3600000).toISOString().slice(0, 16);
-};
-function ids(value) {
-  try {
-    const items = Array.isArray(value) ? value : JSON.parse(value);
-    return Array.isArray(items) ? items : [];
-  } catch { return []; }
-}
-function publicMedia(value) {
-  try {
-    const url = new URL(value);
-    return url.protocol === 'https:' && !url.username && !url.password ? url.href : '';
-  } catch { return ''; }
+const titles = {overview:'Dasbor',compose:'Buat post',queue:'Antrean',calendar:'Kalender',ideas:'Papan ide',links:'Tautan',inbox:'Kotak masuk',stats:'Statistik'};
+const statuses = {scheduled:'Terjadwal',published:'Tayang',draft:'Draf',failed:'Gagal',publishing:'Diproses'};
+const card = (title,body) => `<section class="db-card"><h2>${title}</h2>${body}</section>`;
+const action = (url,label) => `<a class="db-action" href="${esc(url)}">${label}</a>`;
+const empty = label => `<p class="db-muted">${label}</p>`;
+const hidden = (key,value) => `<input type="hidden" name="${key}" value="${esc(value || '')}">`;
+const field = (name,label,type='text',attrs='required') => `<label>${label}<input name="${name}" type="${type}" ${attrs}></label>`;
+const form = (key,body,label,ws,id) => `<form method="post" class="db-row">${hidden('action',key)}${hidden('workspace_id',ws)}${hidden('id',id)}${body}<button>${label}</button></form>`;
+const time = value => value ? new Date(value).toLocaleString('id-ID',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Jakarta'}) : '—';
+const table = (heads,rows) => `<div class="db-scroll" tabindex="0" role="region" aria-label="Tabel ${heads[0]}"><table><thead><tr>${heads.map(h=>`<th scope="col">${h}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(v=>`<td>${v}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+
+function overview({counts,destinations}) {
+  return `<div class="db-grid">${['scheduled','published','draft','failed'].map(k=>card(statuses[k],`<strong>${counts[k]}</strong>`)).join('')}</div>
+    ${card('Ringkasan',`<p>${counts.total} post · ${destinations.length} akun sosial</p><div class="db-row">${action('/dashboard/queue','Lihat antrean')}${action('/dashboard/accounts','Kelola akun sosial')}</div>`)}`;
 }
 
-function summary(posts, counts, today) {
-  // Each line tracks creation dates in the visible sample, never invented trends.
-  const days = Array.from({ length: 7 }, (_, i) =>
-    new Date(Date.parse(today) - (6 - i) * 86400000).toISOString().slice(0, 10));
-  return ['scheduled','published','draft','failed'].map((status, i) => {
-    const values = days.map(day => posts.filter(p => p.status === status && wib(p.created_at).startsWith(day)).length);
-    const peak = Math.max(1, ...values);
-    const line = values.map((v, j) => (j ? 'L' : 'M') + (j * 20) + ' ' + (36 - 30 * v / peak)).join(' ');
-    const color = ['#526fee','#15aa7e','#ed9d25','#eb526e'][i];
-    return `<a class="stat" href="#post-terakhir" data-filter="${status}" style="--accent:${color};--tint:${color}18">
-      <span class="row"><span class="stamp">${icon(['clock','check','edit','alert'][i])}</span>${statusLabels.get(status)[0]}</span>
-      <strong>${Number(counts[status]) || 0}</strong>
-      <svg class="spark" viewBox="0 0 120 44" preserveAspectRatio="none" aria-hidden="true">
-        <title>Post terbaru yang dibuat 7 hari terakhir (WIB) · ${values.join(', ')}</title>
-        <defs><linearGradient id="g${i}" x2="0" y2="1"><stop stop-color="${color}" stop-opacity=".22"/><stop offset="1" stop-color="${color}" stop-opacity=".01"/></linearGradient></defs>
-        <path fill="url(#g${i})" d="${line} V44 H0Z"/><path d="${line}" stroke="${color}" stroke-width="2" fill="none"/>
-      </svg></a>`;
+function compose({destinations}) {
+  if (!destinations.length) return card('Akun tujuan',empty('Hubungkan akun sosial untuk mulai menjadwalkan konten.')+action('/dashboard/accounts','Hubungkan akun'));
+  return `<form class="db-card" method="post" action="/dashboard/schedule">
+    <label>Akun tujuan<select required name="destination_id"><option value="">Pilih akun</option>${destinations.map(d=>`<option value="${esc(d.id)}">${esc(d.name||d.username||d.id)} · ${esc(d.platform)}</option>`).join('')}</select></label>
+    <label>Caption<textarea required name="caption" rows="7" maxlength="2200"></textarea></label>
+    ${field('media_url','URL media (opsional)','url','placeholder="https://"')}
+    ${field('scheduled_at','Jadwal tayang (WIB) · Kosongkan untuk tayang sekarang','datetime-local','step="60"')}
+    <div><button>Jadwalkan</button></div></form>`;
+}
+
+function queue({posts,number,pages,counts}) {
+  return card('Semua post · '+counts.total,posts.length ? table(['Konten','Jadwal (WIB)','Status'],posts.map(p=>[esc(p.text||'—'),time(p.scheduled_at),esc(statuses[p.status]||p.status)]))+
+    `<nav class="db-row" aria-label="Halaman antrean">${number>1?action('?page='+(number-1),'Sebelumnya'):''}<span>Halaman ${number} dari ${pages}</span>${number<pages?action('?page='+(number+1),'Berikutnya'):''}</nav>` : empty('Belum ada post.')+action('/dashboard/compose','Buat post'));
+}
+
+function ideas({board}) {
+  const {columns,workspace_id:ws} = board;
+  const picker = current => `<label>Kolom<select name="column_id" required>${columns.map(c=>`<option value="${esc(c.id)}" ${current===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label>`;
+  return card('Kelola papan',form('column',field('name','Nama kolom'),'Tambah kolom',ws)+(columns.length?form('add',field('text','Ide baru')+picker(),'Tambah ide',ws):''))+
+    `<div class="db-board">${columns.map(c=>card(esc(c.name)+' · '+c.ideas.length,c.ideas.map(i=>`<article><p>${esc(i.text)}</p>${columns.length>1?form('move',picker(c.id),'Pindahkan',ws,i.id):''}</article>`).join('')||empty('Belum ada ide.'))).join('')}</div>`;
+}
+
+function series(rows,key,label) {
+  const max = Math.max(1,...rows.map(r=>r[key]));
+  return `<div class="db-series">${rows.map(r=>`<div><span>${esc(r.day)}</span><meter aria-label="${label} ${esc(r.day)}" min="0" max="${max}" value="${Number(r[key])}"></meter><b>${Number(r[key])}</b></div>`).join('')}</div>`;
+}
+
+function links({links,detail}) {
+  const ws = links.workspace_id;
+  return card('Buat tautan singkat',form('create',field('url','URL tujuan','url')+field('slug','Slug (opsional)','text',''),'Buat tautan',ws))+
+    (detail?card(esc(detail.link.short_url),`<p>${detail.total_clicks} klik keseluruhan · Grafik 30 hari terakhir</p>${series(detail.daily,'clicks','Klik')}`):'')+
+    card('Daftar tautan',links.data.length?table(['Tautan','Tujuan','Klik','Rincian'],links.data.map(l=>[action(l.short_url,esc(l.short_url)),esc(l.url),Number(l.clicks||0),action('?workspace_id='+encodeURIComponent(ws)+'&link='+encodeURIComponent(l.id),'Statistik')])):empty('Belum ada tautan.'));
+}
+
+function inbox({rules}) {
+  const ws = rules.workspace_id;
+  return card('Automasi komentar',empty('Kirim pesan otomatis saat komentar memuat kata kunci.')+
+    form('create',`<label>Platform<select name="platform"><option value="instagram">Instagram</option><option value="facebook">Facebook</option></select></label>${field('keyword','Kata kunci')}<label>Pesan balasan<textarea required name="reply" rows="2"></textarea></label>`,'Aktifkan',ws))+
+    card('Daftar automasi',rules.data.length?table(['Platform','Kata kunci','Balasan','Status','Aksi'],rules.data.map(a=>[esc(a.platform),esc(a.keyword),esc(a.reply),a.enabled?'Aktif':'Nonaktif',form('toggle',hidden('enabled',a.enabled?'0':'1'),a.enabled?'Nonaktifkan':'Aktifkan',ws,a.id)])):empty('Belum ada automasi.'));
+}
+
+function calendar({month,calendar,destinations,report}) {
+  const first = new Date(month+'-01T00:00:00Z');
+  const offset = n => new Date(Date.UTC(first.getUTCFullYear(),first.getUTCMonth()+n,1)).toISOString().slice(0,7);
+  const length = new Date(Date.parse(offset(1)+'-01')-86400000).getUTCDate();
+  const title = first.toLocaleDateString('id-ID',{month:'long',year:'numeric',timeZone:'UTC'});
+  const cells = Array.from({length},(_,i)=>{
+    const day = month+'-'+String(i+1).padStart(2,'0');
+    const events = calendar.days[day] || [];
+    return `<div class="db-day" ${i===0?'style="grid-column-start:'+((first.getUTCDay()+6)%7+1)+'"':''}><b>${i+1}</b>${events.map(e=>`<article><small>${time(e.scheduled_at||e.created_at)} · ${esc(statuses[e.status]||e.status)}</small><p>${esc(e.text)}</p></article>`).join('')}</div>`;
   }).join('');
+  return card(title,`<div class="db-row">${action('?month='+offset(-1),'Bulan lalu')}${action('?month='+offset(1),'Bulan depan')}<span>${calendar.total} post · WIB</span></div>
+    <div class="db-scroll" tabindex="0" role="region" aria-label="Kalender bulanan"><div class="db-month">${['Sen','Sel','Rab','Kam','Jum','Sab','Min'].map(d=>'<b>'+d+'</b>').join('')}${cells}</div></div>`)+
+    card('Impor CSV',`${report?`<p role="status">${report.created} berhasil, ${report.failed} gagal. ${report.rows?'Periksa baris '+esc(report.rows):''}</p>`:''}
+    <p>Header CSV <code>text,scheduled_at,destination_ids,media_url</code>. URL media opsional. Pisahkan ID tujuan dengan titik koma.</p>
+    <details><summary>ID akun tujuan</summary>${destinations.map(d=>`<p>${esc(d.name||d.username)} · ${esc(d.platform)} · <code>${esc(d.id)}</code></p>`).join('')||empty('Belum ada akun.')}</details>
+    <form class="db-row" method="post" enctype="multipart/form-data">${hidden('action','import')}${field('csv','Berkas CSV','file','accept=".csv,text/csv" required')}<button>Impor jadwal</button></form>`);
 }
 
-function postRow(p, byId) {
-  const targets = ids(p.destination_ids).map(id => byId.get(id)).filter(Boolean);
-  const names = targets.map(d => label(d.platform) + ' · ' + account(d)).join(', ') || 'Tujuan tidak tersedia';
-  const keys = [...new Set(targets.map(d => d.platform))];
-  const title = String(p.text || '').trim() || 'Konten tanpa teks';
-  const [state, tone] = statusLabels.get(p.status) || [p.status || 'Tanpa status', 4];
-  const when = wib(p.scheduled_at);
-  const date = when ? new Date(when.slice(0, 10) + 'T12:00:00Z').toLocaleDateString('id-ID', {
-    day:'numeric', month:'short', year:'numeric', timeZone:'Asia/Jakarta',
-  }) : '';
-  const media = publicMedia(p.media_url);
-  const photo = media && !/\.(mp4|webm|mov)(\?|$)/i.test(media);
-  return `<tr data-status="${esc(p.status)}" data-day="${when.slice(0,10)}" data-platform="${esc(keys.join(' '))}">
-    <td><div class="row">
-      <span class="thumb">${icon(photo ? 'photo' : 'feed')}${photo ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(media)}" alt="">` : ''}</span>
-      <div class="grow"><button class="plain title" type="button" data-detail>${esc(title)}</button>
-        <div class="network">${keys.slice(0,3).map(platformIcon).join('')}<span class="cut">${esc(keys.length ? label(keys[0]) + (targets.length > 1 ? ' +' + (targets.length - 1) : '') : names)}</span></div>
-      </div></div>
-      <template><div class="stack">
-        <b>${esc(names)}</b><p class="caption">${esc(title)}</p>
-        <p>${esc(state)} · ${when ? date + ' ' + when.slice(11) + ' WIB' : 'Tanpa jadwal'}</p>
-        ${media ? `<a class="rose" href="${esc(media)}" target="_blank" rel="noopener noreferrer">Buka media</a>` : ''}
-        ${p.status === 'failed' ? '<p class="note">Periksa koneksi akun dan status pengiriman sebelum membuat post baru.</p>' : ''}
-      </div></template>
-    </td>
-    <td>${when ? `${date} <div class="meta">${when.slice(11).replace(':','.')}</div>` : '—'}</td>
-    <td><span class="tag s${tone}">${esc(state)}</span></td>
-    <td><button data-detail class="ico" aria-label="Detail konten ${esc(title.slice(0,56))}">${icon('more')}</button></td>
-  </tr>`;
+const panels = {overview,compose,queue,ideas,calendar,links,inbox,
+  stats: ({activity}) => card('Post dibuat dalam 30 hari terakhir',series(activity,'count','Post'))};
+
+export function dashboardHomeHtml(model) {
+  const {user,page,error,ok} = model;
+  const notice = error ? `<p role="alert">${esc(error)}</p>${action('/dashboard/'+page,'Kembali')}` :
+    ok && page !== 'calendar' ? `<p role="status">${page==='overview'?'Konten terjadwal.':'Perubahan tersimpan.'}</p>` : '';
+  return shellPage({title:titles[page],active:'main-'+page,user,pageStyles,
+    body:`<div class="db">${notice}${error?'':panels[page](model)}</div>`});
 }
-
-function accounts(destinations, detailed = false) {
-  const keys = new Set([...destinations.map(d => d.platform), ...platforms.keys()]);
-  return [...keys].slice(0, detailed ? keys.size : Math.max(4, new Set(destinations.map(d => d.platform)).size)).map(key => {
-    const selected = destinations.filter(d => d.platform === key);
-    const url = platforms.get(key)?.[1];
-    const names = selected.map(d => esc(account(d))).join(', ');
-    return `<div class="between wrap">
-      <div class="row">${platformIcon(key)}<div>${esc(label(key))}${detailed && names ? `<div class="meta">${names}</div>` : ''}</div></div>
-      <div class="row wrap">
-        ${selected.length ? '<span class="tag s1">Terhubung</span>' : ''}
-        ${url && (detailed || !selected.length)
-          ? `<a class="plain rose" href="${url}">${selected.length ? 'Hubungkan lagi' : 'Hubungkan'}</a>`
-          : !selected.length ? '<span class="meta">Belum tersedia</span>' : ''}
-      </div></div>`;
-  }).join('');
-}
-
-function composer(destinations) {
-  const options = destinations.map(d => `<option value="${esc(d.id)}">${esc(label(d.platform))} · ${esc(account(d))}</option>`).join('');
-  return `<section id="buat-post" class="box pad stack panel">
-    <h2>Buat post</h2>
-    ${options ? `<form method="post" action="/dashboard/schedule" class="stack" id="schedule">
-      <div class="formgrid">
-        <div class="stack">
-          <label class="field">Akun tujuan<select id="f-tujuan" name="destination_id" required>${options}</select></label>
-          <label class="field">Caption<textarea id="f-caption" name="caption" rows="6" placeholder="Tulis caption kontenmu…" maxlength="2200" required></textarea></label>
-          <small id="length">0 / 2200 karakter</small>
-          <label class="field">URL media publik (opsional)<input type="url" id="f-media" name="media_url" placeholder="https://…" pattern="https?://.+" title="Gunakan URL HTTP atau HTTPS"></label>
-          <label class="field">Jadwal tayang (WIB)<input type="datetime-local" id="f-jadwal" name="scheduled_at" step="60"></label>
-          <small>Kosongkan jadwal untuk masuk antrean secepatnya.</small>
-        </div>
-        <div class="preview stack"><h3>Pratinjau</h3><div class="box">
-          <div class="pad" id="preview-account"></div>
-          <img id="preview-image" hidden alt="Pratinjau media" referrerpolicy="no-referrer">
-          <p class="pad caption" id="preview-caption"></p></div>
-          <small id="preview-note"></small><span id="preview-date"></span>
-        </div>
-      </div>
-      <div class="actions"><button type="button" data-dismiss>Tutup</button>
-        <button type="submit" class="primary" id="send">${icon('calendar')}<span>Jadwalkan</span></button></div>
-    </form>` : '<p>Hubungkan akun tujuan sebelum membuat post.</p><a class="primary" href="#akun">Hubungkan akun</a>'}
-    </section>`;
-}
-
-
-function panels({ destinations, posts, user, counts, activity }) {
-  const max = Math.max(1, ...activity.map(a => a.count));
-  const bars = activity.map(a => `<i title="${esc(a.day)} · ${Number(a.count)} post" style="height:${100 * a.count / max}%"></i>`).join('');
-  const steps = [
-    [destinations.length, '#akun', 'Hubungkan akun platform'],
-    [counts.total, '#buat-post', 'Jadwalkan post pertama'],
-    [counts.apiKeys, '/dashboard/mcp', 'Hubungkan AI lewat MCP'],
-  ];
-  const media = [...new Set(posts.map(p => publicMedia(p.media_url)).filter(Boolean))];
-  const links = [...new Set(posts.flatMap(p => String(p.text || '').match(/https:\/\/[^\s<>"]+/gi) || [])
-    .map(publicMedia).filter(Boolean))];
-  return `<div id="panels">
-    ${composer(destinations)}
-    <section id="akun" class="box channels panel">
-      <div class="between"><h2>Koneksi akun</h2><a class="plain rose" href="/dashboard/accounts">Kelola akun</a></div>
-      ${accounts(destinations, true)}
-    </section>
-    <section id="profil" class="box pad panel"><h2>Profil</h2>${userProfileHtml(user)}
-      <a href="/dashboard/settings">Profil & preferensi</a> · <a href="/dashboard/billing">Langganan</a>
-    </section>
-    <section id="panduan" class="box pad stack panel">
-      <h2>Mulai di BeresKonten · ${steps.filter(s => s[0]).length}/3</h2>
-      ${steps.map(([done, href, text]) => `<a href="${href}">${done ? '✓' : '○'} ${text}</a>`).join('')}
-      <h3>Panduan & akses</h3>
-      <a href="/docs/api-reference">Panduan API</a><a href="/dashboard/api-key">API key</a>
-      <a href="/dashboard/affiliate">Ajak & dapatkan</a><a href="/dashboard/integrations">Integrasi</a>
-      <a href="/dashboard/accounts">Komentar, pesan masuk & otomasi</a>
-      <a href="/dashboard/members">Anggota</a><a href="/dashboard/billing">Paket & tagihan</a>
-    </section>
-    <section id="aktivitas" class="box pad stack panel"><h2>Aktivitas 30 hari terakhir</h2>
-      <div class="bars" role="img" aria-label="Jumlah post dibuat per hari (UTC)">${bars}</div>
-      <p>${activity.reduce((sum, a) => sum + Number(a.count), 0)} post dibuat dalam 30 hari terakhir (UTC).</p>
-    </section>
-    <section id="ide" class="box pad stack panel"><h2>Papan ide</h2>
-      <p>Gunakan draf terbaru sebagai bahan untuk post baru. Draf asli tetap tersimpan.</p>
-      ${posts.filter(p => p.status === 'draft').map(p => `<button class="reuse" data-caption>${esc(p.text)}</button>`).join('') || '<p class="muted">Belum ada draf di antrean terbaru.</p>'}
-      <a href="/docs/ide">Panduan ide konten</a>
-    </section>
-    <section id="media" class="box pad stack panel"><h2>Pustaka media</h2>
-      <p>Pilih URL media dari post terbaru untuk digunakan kembali.</p>
-      ${media.map(url => `<button class="reuse" data-media>${esc(url)}</button>`).join('') || '<p class="muted">Belum ada media HTTPS di antrean terbaru.</p>'}
-      <a href="/docs/media">Panduan media</a>
-    </section>
-    <section id="tautan" class="box pad stack panel"><h2>Tautan singkat</h2>
-      <p>Tautan HTTPS dari caption terbaru</p>
-      ${links.map(url => `<a href="${esc(url)}" rel="noopener noreferrer" target="_blank">${esc(url)}</a>`).join('') || '<p class="muted">Tidak ada tautan di caption terbaru.</p>'}
-      <a href="/docs/link">Panduan tautan singkat</a>
-    </section>
-  </div>`;
-}
-
-export function dashboardHomeHtml({ user, destinations = [], counts = {}, posts = [], activity = [], ok = '' }) {
-  const now = new Date();
-  const today = wib(now).slice(0,10);
-  const localDate = now.toLocaleDateString('id-ID', { weekday:'long', day:'numeric', month:'short', year:'numeric', timeZone:'Asia/Jakarta' });
-  const byId = new Map(destinations.map(d => [d.id, d]));
-  const statusOptions = [...new Set([...Array.from(statusLabels.keys()).slice(0,4), ...posts.map(p => p.status)])];
-  const scope = counts.total > posts.length ? `Filter dan kalender mencakup ${posts.length} post terbaru dari ${Number(counts.total)} post.` : '';
-  return `<!doctype html>
-<html lang="id"><head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Dasbor · BeresKonten</title><link rel="icon" href="/favicon.ico">
-  <link rel="apple-touch-icon" href="/bereskonten-app.png">
-  <style>${shellStyles}</style>
-</head><body id="dasbor" data-today="${today}">
-${appFrame({ user, total: destinations.length, counts })}
-  <div id="view">
-    <div class="heading between">
-      <div><h1>Dasbor</h1><p>Konten tayang, urusan beres.</p></div>
-      <a class="date-link with" href="#kalender">${icon('calendar')}${esc(localDate)}${icon('down')}</a>
-    </div>
-    ${ok ? `<p class="notice" role="status">${esc(ok)}</p>` : ''}
-    <section class="stats" aria-label="Semua post menurut status">${summary(posts, counts, today)}</section>
-    <div class="cols">
-      <section id="post-terakhir" class="box">
-        <div class="boxt between">
-          <h2>Antrean konten</h2>
-          <button id="filter-toggle" class="tiny" aria-controls="filters" aria-expanded="false">${icon('filter')}Filter</button>
-        </div>
-        ${scope ? `<p class="scope meta">${scope}</p>` : ''}
-        <div id="filters" class="row wrap" hidden>
-          <input id="query" type="search" placeholder="Cari konten…" aria-label="Cari konten">
-          <select id="status" aria-label="Filter status"><option value="">Semua status</option>
-            ${statusOptions.map(s => `<option value="${esc(s)}">${esc(statusLabels.get(s)?.[0] || s)}</option>`).join('')}
-          </select>
-          <select id="platform" aria-label="Filter platform"><option value="">Semua platform</option>
-            ${[...new Set(destinations.map(d => d.platform))].map(k => `<option value="${esc(k)}">${esc(label(k))}</option>`).join('')}
-          </select>
-          <input type="date" aria-label="Tanggal tayang WIB" id="day">
-          <button class="plain rose" id="reset">Reset</button>
-        </div>
-        <div class="tablewrap" tabindex="0" role="region" aria-label="Antrean konten, gulir untuk melihat semua kolom">
-          <table aria-label="Antrean konten"><thead><tr><th scope="col">Konten</th><th scope="col">Jadwal (WIB)</th><th scope="col">Status</th><th aria-label="Aksi"></th></tr></thead>
-          <tbody>${posts.map(p => postRow(p, byId)).join('')}</tbody></table>
-          <div class="empty" id="empty" ${posts.length ? 'hidden' : ''}>${posts.length ? 'Tidak ada post yang cocok di antrean terbaru.' : 'Belum ada post.'}
-            <a class="plain rose" href="${destinations.length ? '#buat-post' : '#akun'}">${destinations.length ? 'Buat post' : 'Hubungkan akun'}</a></div>
-        </div>
-        <div class="between paging"><span class="meta" id="range" role="status"></span><div class="row" id="pages"></div></div>
-      </section>
-      <div class="stack rail">
-        <section id="kalender" class="box cal">
-          <div class="between"><h2 id="month" aria-live="polite">Kalender</h2><div class="row">
-            <button class="ico" id="prev" aria-label="Bulan sebelumnya">${icon('left')}</button>
-            <button class="ico" id="next" aria-label="Bulan berikutnya">${icon('right')}</button>
-          </div></div>
-          <div class="week" id="week"></div>
-          <div class="between calfooter"><button id="today" class="plain">Hari ini</button>
-            <button id="all-days" class="plain rose">Semua tanggal</button></div>
-        </section>
-        <section class="box channels"><div class="between"><h2>Koneksi akun</h2><a href="#akun" class="plain rose">Kelola</a></div>
-          ${accounts(destinations)}
-        </section>
-      </div>
-    </div>
-    ${panels({ destinations, posts, counts, user, activity })}
-  </div>
-</main>
-<a href="#buat-post" class="primary float">${icon('plus')}Buat post</a>
-<dialog id="popup" aria-label="Detail"><button id="close" class="ico" aria-label="Tutup">${icon('x')}</button><div id="content"></div></dialog>
-<script>${dashboardClient}</script>
-</body></html>`;
-}
-
