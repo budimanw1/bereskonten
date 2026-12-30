@@ -1,3 +1,4 @@
+import { dashboardType } from './dashboard-type.js';
 // Dashboard and settings share a shell and drawer, with separate navigation.
 import { A11Y_CSS } from './a11y-css.js';
 import { dashboardStyles } from './dashboard-styles.js';
@@ -83,7 +84,7 @@ function sidebar(total, active, user) {
   </aside>`;
 }
 
-export const shellStyles = `
+const shellBase = `
 ${A11Y_CSS}
 ${dashboardStyles}
 /* Keep the brand, primary action and close button outside the scroll area. */
@@ -103,11 +104,11 @@ ${dashboardStyles}
 #side .back-dashboard{
   flex:none;gap:.5rem;min-height:44px;padding:.65rem .55rem;margin:3px 0 6px;
   color:#fff;background:#ffffff0d;box-shadow:inset 0 0 0 1px #ffffff38;
-  font-size:.875rem;font-weight:600;line-height:1.35;
+  font-size:var(--type-body);font-weight:600;line-height:1.35;
 }
 #side .back-dashboard:hover{background:#32456d}
-#side .settings-nav .group{font-size:.75rem;letter-spacing:.08em;margin:1.25rem .7rem .35rem}
-#side .settings-nav .nav{gap:.6rem;padding:.625rem .7rem;min-height:44px;font-size:.9rem;line-height:1.4}
+#side .settings-nav .group{font-size:var(--type-badge);letter-spacing:.08em;margin:1.25rem .7rem .35rem}
+#side .settings-nav .nav{gap:.6rem;padding:.625rem .7rem;min-height:44px;font-size:var(--type-body);line-height:1.4}
 #side .settings-nav .nav span,#side .back-dashboard span{overflow-wrap:anywhere}
 #side .settings-nav [role="group"]+[role="group"]{border-top:1px solid #ffffff26;margin-top:1rem}
 .slim #side .settings-nav [role="group"]+[role="group"]{margin-top:.55rem}
@@ -143,7 +144,7 @@ main#konten:focus{outline:0!important;box-shadow:none!important}
 #popup #close{z-index:1}
 @media(max-width:1050px){
   #nav-close{display:grid;place-items:center;position:absolute;top:1.45rem;right:.6rem;background:#32456d;color:white;border:none;padding:.4rem;min-width:36px;min-height:36px}
-  #side .brand{font-size:1.12rem}
+  #side .brand{font-size:var(--type-section)}
   #side .brand img{width:32px;height:32px}
   body.open .float{display:none}
   .float{bottom:max(.65rem,env(safe-area-inset-bottom))}
@@ -154,7 +155,7 @@ main#konten:focus{outline:0!important;box-shadow:none!important}
   header .workspace{gap:4px}
   header .workspace .coffee{display:none}
   #view .stat{padding:10px}
-  #view .stat .row{font-size:.875rem;flex-wrap:wrap}
+  #view .stat .row{font-size:var(--type-body);flex-wrap:wrap}
   #view .stamp{width:25px;height:25px}
   .channels .between,.calfooter{flex-wrap:wrap}
   #view .stat .spark{width:40%}
@@ -165,6 +166,8 @@ main#konten:focus{outline:0!important;box-shadow:none!important}
   #view .network svg:not(:first-child){display:none}
 }
 `;
+
+export const shellStyles = shellBase + dashboardType;
 
 export function appFrame({ user, total, active = 'overview', counts = {} }) {
   const home = active === 'overview';
@@ -238,15 +241,15 @@ const socialStyles = `body.social{--navy:#14213D;--mut:#4A5568;--border:#E2E6ED;
 .social .social-title,.social .plan,.social .network-label{display:flex;align-items:center;gap:12px}
 .social #toggle{display:none}
 .social #view h1,.social #view h2,.social #view h3,.social #view p{margin:0;color:inherit;letter-spacing:normal}
-.social #view h1{font-size:1.75rem}
-.social #view h2{font-size:1.125rem;margin-bottom:16px}
-.social #view h3{font-size:1rem}
-.social #view .plan{flex-wrap:wrap;gap:0 16px;color:var(--mut);font-size:.875rem}
+.social #view h1{font-size:var(--type-page)}
+.social #view h2{font-size:var(--type-section);margin-bottom:16px}
+.social #view h3{font-size:var(--type-section)}
+.social #view .plan{flex-wrap:wrap;gap:0 16px;color:var(--mut);font-size:var(--type-note)}
 .social #view a{display:inline-flex;align-items:center;color:#A3164F;font-weight:600;text-decoration:underline;text-underline-offset:3px}
 .social #view section{margin-top:32px}
 .social .surface{background:white;border:1px solid var(--border);border-radius:8px}
 .social .scroll{overflow-x:auto}
-.social #view table{display:table;min-width:744px;overflow:visible;color:var(--navy);font-size:.875rem}
+.social #view table{display:table;min-width:744px;overflow:visible;color:var(--navy);font-size:var(--type-body)}
 .social #view thead{display:table-header-group;position:static;clip-path:none;width:auto;height:auto;overflow:visible}
 .social #view tbody{display:table-row-group}
 .social #view tr{display:table-row;border:none}
@@ -254,16 +257,16 @@ const socialStyles = `body.social{--navy:#14213D;--mut:#4A5568;--border:#E2E6ED;
 .social #view th{padding-block:12px;color:var(--mut);background:#f9fafc;text-transform:none;letter-spacing:normal}
 .social #view td{border-top:1px solid var(--border)}
 .social #view :is(td,th):last-child{text-align:right}
-.social #view td small{display:block;color:var(--mut);font-size:.8125rem}
+.social #view td small{display:block;color:var(--mut);font-size:var(--type-note)}
 .social #view form{display:block;margin:0}
-.social #view td button{background:none;color:var(--mut);border:0;padding:0 4px;font-size:.875rem}
+.social #view td button{background:none;color:var(--mut);border:0;padding:0 4px;font-size:var(--type-body)}
 .social #view td button:hover{text-decoration:underline;background:#F6F7FA}
-.social .state{display:inline-block;font-size:.75rem;font-weight:600;padding:4px 8px;color:#814408;background:#fff2da;border-radius:6px}
+.social .state{display:inline-block;font-size:var(--type-badge);font-weight:600;padding:4px 8px;color:#814408;background:#fff2da;border-radius:6px}
 .social .state.active{color:#14643d;background:#e5f6ed}
 .social .platforms{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,248px),1fr));gap:16px}
 .social .platforms article{padding:20px;display:flex;flex-direction:column}
-.social #view article p,.social #view .empty p{color:var(--mut);font-size:.875rem;margin-top:8px}
-.social #view article a{justify-content:center;margin-top:20px;border:1px solid currentColor;border-radius:6px;font-size:.875rem;text-decoration:none}
+.social #view article p,.social #view .empty p{color:var(--mut);font-size:var(--type-note);margin-top:8px}
+.social #view article a{justify-content:center;margin-top:20px;border:1px solid currentColor;border-radius:6px;font-size:var(--type-body);text-decoration:none}
 .social #view article a:hover{background:#fff4f8}
 .social .empty{padding:32px;text-align:center}
 .social #view .feedback,.social #social-busy{padding:12px 16px;background:#e5f6ed;border-radius:8px;overflow-wrap:anywhere}
@@ -271,7 +274,7 @@ const socialStyles = `body.social{--navy:#14213D;--mut:#4A5568;--border:#E2E6ED;
 .social #view #social-busy{background:white;color:var(--mut)}
 @media(max-width:1050px){
  .social #side #nav-close{min-width:44px;top:14px;right:4px}
- .social #side .brand{font-size:1rem;padding:0 4px;gap:4px}
+ .social #side .brand{font-size:var(--type-section);padding:0 4px;gap:4px}
  .social #toggle{display:inline-flex;width:44px;background:white;border:1px solid var(--border);border-radius:8px;color:var(--navy)}
  .social #view{padding:24px 16px}
  .social #view .plan{margin-top:8px}
@@ -284,7 +287,7 @@ export function shellPage({ title, active, user, body }) {
   return `<!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · BeresKonten</title><link rel="icon" href="/favicon.ico">
-<style>${shellStyles}\n${accountStyles}${social ? socialStyles : ''}</style></head>
+<style>${shellBase}\n${accountStyles}${social ? socialStyles : ''}${dashboardType}</style></head>
 <body class="account-page${social ? ' social' : ''}">
 ${social ? `<a class="skip" href="#konten">Lewati ke konten utama</a>
 <button id="shade" aria-label="Tutup navigasi" hidden></button>
