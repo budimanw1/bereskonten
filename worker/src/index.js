@@ -19,6 +19,7 @@ import { listMembers, inviteMember, revokeInvite, removeMember, acceptInvite, ac
 import { listIdeas, createIdea, updateIdea, deleteIdea, moveIdea, listIdeaColumns, createIdeaColumn, updateIdeaColumn, deleteIdeaColumn, ideaToPost } from './ideas.js';
 import { calendarPosts, importPostsCsv } from './calendar.js';
 import { listLinks, createLink, updateLink, deleteLink, linkStats, handleShortLink } from './links.js';
+import { listAutomations, createAutomation, updateAutomation, deleteAutomation, processComment, recordInboxEvent, verifyMetaSignature } from './automations.js';
 import { CONNECT_PLATFORMS, createConnectLink, listConnectLinks, revokeConnectLink, resolveConnectToken, startConnectAttempt, connectContext, completeConnectAttempt, failConnectAttempt, connectPage, CONNECT_COOKIE_CLEAR, ensureConnectLinkSchema } from './connect-links.js';
 const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'facebook', 'x', 'pinterest', 'linkedin', 'discord'];
 const MAX_RETRIES = 3;
@@ -530,6 +531,17 @@ async function schedulePost(env, post, scheduledAt) {
   return env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(post.id).first();
 }
 
+// DM balasan privat ke pengomentar (jalur resmi Meta untuk keyword -> DM).
+async function sendCommentDm(env, rule, comment, text) {
+  if (comment.platform === 'instagram') {
+    const { igId, token } = await instagramContext(env, comment.destination_id || rule.destination_id);
+    return graphCall(`https://graph.facebook.com/v21.0/${igId}/messages`, token,
+      { recipient: { comment_id: comment.id }, message: { text } });
+  }
+  const { token } = await facebookContext(env, comment.destination_id || rule.destination_id);
+  return graphCall(`https://graph.facebook.com/v21.0/${comment.id}/private_replies`, token, { message: text });
+}
+
 async function handleRequest(request, env) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/$/, '') || '/';
@@ -881,9 +893,12 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           { name: 'calendar_posts', description: 'Postingan rentang kalender bulan/minggu', inputSchema: { type: 'object', properties: { view: { type: 'string' }, date: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, timezone: { type: 'string' } } } },
           { name: 'import_posts_csv', description: 'Impor postingan terjadwal dari CSV (header text,scheduled_at,destination_ids,media_url opsional; destination_ids dipisah titik koma)', inputSchema: { type: 'object', properties: { csv: { type: 'string' }, workspace_id: { type: 'string' } }, required: ['csv'] } },
           { name: 'list_media', description: 'Daftar media', inputSchema: { type: 'object', properties: {} } },
-          { name: 'list_inbox', description: 'Daftar percakapan inbox DM Fanspage', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, limit: { type: 'number' } } } },
-          { name: 'list_automations', description: 'Daftar otomasi', inputSchema: { type: 'object', properties: {} } },
-          { name: 'create_automation', description: 'Buat otomasi kata kunci', inputSchema: { type: 'object', properties: { keyword: { type: 'string' }, reply: { type: 'string' } }, required: ['keyword','reply'] } },
+          { name: 'list_inbox', description: 'Daftar percakapan inbox DM Facebook/Instagram', inputSchema: { type: 'object', properties: { platform: { type: 'string' }, destination_id: { type: 'string' }, limit: { type: 'number' } } } },
+          { name: 'list_automations', description: 'Daftar otomatisasi kata kunci komentar workspace', inputSchema: { type: 'object', properties: { workspace_id: { type: 'string' } } } },
+          { name: 'create_automation', description: 'Buat otomatisasi: komentar berisi kata kunci dibalas DM berisi tautan', inputSchema: { type: 'object', properties: { keyword: { type: 'string' }, dm_text: { type: 'string' }, reply: { type: 'string' }, link_url: { type: 'string' }, platform: { type: 'string' }, destination_id: { type: 'string' }, post_id: { type: 'string' }, match_type: { type: 'string' }, workspace_id: { type: 'string' } }, required: ['keyword'] } },
+          { name: 'update_automation', description: 'Edit otomatisasi kata kunci', inputSchema: { type: 'object', properties: { id: { type: 'string' }, keyword: { type: 'string' }, dm_text: { type: 'string' }, reply: { type: 'string' }, link_url: { type: 'string' }, platform: { type: 'string' }, destination_id: { type: 'string' }, post_id: { type: 'string' }, match_type: { type: 'string' }, enabled: { type: 'boolean' }, workspace_id: { type: 'string' } }, required: ['id'] } },
+          { name: 'delete_automation', description: 'Hapus otomatisasi kata kunci', inputSchema: { type: 'object', properties: { id: { type: 'string' }, workspace_id: { type: 'string' } }, required: ['id'] } },
+          { name: 'run_automations', description: 'Periksa komentar terbaru dan jalankan otomatisasi kata kunci', inputSchema: { type: 'object', properties: { platform: { type: 'string' }, destination_id: { type: 'string' }, limit: { type: 'number' } } } },
           { name: 'list_feed', description: 'Feed Threads', inputSchema: { type: 'object', properties: {} } },
           { name: 'list_mentions', description: 'Daftar mention', inputSchema: { type: 'object', properties: {} } },
           { name: 'list_workspaces', description: 'Daftar workspace milik pemilik API key', inputSchema: { type: 'object', properties: {} } },
@@ -905,7 +920,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           { name: 'best_times', description: 'Jam terbaik posting', inputSchema: { type: 'object', properties: {} } },
           { name: 'upload_media_url', description: 'Tambah media dari URL', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
           { name: 'reply_comment', description: 'Balas komentar; platform facebook/instagram/threads', inputSchema: { type: 'object', properties: { platform: { type: 'string' }, id: { type: 'string' }, comment_id: { type: 'string' }, post_id: { type: 'string' }, text: { type: 'string' }, destination_id: { type: 'string' } }, required: ['text'] } },
-          { name: 'send_dm', description: 'Kirim DM Fanspage ke PSID', inputSchema: { type: 'object', properties: { recipient_id: { type: 'string' }, conversation_id: { type: 'string' }, destination_id: { type: 'string' }, text: { type: 'string' } }, required: ['text'] } },
+          { name: 'send_dm', description: 'Kirim DM Facebook/Instagram ke penerima', inputSchema: { type: 'object', properties: { platform: { type: 'string' }, recipient_id: { type: 'string' }, conversation_id: { type: 'string' }, destination_id: { type: 'string' }, text: { type: 'string' } }, required: ['text'] } },
           { name: 'disconnect_account', description: 'Putuskan akun', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'delete_idea', description: 'Hapus ide', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'delete_link', description: 'Hapus link', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
@@ -948,12 +963,12 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         if (rpc.method === 'tools/list') return reply({ tools });
         if (rpc.method === 'tools/call') {
           const name = rpc.params?.name; const args = rpc.params?.arguments || {};
-          const routes = { me: ['GET','/v1/me'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], sync_threads_account: ['POST','/v1/accounts/sync-threads'], sync_youtube_channel: ['POST','/v1/accounts/sync-youtube'], youtube_channel: ['GET','/v1/youtube/channel'], list_youtube_videos: ['GET','/v1/youtube/videos'], youtube_video_status: ['GET','/v1/youtube/video-status'], youtube_insights: ['GET','/v1/youtube/insights'], youtube_comments: ['GET','/v1/youtube/comments'], reply_youtube_comment: ['POST','/v1/youtube/reply'], youtube_quota: ['GET','/v1/youtube/quota'], threads_profile: ['GET','/v1/threads/profile'], list_threads_posts: ['GET','/v1/threads/posts'], threads_insights: ['GET','/v1/threads/insights'], threads_post_insights: ['GET','/v1/threads/post-insights'], threads_replies: ['GET','/v1/threads/replies'], reply_threads: ['POST','/v1/threads/reply'], threads_mentions: ['GET','/v1/threads/mentions'], threads_quota: ['GET','/v1/threads/quota'], instagram_profile: ['GET','/v1/instagram/profile'], list_instagram_media: ['GET','/v1/instagram/media'], instagram_insights: ['GET','/v1/instagram/insights'], instagram_media_insights: ['GET','/v1/instagram/media-insights'], instagram_comments: ['GET','/v1/instagram/comments'], reply_instagram_comment: ['POST','/v1/instagram/reply'], instagram_quota: ['GET','/v1/instagram/quota'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], create_idea_column: ['POST','/v1/idea-columns'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], calendar_posts: ['GET','/v1/calendar'], import_posts_csv: ['POST','/v1/posts/import-csv'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], list_feed: ['GET','/v1/feed'], list_mentions: ['GET','/v1/mentions'], list_workspaces: ['GET','/v1/workspaces'], create_workspace: ['POST','/v1/workspaces'], create_connect_link: ['POST','/v1/connect-links'], list_connect_links: ['GET','/v1/connect-links'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], insights_summary: ['GET','/v1/insights/summary'] };
+          const routes = { me: ['GET','/v1/me'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], sync_threads_account: ['POST','/v1/accounts/sync-threads'], sync_youtube_channel: ['POST','/v1/accounts/sync-youtube'], youtube_channel: ['GET','/v1/youtube/channel'], list_youtube_videos: ['GET','/v1/youtube/videos'], youtube_video_status: ['GET','/v1/youtube/video-status'], youtube_insights: ['GET','/v1/youtube/insights'], youtube_comments: ['GET','/v1/youtube/comments'], reply_youtube_comment: ['POST','/v1/youtube/reply'], youtube_quota: ['GET','/v1/youtube/quota'], threads_profile: ['GET','/v1/threads/profile'], list_threads_posts: ['GET','/v1/threads/posts'], threads_insights: ['GET','/v1/threads/insights'], threads_post_insights: ['GET','/v1/threads/post-insights'], threads_replies: ['GET','/v1/threads/replies'], reply_threads: ['POST','/v1/threads/reply'], threads_mentions: ['GET','/v1/threads/mentions'], threads_quota: ['GET','/v1/threads/quota'], instagram_profile: ['GET','/v1/instagram/profile'], list_instagram_media: ['GET','/v1/instagram/media'], instagram_insights: ['GET','/v1/instagram/insights'], instagram_media_insights: ['GET','/v1/instagram/media-insights'], instagram_comments: ['GET','/v1/instagram/comments'], reply_instagram_comment: ['POST','/v1/instagram/reply'], instagram_quota: ['GET','/v1/instagram/quota'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], create_idea_column: ['POST','/v1/idea-columns'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], calendar_posts: ['GET','/v1/calendar'], import_posts_csv: ['POST','/v1/posts/import-csv'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], run_automations: ['POST','/v1/automations/run'], list_feed: ['GET','/v1/feed'], list_mentions: ['GET','/v1/mentions'], list_workspaces: ['GET','/v1/workspaces'], create_workspace: ['POST','/v1/workspaces'], create_connect_link: ['POST','/v1/connect-links'], list_connect_links: ['GET','/v1/connect-links'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], insights_summary: ['GET','/v1/insights/summary'] };
           let route = routes[name];
           if (name === 'list_workspace_members') route = ['GET', `/v1/workspaces/${args.workspace_id || 'main'}/members`];
           if (name === 'invite_workspace_member') route = ['POST', `/v1/workspaces/${args.workspace_id || 'main'}/invites`];
           if (name === 'revoke_connect_link') route = ['DELETE', `/v1/connect-links/${args.id}`];
-          if (name === 'publish_post') route = ['POST', `/v1/posts/${args.id}/publish-now`]; if (name === 'schedule_post') route = ['POST', `/v1/posts/${args.id}/schedule`]; if (name === 'get_post_status') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'cancel_scheduled') route = ['POST', `/v1/posts/${args.id}/cancel`]; if (name === 'get_post') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'update_post') route = ['PATCH', `/v1/posts/${args.id}`]; if (name === 'retry_delivery') route = ['POST', `/v1/deliveries/${args.id}/retry`]; if (name === 'account_insights') route = ['GET', `/v1/accounts/${args.id}/insights`]; if (name === 'check_api_quota') route = ['GET', `/v1/accounts/${args.id}/quota`]; if (name === 'disconnect_account') route = ['DELETE', `/v1/accounts/${args.id}`]; if (name === 'delete_idea') route = ['DELETE', `/v1/ideas/${args.id}`]; if (name === 'update_idea') route = ['PATCH', `/v1/ideas/${args.id}`]; if (name === 'move_idea') route = ['POST', `/v1/ideas/${args.id}/move`]; if (name === 'idea_to_post') route = ['POST', `/v1/ideas/${args.id}/to-post`]; if (name === 'delete_link') route = ['DELETE', `/v1/links/${args.id}`]; if (name === 'update_link') route = ['PATCH', `/v1/links/${args.id}`]; if (name === 'link_stats') route = ['GET', `/v1/links/${args.id}/stats`]; if (name === 'delete_webhook') route = ['DELETE', `/v1/webhooks/${args.id}`]; if (name === 'delete_post') route = ['DELETE', `/v1/posts/${args.id}`];
+          if (name === 'publish_post') route = ['POST', `/v1/posts/${args.id}/publish-now`]; if (name === 'schedule_post') route = ['POST', `/v1/posts/${args.id}/schedule`]; if (name === 'get_post_status') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'cancel_scheduled') route = ['POST', `/v1/posts/${args.id}/cancel`]; if (name === 'get_post') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'update_post') route = ['PATCH', `/v1/posts/${args.id}`]; if (name === 'retry_delivery') route = ['POST', `/v1/deliveries/${args.id}/retry`]; if (name === 'account_insights') route = ['GET', `/v1/accounts/${args.id}/insights`]; if (name === 'check_api_quota') route = ['GET', `/v1/accounts/${args.id}/quota`]; if (name === 'disconnect_account') route = ['DELETE', `/v1/accounts/${args.id}`]; if (name === 'delete_idea') route = ['DELETE', `/v1/ideas/${args.id}`]; if (name === 'update_idea') route = ['PATCH', `/v1/ideas/${args.id}`]; if (name === 'move_idea') route = ['POST', `/v1/ideas/${args.id}/move`]; if (name === 'idea_to_post') route = ['POST', `/v1/ideas/${args.id}/to-post`]; if (name === 'delete_link') route = ['DELETE', `/v1/links/${args.id}`]; if (name === 'update_link') route = ['PATCH', `/v1/links/${args.id}`]; if (name === 'link_stats') route = ['GET', `/v1/links/${args.id}/stats`]; if (name === 'update_automation') route = ['PATCH', `/v1/automations/${args.id}`]; if (name === 'delete_automation') route = ['DELETE', `/v1/automations/${args.id}`]; if (name === 'delete_webhook') route = ['DELETE', `/v1/webhooks/${args.id}`]; if (name === 'delete_post') route = ['DELETE', `/v1/posts/${args.id}`];
           if (!route) return json({ jsonrpc: '2.0', id: rpc.id ?? null, error: { code: -32602, message: 'tool tidak dikenal' } });
           const innerUrl = new URL(route[1], url.origin);
           if (route[0] === 'GET') for (const [k, v] of Object.entries(args)) if (v !== undefined && v !== null) innerUrl.searchParams.set(k, String(v));
@@ -1175,6 +1190,52 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       if (path === '/health') return json({ ok: true, service: 'bereskonten', version: '0.1.0' });
       const shortLink = path.match(/^\/l\/([^/]+)$/);
       if (shortLink && method === 'GET') return handleShortLink(env, request, decodeURIComponent(shortLink[1]));
+      if (path === '/webhooks/meta') {
+        if (method === 'GET') {
+          const mode = url.searchParams.get('hub.mode');
+          const token = url.searchParams.get('hub.verify_token');
+          const challenge = url.searchParams.get('hub.challenge') || '';
+          if (mode === 'subscribe' && env.META_WEBHOOK_VERIFY_TOKEN && token === env.META_WEBHOOK_VERIFY_TOKEN) {
+            return new Response(challenge, { headers: { 'content-type': 'text/plain' } });
+          }
+          return fail(403, 'webhook_verify_failed', 'Verifikasi webhook Meta gagal: META_WEBHOOK_VERIFY_TOKEN belum cocok');
+        }
+        if (method === 'POST') {
+          const raw = await request.text();
+          const check = await verifyMetaSignature(env, raw, request.headers.get('x-hub-signature-256'));
+          if (!check.ok) return fail(403, 'webhook_signature_failed', check.reason);
+          let payload = {};
+          try { payload = JSON.parse(raw); } catch { return fail(400, 'invalid_json', 'Body webhook bukan JSON'); }
+          const outcomes = [];
+          for (const entry of payload.entry || []) {
+            const accountId = String(entry.id || '');
+            const dest = await env.DB.prepare('SELECT * FROM destinations WHERE chat_id = ?').bind(accountId).first().catch(() => null);
+            for (const change of entry.changes || []) {
+              const v = change.value || {};
+              const isComment = change.field === 'comments' || v.item === 'comment';
+              if (isComment && (v.text || v.message)) {
+                const platform = payload.object === 'instagram' ? 'instagram' : 'facebook';
+                outcomes.push(...await processComment(env, {
+                  id: v.id || v.comment_id, text: v.text || v.message, platform,
+                  post_id: v.media?.id || v.post_id || null,
+                  commenter_id: v.from?.id || null, commenter_name: v.from?.username || v.from?.name || null,
+                  account_id: accountId, destination_id: dest?.id || null,
+                }, (rule, comment, text) => sendCommentDm(env, rule, comment, text)));
+              } else {
+                await recordInboxEvent(env, { platform: payload.object, account_id: accountId, kind: change.field, payload: v });
+              }
+            }
+            for (const msg of entry.messaging || []) {
+              await recordInboxEvent(env, {
+                platform: payload.object === 'instagram' ? 'instagram' : 'facebook',
+                account_id: accountId, sender_id: msg.sender?.id || null,
+                kind: msg.message ? 'message' : 'messaging', payload: msg,
+              });
+            }
+          }
+          return json({ ok: true, outcomes });
+        }
+      }
       if (path === '/v1/openapi.json') return json({ openapi: '3.1.0', info: { title: 'BeresKonten API', version: '0.1.0' }, endpoints: ENDPOINTS });
       // REST /v1 selalu wajib API key. Key dari dashboard terikat user
       // pemiliknya; key lama/master tanpa user tidak bisa akses data per-user.
@@ -1404,12 +1465,18 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       if (path === '/v1/media' && method === 'GET') return json({ data: [] });
 
       if (path === '/v1/inbox' && method === 'GET') {
+        const platform = (url.searchParams.get('platform') || 'facebook').toLowerCase();
+        const limit = Math.min(Number(url.searchParams.get('limit')) || 20, 50);
         try {
+          if (platform === 'instagram') {
+            const { destination, igId, token } = await instagramContext(env, url.searchParams.get('destination_id'));
+            const conv = await graphGet(`https://graph.facebook.com/v21.0/${igId}/conversations?platform=instagram&fields=id,updated_time,participants,messages.limit(5){id,message,from{id,username},created_time}&limit=${limit}`, token);
+            return json({ data: (conv.data || []).map(c => ({ id: c.id, updated_time: c.updated_time, participants: c.participants?.data || [], messages: c.messages?.data || [], destination_id: destination.id, platform: 'instagram' })) });
+          }
           const { destination, pageId, token, metaToken } = await facebookContext(env, url.searchParams.get('destination_id'));
-          const limit = Math.min(Number(url.searchParams.get('limit')) || 20, 50);
           const conv = await graphGetFallback(`https://graph.facebook.com/v21.0/${pageId}/conversations?fields=id,updated_time,participants,messages.limit(5){id,message,from{id,name},created_time}&limit=${limit}`, token, metaToken);
           return json({ data: (conv.data || []).map(c => ({ id: c.id, updated_time: c.updated_time, participants: c.participants?.data || [], messages: c.messages?.data || [], destination_id: destination.id, platform: 'facebook' })) });
-        } catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message + ' (DM butuh izin pages_messaging di aplikasi Meta)'); }
+        } catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message + (platform === 'instagram' ? ' (inbox Instagram butuh izin instagram_manage_messages dan akun Instagram Pro terhubung)' : ' (DM butuh izin pages_messaging di aplikasi Meta)')); }
       }
       if (path === '/v1/feed' && method === 'GET') return handleRequest(new Request(url.origin + '/v1/threads/posts?' + url.searchParams, { headers: { authorization: request.headers.get('authorization') || '' } }), env);
       if (path === '/v1/mentions' && method === 'GET') return handleRequest(new Request(url.origin + '/v1/threads/mentions?' + url.searchParams, { headers: { authorization: request.headers.get('authorization') || '' } }), env);
@@ -1450,10 +1517,42 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         } catch (err) { return fail(err.status || 400, err.code || 'workspace_members_failed', err.message); }
         return fail(405, 'method_not_allowed', 'Method tidak didukung untuk anggota workspace');
       }
-      if (path === '/v1/automations') {
-        await env.DB.prepare('CREATE TABLE IF NOT EXISTS automations (id TEXT PRIMARY KEY, keyword TEXT, reply TEXT, created_at TEXT)').run();
-        if (method === 'POST') { const id = crypto.randomUUID(); await env.DB.prepare('INSERT INTO automations (id, keyword, reply, created_at) VALUES (?, ?, ?, ?)').bind(id, body.keyword || '', body.reply || '', now()).run(); return json({ id }); }
-        const { results } = await env.DB.prepare('SELECT * FROM automations ORDER BY created_at DESC').all(); return json({ data: results });
+      if (path === '/v1/automations/run' && method === 'POST') {
+        const platform = (body.platform || 'instagram').toLowerCase();
+        const limit = Math.min(Number(body.limit) || 10, 25);
+        try {
+          const comments = [];
+          if (platform === 'instagram') {
+            const { destination, igId, token } = await instagramContext(env, body.destination_id);
+            const media = await graphGet(`https://graph.facebook.com/v21.0/${igId}/media?fields=id&limit=${limit}`, token);
+            for (const m of media.data || []) {
+              const rows = await graphGet(`https://graph.facebook.com/v21.0/${m.id}/comments?fields=id,text,username,from{id,username}&limit=50`, token);
+              for (const c of rows.data || []) comments.push({ id: c.id, text: c.text, platform, post_id: m.id, commenter_id: c.from?.id || c.username || null, commenter_name: c.username || c.from?.username || null, account_id: igId, destination_id: destination.id });
+            }
+          } else {
+            const { destination, pageId, token, metaToken } = await facebookContext(env, body.destination_id);
+            const feed = await graphGetFallback(`https://graph.facebook.com/v21.0/${pageId}/published_posts?fields=id,comments.limit(50){id,message,from{id,name}}&limit=${limit}`, token, metaToken);
+            for (const post of feed.data || []) for (const c of post.comments?.data || []) {
+              comments.push({ id: c.id, text: c.message, platform, post_id: post.id, commenter_id: c.from?.id || null, commenter_name: c.from?.name || null, account_id: pageId, destination_id: destination.id });
+            }
+          }
+          const outcomes = [];
+          for (const comment of comments) {
+            outcomes.push(...await processComment(env, comment, (rule, c, text) => sendCommentDm(env, rule, c, text)));
+          }
+          return json({ checked_comments: comments.length, outcomes });
+        } catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message + (platform === 'instagram' ? ' (otomatisasi Instagram butuh izin instagram_manage_comments + instagram_manage_messages)' : ' (otomatisasi Facebook butuh izin pages_manage_engagement + pages_messaging)')); }
+      }
+      if (path === '/v1/automations' || path.startsWith('/v1/automations/')) {
+        if (!apiUserId) return fail(403, 'api_key_not_bound_to_user', 'API key ini belum terikat user. Buat API key baru dari dashboard agar otomatisasi terisolasi per user');
+        try {
+          if (path === '/v1/automations' && method === 'GET') return json(await listAutomations(env, apiUserId, url.searchParams.get('workspace_id') || undefined));
+          if (path === '/v1/automations' && method === 'POST') return json({ data: await createAutomation(env, apiUserId, body) }, 201);
+          const autoMatch = path.match(/^\/v1\/automations\/([^/]+)$/);
+          if (autoMatch && method === 'PATCH') return json({ data: await updateAutomation(env, apiUserId, decodeURIComponent(autoMatch[1]), body) });
+          if (autoMatch && method === 'DELETE') return json({ data: await deleteAutomation(env, apiUserId, decodeURIComponent(autoMatch[1]), url.searchParams.get('workspace_id') || undefined) });
+        } catch (err) { return fail(err.status || 400, err.code || 'automations_failed', err.message); }
+        return fail(405, 'method_not_allowed', 'Method tidak didukung untuk automations');
       }
       if (path === '/v1/webhooks') {
         await env.DB.prepare('CREATE TABLE IF NOT EXISTS webhooks (id TEXT PRIMARY KEY, url TEXT, created_at TEXT)').run();
@@ -1481,11 +1580,17 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       if (path === '/v1/inbox/send' && method === 'POST') {
         const recipientId = body.recipient_id || body.conversation_id;
         if (!recipientId || !body.text) return fail(400, 'invalid', 'recipient_id (PSID) dan text wajib diisi');
+        const platform = (body.platform || 'facebook').toLowerCase();
         try {
+          if (platform === 'instagram') {
+            const { igId, token } = await instagramContext(env, body.destination_id);
+            const result = await graphCall(`https://graph.facebook.com/v21.0/${igId}/messages`, token, { recipient: { id: recipientId }, message: { text: body.text } });
+            return json({ ok: true, platform, message_id: result.message_id || null, recipient_id: result.recipient_id || recipientId });
+          }
           const { pageId, token } = await facebookContext(env, body.destination_id);
           const result = await graphCall(`https://graph.facebook.com/v21.0/${pageId}/messages`, token, { recipient: { id: recipientId }, message: { text: body.text }, messaging_type: 'RESPONSE' });
-          return json({ ok: true, message_id: result.message_id || null, recipient_id: result.recipient_id || recipientId });
-        } catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message + ' (kirim DM butuh izin pages_messaging dan jendela 24 jam)'); }
+          return json({ ok: true, platform, message_id: result.message_id || null, recipient_id: result.recipient_id || recipientId });
+        } catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message + (platform === 'instagram' ? ' (kirim DM Instagram butuh izin instagram_manage_messages dan jendela 24 jam)' : ' (kirim DM butuh izin pages_messaging dan jendela 24 jam)')); }
       }
 
       const delHook = path.match(/^\/v1\/webhooks\/(.+)$/); if (delHook && method === 'DELETE') { await env.DB.prepare('DELETE FROM webhooks WHERE id = ?').bind(delHook[1]).run(); return json({ ok: true }); }
