@@ -30,25 +30,27 @@ function sidebar(total, active) {
     <button id="nav-close" type="button" aria-label="Tutup menu">${icon('x')}</button>
     <a href="/dashboard" class="brand" aria-label="BeresKonten"><img src="/bereskonten-app.png" alt=""><b>Beres<span>Konten</span></b></a>
     <a class="primary" href="${target('#buat-post')}" aria-label="Buat post">${icon('plus')}<span>Buat post</span></a>
-    <nav>
-      <div class="group">Ruang kerja</div>
-      ${nav('#dasbor','dash','Dasbor')}
-      ${nav('#post-terakhir','list','Antrean')}
-      ${nav('#kalender','calendar','Kalender')}
-      ${nav('#ide','idea','Papan ide')}
-      ${nav('#media','photo','Pustaka media')}
-      ${nav('#tautan','link','Tautan singkat')}
-      <div class="group">Aktivitas</div>
-      ${nav('/dashboard/accounts','user','Akun sosial')}
-      ${nav('#linimasa','feed','Linimasa')}
-      ${nav('#aktivitas','chart','Statistik')}
-    </nav>
-    <div class="foot">
-      ${nav('#akun','link','Koneksi akun')}
-      ${settingsMenu(active)}
-      ${nav('#panduan','user','Panduan & akses')}
+    <div class="side-menu">
+      <nav>
+        <div class="group">Ruang kerja</div>
+        ${nav('#dasbor','dash','Dasbor')}
+        ${nav('#post-terakhir','list','Antrean')}
+        ${nav('#kalender','calendar','Kalender')}
+        ${nav('#ide','idea','Papan ide')}
+        ${nav('#media','photo','Pustaka media')}
+        ${nav('#tautan','link','Tautan singkat')}
+        <div class="group">Aktivitas</div>
+        ${nav('/dashboard/accounts','user','Akun sosial')}
+        ${nav('#linimasa','feed','Linimasa')}
+        ${nav('#aktivitas','chart','Statistik')}
+      </nav>
+      <div class="foot">
+        ${nav('#akun','link','Koneksi akun')}
+        ${settingsMenu(active)}
+        ${nav('#panduan','user','Panduan & akses')}
+      </div>
+      ${home ? `<div class="side-info">${Number(total)} akun terhubung</div>` : nav('/auth/logout','user','Keluar')}
     </div>
-    ${home ? `<div class="side-info">${Number(total)} akun terhubung</div>` : nav('/auth/logout','user','Keluar')}
   </aside>`;
 }
 
@@ -56,7 +58,16 @@ function sidebar(total, active) {
 export const shellStyles = `
 ${A11Y_CSS}
 ${dashboardStyles}
-#side{scroll-padding-block:1rem}
+/* Keep the brand, composer and drawer close button outside the scroll area. */
+#side{overflow:hidden;overflow:clip}
+#side .side-menu{
+  display:flex;flex-direction:column;flex:1 1 auto;min-height:0;
+  overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;
+  scroll-padding-block:1rem;scrollbar-width:thin;
+  margin-inline-end:-10px;padding-inline-end:10px;
+}
+#side .side-menu>*{flex:none}
+#side .side-menu>nav{flex:1 0 auto}
 #side .brand{min-height:4.5rem}
 #side a:focus-visible,#side summary:focus-visible{outline-offset:-3px}
 #nav-close{display:none}
@@ -72,7 +83,6 @@ ${dashboardStyles}
 #side .primary{background:var(--bk-action);box-shadow:inset 0 0 0 1px #f374a4}
 #side .primary:hover{background:var(--bk-hover)}
 #side .nav.on{box-shadow:inset 3px 0 #ff77ae}
-#side>.foot{flex:none}
 #side .brand img{flex:none}
 main#konten:focus{outline:0!important;box-shadow:none!important}
 #view button:focus-visible,#view .stat:focus-visible,dialog button:focus-visible{outline-offset:-3px}
