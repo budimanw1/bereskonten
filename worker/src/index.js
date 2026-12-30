@@ -20,6 +20,7 @@ import { listIdeas, createIdea, updateIdea, deleteIdea, moveIdea, listIdeaColumn
 import { calendarPosts, importPostsCsv } from './calendar.js';
 import { listLinks, createLink, updateLink, deleteLink, linkStats, handleShortLink } from './links.js';
 import { listAutomations, createAutomation, updateAutomation, deleteAutomation, processComment, recordInboxEvent, verifyMetaSignature } from './automations.js';
+import { listAccounts, disconnectAccount, assertAccountLimit } from './accounts.js';
 import { CONNECT_PLATFORMS, createConnectLink, listConnectLinks, revokeConnectLink, resolveConnectToken, startConnectAttempt, connectContext, completeConnectAttempt, failConnectAttempt, connectPage, CONNECT_COOKIE_CLEAR, ensureConnectLinkSchema } from './connect-links.js';
 const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'facebook', 'x', 'pinterest', 'linkedin', 'discord'];
 const MAX_RETRIES = 3;
@@ -206,6 +207,7 @@ async function upsertDestination(env, item, opts = {}) {
       .bind(item.name, item.username || null, metadata, now(), opts.ownerUserId || null, opts.workspaceId || null, opts.connectionId || null, existing.id).run();
     return { id: existing.id, ...item, user_id: opts.ownerUserId || existing.user_id || null, workspace_id: opts.workspaceId || existing.workspace_id || null };
   }
+  if (opts.ownerUserId) await assertAccountLimit(env, opts.ownerUserId);
   const id = crypto.randomUUID();
   await env.DB.prepare(`INSERT INTO destinations (id, platform, name, chat_id, username, metadata, user_id, workspace_id, connection_id, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -1016,7 +1018,20 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       }
       if (path === '/dashboard/billing') return new Response(shellPage({ title: 'Langganan', active: 'billing', user: request.__bkUser, body: billingView(request.__bkUser) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
       if (path === '/dashboard/affiliate') return new Response(shellPage({ title: 'Afiliasi', active: 'affiliate', user: request.__bkUser, body: affiliateView() }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
-      if (path === '/dashboard/accounts') return new Response(shellPage({ title: 'Akun sosial', active: 'accounts', user: request.__bkUser, body: accountsView() }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      if (path === '/dashboard/accounts/disconnect' && method === 'POST') {
+        const form = await request.formData();
+        try {
+          await disconnectAccount(env, request.__bkUser, String(form.get('id') || ''));
+          return new Response(null, { status: 302, headers: { location: '/dashboard/accounts?ok=1' } });
+        } catch (err) {
+          return new Response(null, { status: 302, headers: { location: '/dashboard/accounts?error=' + encodeURIComponent(err.message) } });
+        }
+      }
+      if (path === '/dashboard/accounts') {
+        const data = await listAccounts(env, request.__bkUser).catch(() => ({ data: [], summary: {} }));
+        const notice = url.searchParams.get('ok') ? 'Akun berhasil diputuskan.' : (url.searchParams.get('error') || '');
+        return new Response(shellPage({ title: 'Akun sosial', active: 'accounts', user: request.__bkUser, body: accountsView(data, notice) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      }
       if (path === '/dashboard/workspaces') {
         if (method === 'POST') {
           const form = await request.formData();
@@ -1257,10 +1272,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       if (path === '/v1/me' && method === 'GET') return json({ name: 'BeresKonten', timezone: 'Asia/Jakarta', platforms: PLATFORMS });
 
       if (path === '/v1/accounts' && method === 'GET') {
-        await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT, open_id TEXT, access_token TEXT, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT)').run();
-        const pf = url.searchParams.get('platform');
-        const { results } = pf ? await env.DB.prepare('SELECT id, platform, open_id, scope, expires_at, created_at FROM connections WHERE platform = ? ORDER BY created_at').bind(pf).all() : await env.DB.prepare('SELECT id, platform, open_id, scope, expires_at, created_at FROM connections ORDER BY created_at').all();
-        return json({ data: results });
+        return json(await listAccounts(env, apiUserId, { platform: url.searchParams.get('platform') || undefined }));
       }
 
       if (path === '/v1/accounts/sync-threads' && method === 'POST') {
@@ -1594,7 +1606,11 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       }
 
       const delHook = path.match(/^\/v1\/webhooks\/(.+)$/); if (delHook && method === 'DELETE') { await env.DB.prepare('DELETE FROM webhooks WHERE id = ?').bind(delHook[1]).run(); return json({ ok: true }); }
-      const delAcc = path.match(/^\/v1\/accounts\/(.+)$/); if (delAcc && method === 'DELETE') { await env.DB.prepare('DELETE FROM connections WHERE id = ?').bind(delAcc[1]).run(); return json({ ok: true }); }
+      const delAcc = path.match(/^\/v1\/accounts\/([^/]+)$/);
+      if (delAcc && method === 'DELETE') {
+        try { return json(await disconnectAccount(env, apiUserId, decodeURIComponent(delAcc[1]))); }
+        catch (err) { return fail(err.status || 400, err.code || 'failed', err.message); }
+      }
       if (path === '/v1/posts/counts' && method === 'GET') { const { results } = await env.DB.prepare('SELECT status, COUNT(*) c FROM posts GROUP BY status').all(); return json({ data: results }); }
       if (path === '/v1/destinations' && method === 'GET') {
         const pf = url.searchParams.get('platform');
@@ -1605,9 +1621,11 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         if (!PLATFORMS.includes(body.platform)) return fail(400, 'invalid_platform', `platform harus salah satu: ${PLATFORMS.join(', ')}`);
         if (!body.name) return fail(400, 'invalid_name', 'name wajib diisi');
         if (body.platform === 'telegram' && !body.chat_id) return fail(400, 'invalid_chat_id', 'chat_id wajib untuk Telegram, mis. @namachannel');
+        try { await assertAccountLimit(env, apiUserId); }
+        catch (err) { return fail(err.status || 403, err.code || 'account_limit_reached', err.message); }
         const id = crypto.randomUUID();
-        await env.DB.prepare('INSERT INTO destinations (id, platform, name, chat_id, username, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-          .bind(id, body.platform, body.name, body.chat_id || null, body.username || null, now(), now()).run();
+        await env.DB.prepare('INSERT INTO destinations (id, platform, name, chat_id, username, user_id, workspace_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .bind(id, body.platform, body.name, body.chat_id || null, body.username || null, apiUserId || null, body.workspace_id || null, now(), now()).run();
         const row = await env.DB.prepare('SELECT * FROM destinations WHERE id = ?').bind(id).first();
         return json(publicDestination(row), 201);
       }
