@@ -288,7 +288,7 @@ export function shellPage({ title, active, user, body }) {
 <body class="account-page${social ? ' social' : ''}">
 ${social ? `<a class="skip" href="#konten">Lewati ke konten utama</a>
 <button id="shade" aria-label="Tutup navigasi" hidden></button>
-${sidebar(total, active, user)}
+${sidebar(undefined, active, user)}
 <main id="konten" tabindex="-1"><div id="view">
   <div class="social-title"><button type="button" id="toggle" aria-controls="side" aria-label="Buka navigasi">${icon('panel')}</button><h1>${esc(title)}</h1></div>
   ${body}` : `${appFrame({ user, active })}
