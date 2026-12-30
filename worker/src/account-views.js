@@ -67,7 +67,7 @@ export function keyListView(keys) {
       <form method="post"><label>Nama key<input name="name" value="Muse"></label>
       <div class="actions"><button class="primary" type="submit">Buat API key</button></div></form>`)}
     ${block('link','Panduan koneksi',`<p>Gunakan API key untuk menghubungkan aplikasi dengan BeresKonten.</p>
-      <div class="options-stack"><a href="/docs/api-reference">Referensi REST API</a><a href="/dashboard/mcp">Hubungkan klien MCP</a></div>`)}
+      <div class="options-stack"><a href="/docs/api-reference">Referensi REST API</a><a href="/dashboard/mcp">Hubungkan klien MCP</a><a href="/dashboard/integrations">Integrasi webhook dan OAuth</a></div>`)}
   </div>
   ${block('list','API key yang ada',keys.length ? `<ul class="account-list">${keys.map(r =>
     `<li><strong>${esc(r.name)}</strong><time>${esc(r.created_at)}</time></li>`).join('')}</ul>` : '<p>Belum ada API key. Buat key pertama lewat formulir di atas.</p>')}`;

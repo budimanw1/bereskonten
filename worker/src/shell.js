@@ -1,4 +1,4 @@
-// One navigation tree and mobile drawer for the dashboard and all account pages.
+// Dashboard and settings share a shell and drawer, with separate navigation.
 import { A11Y_CSS } from './a11y-css.js';
 import { dashboardStyles } from './dashboard-styles.js';
 import { icon } from './dashboard-icons.js';
@@ -6,30 +6,43 @@ import { escapeUI as esc } from './ui-system.js';
 import { accountStyles, accountClient } from './account-styles.js';
 
 const sections = [
-  ['Akun saya', [['settings','Profil & preferensi'], ['billing','Langganan'], ['affiliate','Afiliasi']]],
-  ['Ruang kerja', [ ['workspaces','Workspace'], ['members','Anggota']]],
-  ['Developer', [['api-key','API key'], ['integrations','Integrasi'], ['mcp','MCP']]],
+  ['Akun Saya', [
+    ['settings', 'user', 'Profil dan preferensi'],
+    ['billing', 'card', 'Subscription'],
+    ['affiliate', 'gift', 'Affiliate'],
+  ]],
+  ['Workspace', [
+    ['accounts', 'link', 'Accounts'],
+    ['workspaces', 'dash', 'Workspaces'],
+    ['members', 'members', 'Members'],
+  ]],
+  ['Other apps', [
+    ['mcp', 'spark', 'Connect AI'],
+    ['api-key', 'key', 'API keys'],
+  ]],
 ];
 
-function settingsMenu(active) {
-  return `<details class="settings-nav"${active === 'overview' ? '' : ' open'}>
-    <summary class="nav" aria-label="Pengaturan">${icon('gear')}<span>Pengaturan</span>${icon('down')}</summary>
-    <nav aria-label="Pengaturan">${sections.map(([label, items]) => `
-      <div class="group">${label}</div>
-      ${items.map(([key, text]) => `<a class="nav${active === key ? ' on' : ''}" ${active === key ? 'aria-current="page"' : ''} href="/dashboard/${key}">${text}</a>`).join('')}`).join('')}
-    </nav>
-  </details>`;
+function nav(href, glyph, text, current = false) {
+  return `<a class="nav${current ? ' on' : ''}" href="${href}"${current ? ' aria-current="page"' : ''} title="${text}" aria-label="${text}">${icon(glyph)}<span>${text}</span></a>`;
 }
 
-function sidebar(total, active) {
-  const home = active === 'overview';
-  const target = href => !home && href.startsWith('#') ? '/dashboard' + href : href;
-  const nav = (href, glyph, text) =>
-    `<a class="nav${active === 'accounts' && href === '/dashboard/accounts' ? ' on' : ''}" href="${target(href)}" ${active === 'accounts' && href === '/dashboard/accounts' ? 'aria-current="page"' : ''} title="${text}" aria-label="${text}">${icon(glyph)}<span>${text}</span></a>`;
-  return `<aside id="side" aria-label="Navigasi utama">
-    <button id="nav-close" type="button" aria-label="Tutup menu">${icon('x')}</button>
-    <a href="/dashboard" class="brand" aria-label="BeresKonten"><img src="/bereskonten-app.png" alt=""><b>Beres<span>Konten</span></b></a>
-    <a class="primary" href="${target('#buat-post')}" aria-label="Buat post">${icon('plus')}<span>Buat post</span></a>
+function settingsMenu(active) {
+  return `<a href="/dashboard" class="nav back-dashboard" aria-label="Kembali ke dashboard" title="Kembali ke dashboard">
+      ${icon('left')}<span>Kembali ke dashboard</span>
+    </a>
+    <div class="side-menu">
+      <nav class="settings-nav" aria-label="Pengaturan">
+        ${sections.map(([label, items]) => `<div role="group" aria-label="${label}">
+          <div class="group" aria-hidden="true">${label}</div>
+          ${items.map(([key, glyph, text]) => nav('/dashboard/' + key, glyph, text, key === active)).join('')}
+        </div>`).join('')}
+      </nav>
+      <div class="foot">${nav('/auth/logout', 'logout', 'Keluar')}</div>
+    </div>`;
+}
+
+function dashboardMenu(total) {
+  return `<a class="primary" href="#buat-post" aria-label="Buat post">${icon('plus')}<span>Buat post</span></a>
     <div class="side-menu">
       <nav>
         <div class="group">Ruang kerja</div>
@@ -46,19 +59,26 @@ function sidebar(total, active) {
       </nav>
       <div class="foot">
         ${nav('#akun','link','Koneksi akun')}
-        ${settingsMenu(active)}
+        ${nav('/dashboard/settings','gear','Pengaturan')}
         ${nav('#panduan','user','Panduan & akses')}
       </div>
-      ${home ? `<div class="side-info">${Number(total)} akun terhubung</div>` : nav('/auth/logout','user','Keluar')}
-    </div>
-  </aside>`;
+      <div class="side-info">${Number(total)} akun terhubung</div>
+    </div>`;
 }
 
+function sidebar(total, active) {
+  const home = active === 'overview';
+  return `<aside id="side" aria-label="${home ? 'Navigasi utama' : 'Navigasi pengaturan'}">
+    <button id="nav-close" type="button" aria-label="Tutup menu">${icon('x')}</button>
+    <a href="/dashboard" class="brand" aria-label="BeresKonten"><img src="/bereskonten-app.png" alt=""><b>Beres<span>Konten</span></b></a>
+    ${home ? dashboardMenu(total) : settingsMenu(active)}
+  </aside>`;
+}
 
 export const shellStyles = `
 ${A11Y_CSS}
 ${dashboardStyles}
-/* Keep the brand, composer and drawer close button outside the scroll area. */
+/* Keep the brand, primary action and close button outside the scroll area. */
 #side{overflow:hidden;overflow:clip}
 #side .side-menu{
   display:flex;flex-direction:column;flex:1 1 auto;min-height:0;
@@ -69,17 +89,21 @@ ${dashboardStyles}
 #side .side-menu>*{flex:none}
 #side .side-menu>nav{flex:1 0 auto}
 #side .brand{min-height:4.5rem}
-#side a:focus-visible,#side summary:focus-visible{outline-offset:-3px}
+#side a:focus-visible{outline-offset:-3px}
 #nav-close{display:none}
-.settings-nav summary{cursor:pointer;list-style:none}
-.settings-nav summary::-webkit-details-marker{display:none}
-.settings-nav summary svg:last-child{margin-left:auto}
-.settings-nav[open] summary svg:last-child{transform:rotate(180deg)}
-.settings-nav .group{font-size:.75rem;letter-spacing:.06em;margin:1rem .75rem .25rem}
-.settings-nav a.nav{padding:.47rem .85rem;font-size:.875rem;min-height:2.5rem}
-.settings-nav a.on{box-shadow:inset 3px 0 var(--bk-pink)}
-.slim .settings-nav :is(nav,summary svg:last-child){display:none}
-#side a,#side summary{border-radius:var(--bk-field)}
+#side a{border-radius:var(--bk-field)}
+#side .back-dashboard{
+  flex:none;gap:.5rem;min-height:44px;padding:.65rem .55rem;margin:3px 0 6px;
+  color:#fff;background:#ffffff0d;box-shadow:inset 0 0 0 1px #ffffff38;
+  font-size:.875rem;font-weight:600;line-height:1.35;
+}
+#side .back-dashboard:hover{background:#32456d}
+#side .settings-nav .group{font-size:.75rem;letter-spacing:.08em;margin:1.25rem .7rem .35rem}
+#side .settings-nav .nav{gap:.6rem;padding:.625rem .7rem;min-height:44px;font-size:.9rem;line-height:1.4}
+#side .settings-nav .nav span,#side .back-dashboard span{overflow-wrap:anywhere}
+#side .settings-nav [role="group"]+[role="group"]{border-top:1px solid #ffffff26;margin-top:1rem}
+.slim #side .settings-nav [role="group"]+[role="group"]{margin-top:.55rem}
+.slim #side .settings-nav .group+.nav{margin-top:.55rem}
 #side .primary{background:var(--bk-action);box-shadow:inset 0 0 0 1px #f374a4}
 #side .primary:hover{background:var(--bk-hover)}
 #side .nav.on{box-shadow:inset 3px 0 #ff77ae}
@@ -148,7 +172,7 @@ ${sidebar(total, active)}
     ${home ? `<button class="search" id="find" aria-label="Cari konten">${icon('search')}<span class="desk">Cari konten…</span><kbd>Ctrl K</kbd></button>
     <a class="ico ${counts.failed ? 'bell' : ''}" href="#post-terakhir" data-filter="failed" aria-label="${Number(counts.failed)||0} post gagal">${icon('bell')}</a>` : `<a class="plain rose with" href="/docs">${icon('idea')}Panduan</a>`}
     <div class="separator"></div>
-    <a class="plain with" href="${home ? '#profil' : '/dashboard#profil'}" aria-label="Buka profil"><span class="profile">${esc(name.slice(0,2).toUpperCase())}</span><span class="cut labelname">${esc(name.split(/[ @]/)[0])}</span>${icon('down')}</a>
+    <a class="plain with" href="${home ? '#profil' : '/dashboard/settings'}" aria-label="Buka profil"><span class="profile">${esc(name.slice(0,2).toUpperCase())}</span><span class="cut labelname">${esc(name.split(/[ @]/)[0])}</span>${icon('down')}</a>
   </header>
 `;
 }
@@ -178,32 +202,19 @@ export const shellClient = String.raw`
     if (!document.body.classList.contains('open')) return;
     if (e.key === 'Escape') { menu(false); toggle.focus(); }
     if (e.key === 'Tab') {
-      const items = [...side.querySelectorAll('a,summary,button')].filter(el => el.getClientRects().length);
+      const items = [...side.querySelectorAll('a,button')].filter(el => el.getClientRects().length);
       const first = items[0], last = items[items.length - 1];
       if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
       if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
     }
   });
   menu(!mobile.matches);
-  const settings = side.querySelector('details');
-  if (settings) {
-    settings.querySelector('summary').addEventListener('click', event => {
-      if (document.body.classList.contains('slim')) {
-        event.preventDefault();
-        menu(true);
-        settings.open = true;
-      }
-    });
-    const current = side.querySelector('[aria-current]');
-    if (current && !mobile.matches) side.scrollTop = Math.max(0, current.offsetTop - side.clientHeight * .68);
-    settings.addEventListener('toggle', () => {
-      if (settings.open) settings.querySelector('nav')?.scrollIntoView({block:'nearest'});
-    });
-  }
+  const current = side.querySelector('.settings-nav [aria-current="page"]');
+  if (current) current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 `;
 
 export function shellPage({ title, active, user, body }) {
-  const category = active === 'accounts' ? 'Ruang kerja' : sections.find(([,items]) => items.some(([key]) => key === active))?.[0];
+  const category = sections.find(([, items]) => items.some(([key]) => key === active))?.[0] || 'Other apps';
   return `<!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · BeresKonten</title><link rel="icon" href="/favicon.ico">
@@ -211,7 +222,7 @@ export function shellPage({ title, active, user, body }) {
 <body class="account-page">
 ${appFrame({ user, active })}
 <div id="view">
-  <div class="heading"><p class="crumb"><a href="/dashboard">Dasbor</a> / ${esc(category)}</p><h1>${esc(title)}</h1></div>
+  <div class="heading"><p class="crumb"><a href="/dashboard/settings">Pengaturan</a> / ${esc(category)}</p><h1>${active === 'settings' ? 'Profil dan preferensi' : esc(title)}</h1></div>
   <div class="account-content">${body}</div>
 </div></main>
 <script>(() => {
