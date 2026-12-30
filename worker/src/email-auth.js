@@ -6,7 +6,7 @@
 // menyatakan pengiriman belum aktif (token tetap dibuat dan tersimpan hash-nya).
 import { ensureAuthTables, createSession, loginPage, currentUser } from './google-auth.js';
 import { A11Y_CSS } from './a11y-css.js';
-import { AUTH_CSS, AUTH_BRAND_HTML, GOOGLE_G, passwordButton, passwordHelp } from './auth-css.js';
+import { AUTH_CSS, AUTH_BRAND_HTML, authEntry } from './auth-css.js';
 
 const TRIAL_DAYS = 14;
 const SESSION_DAYS = 30;
@@ -93,20 +93,17 @@ function authCard({ title, sub, inner, split = false }) {
 }
 
 export function registerPage({ message = '', name = '', email = '' } = {}) {
-  return authCard({
-    title: 'Buat akun BeresKonten',
-    sub: 'Coba Pro gratis selama 14 hari tanpa kartu kredit.', split: true,
-    inner: `${message ? `<p class="banner" role="alert">${esc(message)}</p>` : ''}
-    <a class="google" href="/auth/google/start">${GOOGLE_G}Daftar dengan Google</a>
-    <p class="divider">atau pakai email</p>
-    <form class="auth-form" method="post" action="/register">
-      <div class="field"><label for="f-name">Nama</label><input id="f-name" name="name" required maxlength="80" autocomplete="name" value="${esc(name)}"></div>
-      <div class="field"><label for="f-email">Email</label><input id="f-email" name="email" type="email" required autocomplete="email" value="${esc(email)}"></div>
-      <div class="field"><label for="f-password">Kata sandi<small>Min. 8 karakter</small></label><div class="password-control"><input id="f-password" name="password" type="password" required minlength="8" autocomplete="new-password">${passwordButton}</div></div>
-      ${passwordHelp}
-      <button class="btn" type="submit">Buat akun</button>
-    </form>
-    <p class="trial switch">Sudah punya akun? <a href="/login">Masuk</a></p>`,
+  const errors = {};
+  if (message.startsWith('Email ini ')) {
+    errors.email = esc(message);
+  } else if (message.startsWith('Isi nama,')) {
+    if (!name.trim()) errors.name = 'Isi nama kamu.';
+    if (!validEmail(email)) errors.email = 'Masukkan alamat email yang valid.';
+    if (!errors.name && !errors.email) errors.password = 'Gunakan minimal 8 karakter.';
+  }
+  return authEntry({
+    signup: true, name: esc(name), email: esc(email), errors,
+    message: Object.keys(errors).length ? '' : esc(message),
   });
 }
 
