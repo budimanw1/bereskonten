@@ -281,6 +281,40 @@ const socialStyles = `
 .social #view .connect-trigger{background:#A3164F;color:white;border:none;border-radius:8px;padding:8px 16px;min-height:var(--control);line-height:var(--line-body);font-weight:500}
 .social .connect-trigger:hover{filter:brightness(.9)}
 .social #view .empty p{color:var(--mut);font-size:var(--type-note);margin:0 0 16px}
+.social #view .remote-connect{margin-top:16px;padding-top:16px;border-top:1px solid var(--border);display:grid;gap:8px;min-width:0}
+.social #view .remote-connect [hidden]{display:none!important}
+.social #view .remote-connect h3{font-size:var(--type-body);line-height:var(--line-body);font-weight:600}
+.social #view .remote-connect p{font-size:var(--type-note);line-height:var(--line-body);color:var(--mut);overflow-wrap:anywhere}
+.social #view .remote-connect p:empty{display:none}
+.social #view .remote-connect button{padding:8px 12px;border-radius:8px;color:var(--bk-action);border:1px solid currentColor;white-space:normal}
+.social #view .remote-connect button.primary{background:var(--bk-action);color:white;border-color:transparent}
+.social #view .remote-connect button:disabled{color:var(--mut);background:#F6F7FA;border-color:var(--border);cursor:not-allowed}
+.social #view .remote-connect button:enabled:hover{box-shadow:inset 0 0 0 1px currentColor}
+.social #view #remote-open{margin-top:4px}
+.social #view :is(#remote-form .options-stack,#remote-result){display:grid;gap:8px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.social #view #remote-panel{padding-top:8px}
+.social #view .remote-connect label{min-height:0;font-weight:500}
+.social #view .remote-connect :is(input,select){width:100%;min-width:0;padding:8px;border-radius:6px}
+.social #view .remote-copy{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.social #view #remote-error{color:#873510;padding:12px;border-radius:8px}
+@media(max-width:360px){.social #view .remote-copy{grid-template-columns:minmax(0,1fr)}}
+.social #view #remote-panel{padding:0}
+#remote-panel summary{display:flex;align-items:center;gap:8px;min-height:44px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;color:var(--bk-action);font-weight:500;cursor:pointer;list-style:none}
+#remote-panel summary::-webkit-details-marker{display:none}
+#remote-panel summary svg:last-child{margin-left:auto}
+#remote-panel[open] summary svg:last-child{transform:rotate(180deg)}
+.social #view #remote-panel> :not(summary){margin-top:16px}
+.social #view #remote-panel :is(label,legend){display:grid;gap:4px;min-width:0}
+.social #view #remote-panel fieldset{border:0;padding:0;margin:0;min-width:0}
+.social #view #remote-panel .choices{display:flex;flex-wrap:wrap;gap:8px}
+.social #view #remote-panel label.choice{display:flex;align-items:center;min-height:44px}
+.social #view #remote-panel input[type=radio]{width:20px;height:20px;min-height:0;padding:0;margin:0 4px 0 0}
+#remote-panel .account-list{padding:0;list-style:none}
+#remote-panel li{display:grid;gap:4px;padding:12px 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
+#remote-panel li span{font-size:var(--type-note);color:var(--mut)}
+#remote-panel .actions button{width:100%}
+#remote-result{padding:12px;background:#f6f7fa;border-radius:8px}
+
 html:has(#connect-dialog[open]){overflow:hidden}
 #connect-dialog{position:fixed;inset:0;margin:auto;width:min(480px,calc(100% - 32px));max-height:90dvh;overflow-y:auto;overscroll-behavior:contain;border-radius:12px;color:var(--navy);background:white}
 #connect-dialog::backdrop{background:rgba(10,20,40,.56)}
@@ -352,7 +386,19 @@ ${sidebar(undefined, active, user)}
     busy.hidden = false;
   }
   $('view').addEventListener('submit', event => {
-    if (!event.defaultPrevented) pending('Memutuskan koneksi…');
+    if (event.defaultPrevented) return;
+    if (dialog.contains(event.target)) {
+      const form = event.target;
+      if (form.dataset.sending) { event.preventDefault(); return; }
+      form.dataset.sending = '1';
+      const submit = form.querySelector('button[type=submit]');
+      submit.dataset.original = submit.textContent;
+      submit.textContent = form.id === 'remote-form' ? 'Membuat tautan…' : 'Mencabut…';
+      submit.disabled = true;
+      try { sessionStorage.setItem('bk.remoteSubmit', String(Date.now())); } catch {}
+      return;
+    }
+    pending('Memutuskan koneksi…');
   });
   const dialog = $('connect-dialog');
   const triggers = [...document.querySelectorAll('.connect-trigger')];
@@ -409,7 +455,8 @@ ${sidebar(undefined, active, user)}
   });
   dialog.addEventListener('keydown', event => {
     if (event.key !== 'Tab') return;
-    const stops = [...dialog.querySelectorAll('button,a[href]')];
+    const stops = [...dialog.querySelectorAll('button,a[href],summary,input:not([type=hidden]),select')]
+      .filter(item => !item.disabled && item.getClientRects().length && (item.type !== 'radio' || item.checked));
     const first = stops[0], last = stops[stops.length-1];
     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
@@ -419,8 +466,44 @@ ${sidebar(undefined, active, user)}
     if (!link || dialog.contains(link) || event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     pending('Memuat…');
   });
+  const remote = $('remote-panel');
+  remote.addEventListener('toggle', () => {
+    if (remote.open && dialog.open && !$('remote-result')) remote.scrollIntoView({block:'start'});
+  });
   window.addEventListener('pageshow', () => {
     busy.hidden = true;
+    dialog.querySelectorAll('form[data-sending]').forEach(form => {
+      delete form.dataset.sending;
+      const submit = form.querySelector('button[type=submit]');
+      submit.textContent = submit.dataset.original;
+      submit.disabled = false;
+    });
+    let attempted = false;
+    try {
+      attempted = Date.now() - Number(sessionStorage.getItem('bk.remoteSubmit')) < 120000;
+      sessionStorage.removeItem('bk.remoteSubmit');
+    } catch {}
+    const result = $('connect-link');
+    const query = new URLSearchParams(location.search);
+    const revoked = query.get('ok') === 'link-revoked';
+    if (result || revoked || (attempted && query.has('error'))) {
+      remote.open = true;
+      openConnect(triggers[0]);
+      const target = result || remote.querySelector('summary');
+      if (!result) {
+        const feedback = document.querySelector('#view > .feedback');
+        if (feedback) {
+          const notice = feedback.cloneNode(true);
+          notice.classList.add('remote-notice');
+          remote.querySelector('.remote-notice')?.remove();
+          remote.querySelector('summary').after(notice);
+        }
+      }
+      target.focus({preventScroll:true});
+      if (result) result.select();
+      remote.scrollIntoView({block:'start'});
+      return;
+    }
     const from = history.state?.bkConnectFrom;
     const params = new URLSearchParams(location.search);
     const oauthError = params.has('error_description') || params.get('error') === 'access_denied';

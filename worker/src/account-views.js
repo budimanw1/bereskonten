@@ -117,7 +117,7 @@ function socialMark(key) {
 
 export const connectButton = '<button type="button" class="primary connect-trigger" aria-haspopup="dialog" aria-controls="connect-dialog">+ Hubungkan akun</button>';
 
-export function accountsView(data = {}, notice = '') {
+export function accountsView(data = {}, notice = '', connect = {}) {
   const platforms = [
     ['instagram', 'Instagram', 'Business atau Creator', 'meta'],
     ['facebook', 'Facebook', 'Fanspage', 'meta'],
@@ -143,7 +143,7 @@ export function accountsView(data = {}, notice = '') {
       <input type="hidden" name="id" value="${esc(a.id)}">
       <button type="submit" aria-label="Putuskan ${esc(a.name)}">Putuskan</button>
     </form></td></tr>`).join('');
-  const success = notice === 'Akun berhasil diputuskan.';
+  const success = !!connect.created_url || notice === 'Akun berhasil diputuskan.' || notice === 'Tautan sambung berhasil dicabut.';
   return `<p class="plan">${ready ? `<span>${esc(s.active_accounts)}${s.account_limit != null ? ' dari ' + esc(s.account_limit) : ''} akun aktif</span>` : ''}
     ${s.plan_label ? `<span>Paket ${esc(s.plan_label)}</span>` : ''}<a href="/dashboard/billing">Ganti paket</a></p>
     ${notice ? `<p class="feedback" role="${success ? 'status' : 'alert'}">${esc(notice)}</p>` : ''}
@@ -169,34 +169,56 @@ export function accountsView(data = {}, notice = '') {
           </a>`).join('')}
         </div>
         <p id="connect-note">Instagram dan Facebook memakai koneksi Meta.</p>
-        <div class="remote-connect">
-          <h3>Akun sudah login di HP atau komputer lain?</h3>
-          <p>Kirim tautan sambung ke perangkat itu atau ke klien. Penerima cukup memberi izin di platform yang dipilih, tanpa perlu login ke BeresKonten.</p>
-          <button type="button" id="remote-open" aria-controls="remote-panel" aria-expanded="false" ${full ? 'disabled' : ''}>${icon('link')} Buat tautan sambung</button>
-          <div id="remote-panel" hidden>
-            <form id="remote-form">
-              <label for="remote-platform">Pilih platform</label>
-              <select id="remote-platform" name="platform" required>
-                <option value="">Pilih platform…</option>
-                <option value="meta">Instagram / Facebook (Meta)</option>
-                <option value="threads">Threads</option>
-                <option value="tiktok">TikTok</option>
-                <option value="youtube">YouTube</option>
-              </select>
-              <button type="submit" id="remote-create" class="primary" disabled>Buat tautan</button>
-            </form>
-            <p id="remote-message" role="status"></p>
-            <p id="remote-error" role="alert" hidden></p>
-            <div id="remote-result" hidden>
-              <label for="remote-url">Tautan sambung</label>
-              <div class="remote-copy"><input type="text" id="remote-url" readonly autocomplete="off" spellcheck="false">${copy('remote-url','Salin')}</div>
-              ${feedback('remote-url')}
-              <p>Bagikan hanya kepada pemilik akun yang dituju.</p>
-            </div>
-          </div>
-        </div>
+        ${connectLinkBlock(connect, full)}
       </div>
     </dialog>`;
+}
+
+// Backend connect with a link: form buat tautan sambung untuk dikirim ke
+// perangkat lain/klien, tautan hasil tampil sekali, daftar aktif + cabut.
+function connectLinkBlock(connect = {}, full = false) {
+  const links = (connect.links || []).filter(l => l.status === 'pending');
+  const workspaces = connect.workspaces || [];
+  const platformName = p => ({ meta: 'Facebook / Instagram (Meta)', threads: 'Threads', tiktok: 'TikTok', youtube: 'YouTube' }[p] || p);
+  const rows = links.length ? `<ul class="account-list">${links.map(l =>
+    `<li><strong>${esc(l.label || platformName(l.platform))}</strong>
+    <span>${esc(platformName(l.platform))}${l.workspace_name ? ' · ' + esc(l.workspace_name) : ''} · ${l.single_use ? 'sekali pakai' : 'bisa dipakai ulang'} · berlaku sampai ${esc(String(l.expires_at).slice(0, 10))}</span>
+    <form method="post" action="/dashboard/accounts/connect-link/revoke" data-confirm="Cabut tautan sambung ini?">
+      <input type="hidden" name="id" value="${esc(l.id)}">
+      <button type="submit">Cabut</button></form></li>`).join('')}</ul>` : '';
+  return `<div class="remote-connect">
+    <h3>Akun sudah login di HP atau komputer lain?</h3>
+    <p>Kirim tautan sambung ke perangkat itu atau ke klien. Penerima cukup memberi izin di platform yang dipilih, tanpa perlu login ke BeresKonten.</p>
+    <details id="remote-panel"${connect.created_url ? ' open' : ''}>
+      <summary>${icon('link')} Sambungkan lewat tautan ${icon('down')}</summary>
+      ${connect.created_url ? `<div id="remote-result">
+        <label for="connect-link">Tautan siap dibagikan</label>
+        <p>Salin sekarang. Tautan hanya ditampilkan sekali. Bagikan hanya kepada pemilik akun yang dituju.</p>
+        <div class="remote-copy"><input id="connect-link" value="${esc(connect.created_url)}" readonly autocomplete="off" spellcheck="false">${copy('connect-link', 'Salin tautan')}</div>${feedback('connect-link')}
+      </div>` : ''}
+      ${full ? '<p>Kuota akun penuh. <a href="/dashboard/billing">Ganti paket</a></p>' : `<form id="remote-form" method="post" action="/dashboard/accounts/connect-link"><div class="options-stack">
+      <label>Platform<select name="platform" required><option value="">Pilih platform…</option>
+        <option value="instagram">Instagram (Business atau Creator)</option>
+        <option value="facebook">Facebook (Fanspage)</option>
+        <option value="threads">Threads</option>
+        <option value="tiktok">TikTok</option>
+        <option value="youtube">YouTube (Channel)</option>
+      </select></label>
+      ${workspaces.length > 1 ? `<label>Workspace<select name="workspace_id">${workspaces.map(w =>
+        `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('')}</select></label>` : ''}
+      <label>Label (opsional)<input name="label" maxlength="80" placeholder="Misalnya, untuk klien Lemari Muslim"></label>
+      <label>Berlaku selama<select name="expires_hours">
+        <option value="24">1 hari</option>
+        <option value="72" selected>3 hari</option>
+        <option value="168">7 hari</option>
+        <option value="720">30 hari</option>
+      </select></label>
+      ${choices('Pemakaian', radios('usage', [['single', 'Sekali pakai'], ['reusable', 'Bisa dipakai ulang']], 'single'))}
+      <div class="actions"><button class="primary" type="submit">Buat tautan sambung</button></div>
+    </div></form>`}
+      ${rows ? `<h3>Tautan aktif</h3>${rows}` : ''}
+    </details>
+  </div>`;
 }
 
 export function workspacesView(workspaces = [], notice = '') {
