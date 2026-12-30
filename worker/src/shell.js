@@ -26,18 +26,26 @@ function nav(href, glyph, text, current = false) {
   return `<a class="nav${current ? ' on' : ''}" href="${href}"${current ? ' aria-current="page"' : ''} title="${text}" aria-label="${text}">${icon(glyph)}<span>${text}</span></a>`;
 }
 
-function settingsMenu(active) {
-  return `<a href="/dashboard" class="nav back-dashboard" aria-label="Kembali ke dashboard" title="Kembali ke dashboard">
+function settingsMenu(active, user) {
+  const social = active === 'accounts';
+  const groups = social ? [
+    ['Akun saya', [['settings','user','Profil dan preferensi'],['billing','card','Langganan'],['affiliate','gift','Afiliasi']]],
+    ['Workspace', [['accounts','link','Akun sosial'],['workspaces','dash','Daftar workspace'],['members','members','Anggota']]],
+    ['Integrasi', [['mcp','spark','Hubungkan AI'],['api-key','key','Kunci API']]],
+  ] : sections;
+  return `${social ? nav('/dashboard/workspaces','coffee','Workspace') : ''}
+    <a href="/dashboard" class="nav back-dashboard" aria-label="Kembali ke dashboard" title="Kembali ke dashboard">
       ${icon('left')}<span>Kembali ke dashboard</span>
     </a>
     <div class="side-menu">
       <nav class="settings-nav" aria-label="Pengaturan">
-        ${sections.map(([label, items]) => `<div role="group" aria-label="${label}">
+        ${groups.map(([label, items]) => `<div role="group" aria-label="${label}">
           <div class="group" aria-hidden="true">${label}</div>
           ${items.map(([key, glyph, text]) => nav('/dashboard/' + key, glyph, text, key === active)).join('')}
         </div>`).join('')}
       </nav>
-      <div class="foot">${nav('/auth/logout', 'logout', 'Keluar')}</div>
+      <div class="foot">${social ? nav('/docs','idea','Panduan') + nav('/dashboard/settings','user',esc(user?.name || user?.email || 'Profil')) : ''}
+        ${nav('/auth/logout', 'logout', 'Keluar')}</div>
     </div>`;
 }
 
@@ -66,12 +74,12 @@ function dashboardMenu(total) {
     </div>`;
 }
 
-function sidebar(total, active) {
+function sidebar(total, active, user) {
   const home = active === 'overview';
   return `<aside id="side" aria-label="${home ? 'Navigasi utama' : 'Navigasi pengaturan'}">
     <button id="nav-close" type="button" aria-label="Tutup menu">${icon('x')}</button>
     <a href="/dashboard" class="brand" aria-label="BeresKonten"><img src="/bereskonten-app.png" alt=""><b>Beres<span>Konten</span></b></a>
-    ${home ? dashboardMenu(total) : settingsMenu(active)}
+    ${home ? dashboardMenu(total) : settingsMenu(active, user)}
   </aside>`;
 }
 
@@ -213,21 +221,101 @@ export const shellClient = String.raw`
   if (current) current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 `;
 
+const socialStyles = `body.social{--navy:#14213D;--mut:#4A5568;--border:#E2E6ED;--bk-action:#A3164F;--bk-field:8px;color:var(--navy);background:#F6F7FA}
+.social :is(a,button):not(.skip){min-height:44px}
+.social :focus-visible{outline:3px solid #245bcc!important;outline-offset:2px!important}
+.social #side :focus-visible{outline-color:white!important;outline-offset:-3px!important}
+.social #side *{border:0;box-shadow:none}
+.social #side .nav{align-items:center;gap:8px;padding:8px;line-height:1.4;margin:0}
+.social #side .nav.on,.social #side .nav:hover{background:#304361;color:white;box-shadow:none}
+.social #side .nav.on svg,.social #side .brand span{color:white}
+.social #side .settings-nav .group{margin:16px 8px 4px;color:#bdc9db}
+.social #side .brand{height:72px;min-height:72px}
+.social #side .back-dashboard{background:#233454;margin:4px 0}
+.social #side .foot{padding:0;margin-top:24px}
+.social #side .nav span{overflow-wrap:anywhere}
+.social #view{max-width:1008px;padding:40px 24px;margin:auto}
+.social .social-title,.social .plan,.social .network-label{display:flex;align-items:center;gap:12px}
+.social #toggle{display:none}
+.social #view h1,.social #view h2,.social #view h3,.social #view p{margin:0;color:inherit;letter-spacing:normal}
+.social #view h1{font-size:1.75rem}
+.social #view h2{font-size:1.125rem;margin-bottom:16px}
+.social #view h3{font-size:1rem}
+.social #view .plan{flex-wrap:wrap;gap:0 16px;color:var(--mut);font-size:.875rem}
+.social #view a{display:inline-flex;align-items:center;color:#A3164F;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.social #view section{margin-top:32px}
+.social .surface{background:white;border:1px solid var(--border);border-radius:8px}
+.social .scroll{overflow-x:auto}
+.social #view table{display:table;min-width:744px;overflow:visible;color:var(--navy);font-size:.875rem}
+.social #view thead{display:table-header-group;position:static;clip-path:none;width:auto;height:auto;overflow:visible}
+.social #view tbody{display:table-row-group}
+.social #view tr{display:table-row;border:none}
+.social #view :is(td,th){display:table-cell;text-align:left;vertical-align:middle;padding:8px 16px;border:0;white-space:nowrap;color:inherit;font-size:inherit}
+.social #view th{padding-block:12px;color:var(--mut);background:#f9fafc;text-transform:none;letter-spacing:normal}
+.social #view td{border-top:1px solid var(--border)}
+.social #view :is(td,th):last-child{text-align:right}
+.social #view td small{display:block;color:var(--mut);font-size:.8125rem}
+.social #view form{display:block;margin:0}
+.social #view td button{background:none;color:var(--mut);border:0;padding:0 4px;font-size:.875rem}
+.social #view td button:hover{text-decoration:underline;background:#F6F7FA}
+.social .state{display:inline-block;font-size:.75rem;font-weight:600;padding:4px 8px;color:#814408;background:#fff2da;border-radius:6px}
+.social .state.active{color:#14643d;background:#e5f6ed}
+.social .platforms{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,248px),1fr));gap:16px}
+.social .platforms article{padding:20px;display:flex;flex-direction:column}
+.social #view article p,.social #view .empty p{color:var(--mut);font-size:.875rem;margin-top:8px}
+.social #view article a{justify-content:center;margin-top:20px;border:1px solid currentColor;border-radius:6px;font-size:.875rem;text-decoration:none}
+.social #view article a:hover{background:#fff4f8}
+.social .empty{padding:32px;text-align:center}
+.social #view .feedback,.social #social-busy{padding:12px 16px;background:#e5f6ed;border-radius:8px;overflow-wrap:anywhere}
+.social #view [role=alert]{background:#fff3ed;color:#873510}
+.social #view #social-busy{background:white;color:var(--mut)}
+@media(max-width:1050px){
+ .social #side #nav-close{min-width:44px;top:14px;right:4px}
+ .social #side .brand{font-size:1rem;padding:0 4px;gap:4px}
+ .social #toggle{display:inline-flex;width:44px;background:white;border:1px solid var(--border);border-radius:8px;color:var(--navy)}
+ .social #view{padding:24px 16px}
+ .social #view .plan{margin-top:8px}
+}
+@media(max-width:420px){.social #view .plan span{width:100%}.social #view .plan{row-gap:4px}}`;
+
 export function shellPage({ title, active, user, body }) {
+  const social = active === 'accounts';
   const category = sections.find(([, items]) => items.some(([key]) => key === active))?.[0] || 'Other apps';
   return `<!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · BeresKonten</title><link rel="icon" href="/favicon.ico">
-<style>${shellStyles}\n${accountStyles}</style></head>
-<body class="account-page">
-${appFrame({ user, active })}
+<style>${shellStyles}\n${accountStyles}${social ? socialStyles : ''}</style></head>
+<body class="account-page${social ? ' social' : ''}">
+${social ? `<a class="skip" href="#konten">Lewati ke konten utama</a>
+<button id="shade" aria-label="Tutup navigasi" hidden></button>
+${sidebar(total, active, user)}
+<main id="konten" tabindex="-1"><div id="view">
+  <div class="social-title"><button type="button" id="toggle" aria-controls="side" aria-label="Buka navigasi">${icon('panel')}</button><h1>${esc(title)}</h1></div>
+  ${body}` : `${appFrame({ user, active })}
 <div id="view">
   <div class="heading"><p class="crumb"><a href="/dashboard/settings">Pengaturan</a> / ${esc(category)}</p><h1>${active === 'settings' ? 'Profil dan preferensi' : esc(title)}</h1></div>
   <div class="account-content">${body}</div>
+`}
 </div></main>
 <script>(() => {
   const $ = id => document.getElementById(id);
   ${shellClient}
   ${accountClient}
+  ${social ? `
+  const busy = $('social-busy');
+  function pending(text) {
+    busy.textContent = text;
+    busy.hidden = false;
+  }
+  $('view').addEventListener('submit', event => {
+    if (!event.defaultPrevented) pending('Memutuskan koneksi…');
+  });
+  $('view').addEventListener('click', event => {
+    const link = event.target.closest('a');
+    if (!link || event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    pending(link.pathname.startsWith('/auth/') ? 'Membuka halaman otorisasi…' : 'Memuat…');
+  });
+  window.addEventListener('pageshow', () => { busy.hidden = true; });
+  ` : ''}
 })();</script></body></html>`;
 }
