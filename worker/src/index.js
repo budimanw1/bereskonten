@@ -23,6 +23,7 @@ import { listAutomations, createAutomation, updateAutomation, deleteAutomation, 
 import { listAccounts, disconnectAccount, assertAccountLimit, ensureAccountSchema, canAccessDestination, legacyOwnerId } from './accounts.js';
 import { enforceRateLimit, encryptTokenValue, decryptToken, verifyCsrf } from './security.js';
 import { handleAccountSecurity } from './account-security.js';
+import { getProfile, updateProfile, listPostingTimes, replacePostingTimes, addPostingTime, deletePostingTime, updateWorkspaceTimezone, nextQueueSlot, changePassword } from './profile-prefs.js';
 import { linkedinConfigured, linkedinScopes, linkedinAuthUrl, linkedinExchangeCode, linkedinProfile, linkedinToken, syncLinkedinDestinations, linkedinPost, linkedinPosts, linkedinInsights } from './linkedin.js';
 import { pinterestConfigured, pinterestScopes, pinterestAuthUrl, pinterestExchangeCode, pinterestProfile, pinterestBoards, pinterestToken, syncPinterestDestinations, pinterestPost, pinterestPins, pinterestInsights } from './pinterest.js';
 import { CONNECT_PLATFORMS, createConnectLink, listConnectLinks, revokeConnectLink, resolveConnectToken, startConnectAttempt, connectContext, completeConnectAttempt, failConnectAttempt, connectPage, CONNECT_COOKIE_CLEAR, ensureConnectLinkSchema } from './connect-links.js';
@@ -1006,7 +1007,14 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           { name: 'retry_delivery', description: 'Coba lagi pengiriman gagal', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'account_insights', description: 'Statistik per tujuan (Fanspage, Instagram, Threads)', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'check_api_quota', description: 'Cek kuota API/terbit per tujuan (Fanspage, Instagram, Threads)', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
-          { name: 'best_times', description: 'Jam terbaik posting', inputSchema: { type: 'object', properties: {} } },
+          { name: 'best_times', description: 'Jam posting workspace (quick pick jadwal)', inputSchema: { type: 'object', properties: { workspace_id: { type: 'string' } } } },
+          { name: 'get_profile', description: 'Profil dan preferensi pemilik API key: mode creator/developer, timezone, Google terhubung', inputSchema: { type: 'object', properties: {} } },
+          { name: 'update_profile', description: 'Ubah nama, mode (creator/developer), timezone, preferensi', inputSchema: { type: 'object', properties: { name: { type: 'string' }, mode: { type: 'string', enum: ['creator','developer'] }, timezone: { type: 'string' }, preferences: { type: 'object' } } } },
+          { name: 'list_posting_times', description: 'Daftar jam posting workspace', inputSchema: { type: 'object', properties: { workspace_id: { type: 'string' } } } },
+          { name: 'set_posting_times', description: 'Simpan sekaligus jam posting workspace (menggantikan yang lama)', inputSchema: { type: 'object', properties: { workspace_id: { type: 'string' }, times: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' }, time: { type: 'string' } }, required: ['time'] } } }, required: ['times'] } },
+          { name: 'add_posting_time', description: 'Tambah satu jam posting workspace', inputSchema: { type: 'object', properties: { workspace_id: { type: 'string' }, label: { type: 'string' }, time: { type: 'string' } }, required: ['time'] } },
+          { name: 'delete_posting_time', description: 'Hapus jam posting workspace (id atau HH:MM)', inputSchema: { type: 'object', properties: { workspace_id: { type: 'string' }, id: { type: 'string' } }, required: ['id'] } },
+          { name: 'next_queue_slot', description: 'Slot antrean berikutnya menurut jam posting dan timezone workspace', inputSchema: { type: 'object', properties: { workspace_id: { type: 'string' } } } },
           { name: 'upload_media_url', description: 'Tambah media dari URL', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
           { name: 'reply_comment', description: 'Balas komentar; platform facebook/instagram/threads', inputSchema: { type: 'object', properties: { platform: { type: 'string' }, id: { type: 'string' }, comment_id: { type: 'string' }, post_id: { type: 'string' }, text: { type: 'string' }, destination_id: { type: 'string' } }, required: ['text'] } },
           { name: 'send_dm', description: 'Kirim DM Facebook/Instagram ke penerima', inputSchema: { type: 'object', properties: { platform: { type: 'string' }, recipient_id: { type: 'string' }, conversation_id: { type: 'string' }, destination_id: { type: 'string' }, text: { type: 'string' } }, required: ['text'] } },
@@ -1061,8 +1069,11 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         if (rpc.method === 'tools/list') return reply({ tools });
         if (rpc.method === 'tools/call') {
           const name = rpc.params?.name; const args = rpc.params?.arguments || {};
-          const routes = { me: ['GET','/v1/me'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], sync_threads_account: ['POST','/v1/accounts/sync-threads'], sync_youtube_channel: ['POST','/v1/accounts/sync-youtube'], sync_linkedin_account: ['POST','/v1/accounts/sync-linkedin'], linkedin_profile: ['GET','/v1/linkedin/profile'], list_linkedin_posts: ['GET','/v1/linkedin/posts'], linkedin_insights: ['GET','/v1/linkedin/insights'], sync_pinterest_account: ['POST','/v1/accounts/sync-pinterest'], pinterest_profile: ['GET','/v1/pinterest/profile'], list_pinterest_boards: ['GET','/v1/pinterest/boards'], list_pinterest_pins: ['GET','/v1/pinterest/pins'], pinterest_insights: ['GET','/v1/pinterest/insights'], youtube_channel: ['GET','/v1/youtube/channel'], list_youtube_videos: ['GET','/v1/youtube/videos'], youtube_video_status: ['GET','/v1/youtube/video-status'], youtube_insights: ['GET','/v1/youtube/insights'], youtube_comments: ['GET','/v1/youtube/comments'], reply_youtube_comment: ['POST','/v1/youtube/reply'], youtube_quota: ['GET','/v1/youtube/quota'], threads_profile: ['GET','/v1/threads/profile'], list_threads_posts: ['GET','/v1/threads/posts'], threads_insights: ['GET','/v1/threads/insights'], threads_post_insights: ['GET','/v1/threads/post-insights'], threads_replies: ['GET','/v1/threads/replies'], reply_threads: ['POST','/v1/threads/reply'], threads_mentions: ['GET','/v1/threads/mentions'], threads_quota: ['GET','/v1/threads/quota'], instagram_profile: ['GET','/v1/instagram/profile'], list_instagram_media: ['GET','/v1/instagram/media'], instagram_insights: ['GET','/v1/instagram/insights'], instagram_media_insights: ['GET','/v1/instagram/media-insights'], instagram_comments: ['GET','/v1/instagram/comments'], reply_instagram_comment: ['POST','/v1/instagram/reply'], instagram_quota: ['GET','/v1/instagram/quota'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], create_idea_column: ['POST','/v1/idea-columns'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], calendar_posts: ['GET','/v1/calendar'], import_posts_csv: ['POST','/v1/posts/import-csv'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], run_automations: ['POST','/v1/automations/run'], list_feed: ['GET','/v1/feed'], list_mentions: ['GET','/v1/mentions'], list_workspaces: ['GET','/v1/workspaces'], create_workspace: ['POST','/v1/workspaces'], create_connect_link: ['POST','/v1/connect-links'], list_connect_links: ['GET','/v1/connect-links'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], insights_summary: ['GET','/v1/insights/summary'] };
+          const routes = { me: ['GET','/v1/me'], get_profile: ['GET','/v1/profile'], update_profile: ['PATCH','/v1/profile'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], sync_threads_account: ['POST','/v1/accounts/sync-threads'], sync_youtube_channel: ['POST','/v1/accounts/sync-youtube'], sync_linkedin_account: ['POST','/v1/accounts/sync-linkedin'], linkedin_profile: ['GET','/v1/linkedin/profile'], list_linkedin_posts: ['GET','/v1/linkedin/posts'], linkedin_insights: ['GET','/v1/linkedin/insights'], sync_pinterest_account: ['POST','/v1/accounts/sync-pinterest'], pinterest_profile: ['GET','/v1/pinterest/profile'], list_pinterest_boards: ['GET','/v1/pinterest/boards'], list_pinterest_pins: ['GET','/v1/pinterest/pins'], pinterest_insights: ['GET','/v1/pinterest/insights'], youtube_channel: ['GET','/v1/youtube/channel'], list_youtube_videos: ['GET','/v1/youtube/videos'], youtube_video_status: ['GET','/v1/youtube/video-status'], youtube_insights: ['GET','/v1/youtube/insights'], youtube_comments: ['GET','/v1/youtube/comments'], reply_youtube_comment: ['POST','/v1/youtube/reply'], youtube_quota: ['GET','/v1/youtube/quota'], threads_profile: ['GET','/v1/threads/profile'], list_threads_posts: ['GET','/v1/threads/posts'], threads_insights: ['GET','/v1/threads/insights'], threads_post_insights: ['GET','/v1/threads/post-insights'], threads_replies: ['GET','/v1/threads/replies'], reply_threads: ['POST','/v1/threads/reply'], threads_mentions: ['GET','/v1/threads/mentions'], threads_quota: ['GET','/v1/threads/quota'], instagram_profile: ['GET','/v1/instagram/profile'], list_instagram_media: ['GET','/v1/instagram/media'], instagram_insights: ['GET','/v1/instagram/insights'], instagram_media_insights: ['GET','/v1/instagram/media-insights'], instagram_comments: ['GET','/v1/instagram/comments'], reply_instagram_comment: ['POST','/v1/instagram/reply'], instagram_quota: ['GET','/v1/instagram/quota'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], create_idea_column: ['POST','/v1/idea-columns'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], calendar_posts: ['GET','/v1/calendar'], import_posts_csv: ['POST','/v1/posts/import-csv'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], run_automations: ['POST','/v1/automations/run'], list_feed: ['GET','/v1/feed'], list_mentions: ['GET','/v1/mentions'], list_workspaces: ['GET','/v1/workspaces'], create_workspace: ['POST','/v1/workspaces'], create_connect_link: ['POST','/v1/connect-links'], list_connect_links: ['GET','/v1/connect-links'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], insights_summary: ['GET','/v1/insights/summary'] };
           let route = routes[name];
+          if (name === 'list_posting_times' || name === 'set_posting_times' || name === 'add_posting_time') route = [name === 'list_posting_times' ? 'GET' : name === 'set_posting_times' ? 'PUT' : 'POST', `/v1/workspaces/${args.workspace_id || 'main'}/posting-times`];
+          if (name === 'delete_posting_time') route = ['DELETE', `/v1/workspaces/${args.workspace_id || 'main'}/posting-times/${args.id}`];
+          if (name === 'next_queue_slot') route = ['GET', `/v1/workspaces/${args.workspace_id || 'main'}/queue/next`];
           if (name === 'list_workspace_members') route = ['GET', `/v1/workspaces/${args.workspace_id || 'main'}/members`];
           if (name === 'invite_workspace_member') route = ['POST', `/v1/workspaces/${args.workspace_id || 'main'}/invites`];
           if (name === 'revoke_connect_link') route = ['DELETE', `/v1/connect-links/${args.id}`];
@@ -1070,7 +1081,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           if (!route) return json({ jsonrpc: '2.0', id: rpc.id ?? null, error: { code: -32602, message: 'tool tidak dikenal' } });
           const innerUrl = new URL(route[1], url.origin);
           if (route[0] === 'GET') for (const [k, v] of Object.entries(args)) if (v !== undefined && v !== null) innerUrl.searchParams.set(k, String(v));
-          const inner = await handleRequest(new Request(innerUrl, { method: route[0], headers: { authorization: request.headers.get('authorization') || '', 'content-type': 'application/json' }, body: ['POST','PATCH'].includes(route[0]) ? JSON.stringify(args) : undefined }), env);
+          const inner = await handleRequest(new Request(innerUrl, { method: route[0], headers: { authorization: request.headers.get('authorization') || '', 'content-type': 'application/json' }, body: ['POST','PATCH','PUT'].includes(route[0]) ? JSON.stringify(args) : undefined }), env);
           const data = await inner.text();
           return reply({ content: [{ type: 'text', text: data }], isError: !inner.ok });
         }
@@ -1095,17 +1106,69 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         return new Response(shellPage({ title: 'API key', active: 'api-key', user: request.__bkUser, body: keyListView(results) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
       }
 
-      if (path === '/dashboard/settings') {
-        await env.DB.prepare('CREATE TABLE IF NOT EXISTS settings (id TEXT PRIMARY KEY, data TEXT)').run();
+      if (path === '/dashboard/settings' || path.startsWith('/dashboard/settings/')) {
+        const me = request.__bkUser;
+        const back = (q) => new Response(null, { status: 302, headers: { location: '/dashboard/settings?' + q } });
+        const readBody = async () => (request.headers.get('content-type') || '').includes('application/json')
+          ? await request.json().catch(() => ({}))
+          : Object.fromEntries([...(await request.formData().catch(() => new FormData())).entries()]);
         if (method === 'POST') {
-          const form = await request.formData();
-          const data = Object.fromEntries([...form.entries()]);
-          await env.DB.prepare('INSERT INTO settings (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data').bind('main', JSON.stringify(data)).run();
-          return new Response(null, { status: 302, headers: { location: '/dashboard/settings?ok=1' } });
+          if (!(await csrfGuard(env, request, url))) return fail(403, 'csrf_failed', 'Permintaan ditolak: asal form tidak cocok. Muat ulang halaman lalu coba lagi.');
+          try {
+            if (path === '/dashboard/settings/password') {
+              const body = await readBody();
+              await changePassword(env, me.id, body, me.session_id);
+              return back('ok=password-changed');
+            }
+            if (path === '/dashboard/settings/posting-times/delete') {
+              const body = await readBody();
+              await deletePostingTime(env, me.id, body.workspace_id || 'main', body.id || body.time);
+              return back('ok=posting-times');
+            }
+            if (path === '/dashboard/settings/posting-times/add') {
+              const body = await readBody();
+              await addPostingTime(env, me.id, body.workspace_id || 'main', { label: body.label || '', time: body.time });
+              return back('ok=posting-times');
+            }
+            const form = await request.formData().catch(() => null);
+            const data = form ? Object.fromEntries([...form.entries()]) : await readBody();
+            // Profil + mode + timezone + preferensi tersimpan per user.
+            const profileInput = { ...data };
+            delete profileInput.email; // email masuk tidak diganti dari form profil
+            await updateProfile(env, me.id, profileInput);
+            if (data.workspace_timezone) await updateWorkspaceTimezone(env, me.id, data.workspace_id || 'main', data.workspace_timezone);
+            // Posting times workspace: field dinamis posting_time[]/posting_label[]
+            // atau empat field lama morning/midday/afternoon/evening.
+            let times = null;
+            if (form && form.getAll('posting_time').length) {
+              const labels = form.getAll('posting_label');
+              times = form.getAll('posting_time').map((time, i) => ({ time: String(time), label: String(labels[i] || '') })).filter((t) => t.time);
+            } else if (Array.isArray(data.posting_times)) times = data.posting_times;
+            else if (['morning', 'midday', 'afternoon', 'evening'].some((k) => data[k])) {
+              times = [['Morning', data.morning], ['Midday', data.midday], ['Afternoon', data.afternoon], ['Evening', data.evening]]
+                .filter(([, time]) => time).map(([label, time]) => ({ label, time }));
+            }
+            if (times) await replacePostingTimes(env, me.id, data.workspace_id || 'main', times);
+            return back('ok=1');
+          } catch (err) {
+            return back('error=' + encodeURIComponent(err.message));
+          }
         }
-        const row = await env.DB.prepare('SELECT data FROM settings WHERE id = ?').bind('main').first();
-        const v = row ? JSON.parse(row.data) : {};
-        return new Response(shellPage({ title: 'Pengaturan', active: 'settings', user: request.__bkUser, body: settingsView(request.__bkUser, v, url.searchParams.get('ok') === '1') }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+        const profile = await getProfile(env, me.id);
+        const listed = await listPostingTimes(env, me.id, url.searchParams.get('workspace_id') || 'main');
+        const byLabel = Object.fromEntries(listed.data.map((t) => [t.label.toLowerCase(), t.time]));
+        const v = {
+          ...profile.preferences, name: profile.name, email: profile.email,
+          mode: profile.mode, timezone: profile.timezone,
+          workspace_id: listed.workspace_id, workspace_timezone: listed.timezone,
+          posting_times: listed.data, next_queue: await nextQueueSlot(env, me.id, listed.workspace_id).catch(() => null),
+          morning: byLabel.morning || listed.data[0]?.time, midday: byLabel.midday || listed.data[1]?.time,
+          afternoon: byLabel.afternoon || listed.data[2]?.time, evening: byLabel.evening || listed.data[3]?.time,
+          provider: profile.provider, has_password: profile.has_password,
+          google_connected: profile.google_connected, google_email: profile.google_email,
+          error: url.searchParams.get('error') || '',
+        };
+        return new Response(shellPage({ title: 'Pengaturan', active: 'settings', user: me, body: settingsView(me, v, url.searchParams.has('ok')) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
       }
 
       if (path.startsWith('/dashboard/')) {
@@ -1530,7 +1593,34 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       }
       const body = method === 'GET' || method === 'DELETE' ? {} : (path === '/v1/posts/import-csv' && (request.headers.get('content-type') || '').includes('csv') ? { csv: await request.text() } : await request.json().catch(() => ({})));
 
-      if (path === '/v1/me' && method === 'GET') return json({ name: 'BeresKonten', timezone: 'Asia/Jakarta', platforms: PLATFORMS });
+      if (path === '/v1/me' && method === 'GET') {
+        const profile = apiUserId ? await getProfile(env, apiUserId).catch(() => null) : null;
+        return json({ name: 'BeresKonten', timezone: profile?.timezone || 'Asia/Jakarta', mode: profile?.mode || 'creator', profile, platforms: PLATFORMS });
+      }
+      if (path === '/v1/profile' && method === 'GET') return json({ data: await getProfile(env, apiUserId) });
+      if (path === '/v1/profile' && (method === 'PATCH' || method === 'PUT' || method === 'POST')) {
+        try { return json({ data: await updateProfile(env, apiUserId, body) }); }
+        catch (err) { return fail(err.status || 400, err.code || 'profile_failed', err.message); }
+      }
+      const postingTimesMatch = path.match(/^\/v1\/workspaces\/([^/]+)\/posting-times(?:\/([^/]+))?$/);
+      if (postingTimesMatch) {
+        const wsId = decodeURIComponent(postingTimesMatch[1]);
+        try {
+          if (method === 'GET') return json(await listPostingTimes(env, apiUserId, wsId));
+          if (method === 'PUT') {
+            if (body.timezone) await updateWorkspaceTimezone(env, apiUserId, wsId, body.timezone);
+            return json(await replacePostingTimes(env, apiUserId, wsId, body.times || body.posting_times || []));
+          }
+          if (method === 'POST') return json(await addPostingTime(env, apiUserId, wsId, { label: body.label || '', time: body.time }), 201);
+          if (method === 'DELETE' && postingTimesMatch[2]) return json(await deletePostingTime(env, apiUserId, wsId, decodeURIComponent(postingTimesMatch[2])));
+        } catch (err) { return fail(err.status || 400, err.code || 'posting_times_failed', err.message); }
+        return fail(405, 'method_not_allowed', 'Method tidak didukung untuk posting-times');
+      }
+      const queueMatch = path.match(/^\/v1\/workspaces\/([^/]+)\/queue\/next$/);
+      if (queueMatch && method === 'GET') {
+        try { return json({ data: await nextQueueSlot(env, apiUserId, decodeURIComponent(queueMatch[1])) }); }
+        catch (err) { return fail(err.status || 400, err.code || 'queue_failed', err.message); }
+      }
 
       if (path === '/v1/accounts' && method === 'GET') {
         return json(await listAccounts(env, apiUserId, {
@@ -1883,7 +1973,10 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         const { results } = await env.DB.prepare('SELECT * FROM webhooks WHERE user_id = ? ORDER BY created_at DESC').bind(apiUserId).all(); return json({ data: results });
       }
 
-      if (path === '/v1/insights/best-times' && method === 'GET') return json({ data: ['06:30','12:00','16:00','19:30'] });
+      if (path === '/v1/insights/best-times' && method === 'GET') {
+        const listed = await listPostingTimes(env, apiUserId, url.searchParams.get('workspace_id') || 'main');
+        return json({ data: listed.data.map((t) => t.time), posting_times: listed.data, timezone: listed.timezone, workspace_id: listed.workspace_id });
+      }
       if (path === '/v1/media/from-url' && method === 'POST') return json({ url: body.url || '' });
       if (path === '/v1/comments/reply' && method === 'POST') {
         if (body.platform === 'youtube') return handleRequest(new Request(url.origin + '/v1/youtube/reply', { method: 'POST', headers: { authorization: request.headers.get('authorization') || '', 'content-type': 'application/json' }, body: JSON.stringify({ comment_id: body.comment_id || body.id, text: body.text, destination_id: body.destination_id || null }) }), env);
@@ -1991,8 +2084,8 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           if (!found) return fail(400, 'unknown_destination', `Destination ${id} tidak ditemukan`);
         }
         if (body.expires_at && Number.isNaN(Date.parse(body.expires_at))) return fail(400, 'invalid_expires_at', 'expires_at harus tanggal ISO');
-        if (body.scheduled_at && Number.isNaN(Date.parse(body.scheduled_at))) return fail(400, 'invalid_scheduled_at', 'scheduled_at wajib tanggal ISO, mis. 2026-12-30T12:00:00+07:00');
-        if (body.scheduled_at && body.expires_at && Date.parse(body.scheduled_at) > Date.parse(body.expires_at)) return fail(400, 'schedule_after_expiry', 'Jadwal tidak boleh melewati expires_at');
+        if (body.scheduled_at && body.scheduled_at !== 'queue' && Number.isNaN(Date.parse(body.scheduled_at))) return fail(400, 'invalid_scheduled_at', 'scheduled_at wajib tanggal ISO, mis. 2026-12-30T12:00:00+07:00, atau "queue" untuk slot jam posting berikutnya');
+        if (body.scheduled_at && body.scheduled_at !== 'queue' && body.expires_at && Date.parse(body.scheduled_at) > Date.parse(body.expires_at)) return fail(400, 'schedule_after_expiry', 'Jadwal tidak boleh melewati expires_at');
         const destRows = [];
         for (const id of body.destination_ids) destRows.push(await ownedDestination(env, apiUserId, id));
         if (destRows.some(d => d.platform === 'instagram') && !body.media_url) return fail(400, 'instagram_needs_media', 'Instagram butuh media_url foto/video publik, teks saja tidak bisa');
@@ -2004,9 +2097,13 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           await env.DB.prepare('INSERT INTO idempotency (key, hash, post_id) VALUES (?, ?, ?)').bind(idempotencyKey, hash, id).run();
         }
         let post = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first();
-        if (body.scheduled_at) post = await schedulePost(env, post, new Date(body.scheduled_at).toISOString());
+        if (body.queue === true || body.scheduled_at === 'queue') {
+          const slot = await nextQueueSlot(env, apiUserId, body.workspace_id || destRows[0]?.workspace_id || 'main');
+          post = await schedulePost(env, post, slot.scheduled_at);
+        }
+        else if (body.scheduled_at) post = await schedulePost(env, post, new Date(body.scheduled_at).toISOString());
         else if (body.publish_now) { post = await schedulePost(env, post, now()); await runDueDeliveries(env); post = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first(); }
-        return json(publicPost(post), body.scheduled_at ? 202 : 201);
+        return json(publicPost(post), (body.scheduled_at || body.queue) ? 202 : 201);
       }
       const postMatch = path.match(/^\/v1\/posts\/([^/]+)(\/(schedule|publish-now|cancel))?$/);
       if (postMatch) {
@@ -2039,9 +2136,14 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           return json({ ok: true });
         }
         if (action === 'schedule' && method === 'POST') {
-          if (!body.scheduled_at || Number.isNaN(Date.parse(body.scheduled_at))) return fail(400, 'invalid_scheduled_at', 'scheduled_at wajib tanggal ISO, mis. 2026-12-30T12:00:00+07:00');
-          if (post.expires_at && Date.parse(body.scheduled_at) > Date.parse(post.expires_at)) return fail(400, 'schedule_after_expiry', 'Jadwal tidak boleh melewati expires_at');
-          const scheduled = await schedulePost(env, post, new Date(body.scheduled_at).toISOString());
+          let when = body.scheduled_at;
+          if (body.queue === true || when === 'queue') {
+            try { when = (await nextQueueSlot(env, apiUserId, body.workspace_id || post.workspace_id || 'main')).scheduled_at; }
+            catch (err) { return fail(err.status || 400, err.code || 'queue_failed', err.message); }
+          }
+          if (!when || Number.isNaN(Date.parse(when))) return fail(400, 'invalid_scheduled_at', 'scheduled_at wajib tanggal ISO, mis. 2026-12-30T12:00:00+07:00, atau queue:true untuk slot jam posting berikutnya');
+          if (post.expires_at && Date.parse(when) > Date.parse(post.expires_at)) return fail(400, 'schedule_after_expiry', 'Jadwal tidak boleh melewati expires_at');
+          const scheduled = await schedulePost(env, post, new Date(when).toISOString());
           return json(publicPost(scheduled), 202);
         }
         if (action === 'publish-now' && method === 'POST') {
