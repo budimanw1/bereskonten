@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "build": "tailwindcss -i ./index.css -o ./dist/bereskonten.css --minify",
-    "dev": "npm run build -- --watch"
+    "dev": "npm run build -- --watch",
+    "build:shell": "node build-shell.mjs"
   },
   "devDependencies": {
     "@tailwindcss/cli": "4.1.18",

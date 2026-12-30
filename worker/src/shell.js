@@ -1,3 +1,4 @@
+import { shellTheme } from './shell-theme.generated.js';
 import { connectButton } from './account-views.js';
 import { dashboardType } from './dashboard-type.js';
 // Dashboard and settings share a shell and drawer, with separate navigation.
@@ -25,7 +26,7 @@ const sections = [
 ];
 
 function nav(href, glyph, text, current = false) {
-  return `<a class="nav${current ? ' on' : ''}" href="${href}"${current ? ' aria-current="page"' : ''} title="${text}" aria-label="${text}">${icon(glyph)}<span>${text}</span></a>`;
+  return `<a class="bk-nav nav${current ? ' on' : ''}" href="${href}"${current ? ' aria-current="page"' : ''} title="${text}" aria-label="${text}">${icon(glyph)}<span>${text}</span></a>`;
 }
 
 const enterpriseSections = [
@@ -58,14 +59,14 @@ function settingsMenu(active, user) {
   const enterprise = enterprisePages.has(active);
   const groups = enterprise ? enterpriseSections : sections;
   return `${nav('/dashboard/workspaces','coffee','Workspace')}
-    <a href="/dashboard" class="nav back-dashboard" aria-label="Kembali ke dashboard" title="Kembali ke dashboard">
+    <a href="/dashboard" class="bk-nav nav back-dashboard" aria-label="Kembali ke dashboard" title="Kembali ke dashboard">
       ${icon('left')}<span>Kembali ke dashboard</span>
     </a>
     </div>
     <div class="side-menu">
       <nav class="settings-nav" aria-label="Pengaturan">
         ${groups.map(([label, items]) => `<div role="group" aria-label="${label}">
-          <div class="group" aria-hidden="true">${label}</div>
+          <div class="bk-group group" aria-hidden="true">${label}</div>
           ${items.map(([key, glyph, text]) => nav('/dashboard/' + key, glyph, text, key === active)).join('')}
         </div>`).join('')}
       </nav>
@@ -89,10 +90,10 @@ function dashboardMenu(active, user, scheduled) {
       : link;
   };
   return `${nav('/dashboard/workspaces','coffee','Workspace')}
-    <a class="primary" title="Buat post" aria-label="Buat post" href="/dashboard/compose"${active==='compose'?' aria-current="page"':''}>${icon('plus')}<span>Buat post</span></a>
+    <a class="primary bk-button bk-button--primary" title="Buat post" aria-label="Buat post" href="/dashboard/compose"${active==='compose'?' aria-current="page"':''}>${icon('plus')}<span>Buat post</span></a>
     </div>
     <div class="side-menu"><nav class="settings-nav" aria-label="Navigasi utama">
-      ${groups.map(([label,items])=>`<div role="group" aria-label="${label}"><div class="group" aria-hidden="true">${label}</div>${items.map(item).join('')}</div>`).join('')}
+      ${groups.map(([label,items])=>`<div role="group" aria-label="${label}"><div class="bk-group group" aria-hidden="true">${label}</div>${items.map(item).join('')}</div>`).join('')}
     </nav></div>
     ${nav('/dashboard/settings','gear','Pengaturan')}
     ${profileFooter(user)}`;
@@ -100,7 +101,7 @@ function dashboardMenu(active, user, scheduled) {
 
 function sidebar(total, active, user) {
   const home = active.startsWith('main-') || active === 'overview';
-  return `<aside id="side" class="settings-side" aria-label="${home ? 'Navigasi utama' : 'Navigasi pengaturan'}">
+  return `<aside id="side" class="settings-side bk-ui bk-sidebar" aria-label="${home ? 'Navigasi utama' : 'Navigasi pengaturan'}">
     <button id="nav-close" type="button" aria-label="Tutup menu">${icon('x')}</button>
     <div class="settings-top">
     <div class="brand-row"><a href="/dashboard" class="brand" aria-label="BeresKonten"><img src="/bereskonten-app.png" alt=""><b>Beres<span>Konten</span></b></a>
@@ -280,10 +281,22 @@ export const shellClient = String.raw`
     document.body.classList.toggle('open', modal);
     document.body.classList.toggle('slim', !drawer && !open);
     $('konten').inert = modal;
+    const skip = document.querySelector('.skip');
+    if (skip) skip.inert = modal;
+    if (modal) {
+      side.setAttribute('role', 'dialog');
+      side.setAttribute('aria-modal', 'true');
+    } else {
+      side.removeAttribute('role');
+      side.removeAttribute('aria-modal');
+    }
     side.inert = drawer && !open;
     $('shade').hidden = !modal;
     toggle.setAttribute('aria-expanded', String(open));
-    if (modal) $('nav-close').focus();
+    if (modal) {
+      $('nav-close').focus();
+      side.querySelector('.settings-nav [aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
+    }
     else if (drawer && hadFocus) toggle.focus();
   }
   toggle.onclick = () => menu(toggle.getAttribute('aria-expanded') !== 'true');
@@ -301,7 +314,7 @@ export const shellClient = String.raw`
   });
   menu(!mobile.matches && expanded);
   const current = side.querySelector('.settings-nav [aria-current="page"]');
-  if (current) current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (current && !mobile.matches) current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 `;
 
 const settingsFrameStyles = `
@@ -311,11 +324,11 @@ body.settings-frame{--navy:#14213D;--mut:#4A5568;--border:#E2E6ED;--bk-action:#A
 .settings-frame #side :focus-visible{outline-color:white!important;outline-offset:-3px!important}
 .settings-frame #side *{border:0;box-shadow:none}
 .settings-frame #side .nav{align-items:center;gap:8px;padding:8px;line-height:1.4;margin:0}
-.settings-frame #side .nav.on,.settings-frame #side .nav:hover{background:#304361;color:white;box-shadow:none}
 
-.settings-frame #side .settings-nav .group{margin:16px 8px 4px;color:#bdc9db}
-.settings-frame #side .brand{height:72px;min-height:72px}
-.settings-frame #side .back-dashboard{background:#233454;margin:4px 0}
+
+
+
+
 .settings-frame #side .foot{padding:0;margin-top:24px}
 .settings-frame #side .nav span{overflow-wrap:anywhere}
 .settings-frame #view{max-width:1344px;padding:40px 32px;margin:auto;box-sizing:border-box}
@@ -323,7 +336,7 @@ body.settings-frame{--navy:#14213D;--mut:#4A5568;--border:#E2E6ED;--bk-action:#A
 .settings-frame #toggle{display:none}
 .settings-frame #view h1{font-size:var(--type-page)}
 .settings-frame .settings-title{flex-wrap:wrap}
-.settings-frame .settings-title .connect-trigger{margin-left:auto}.mode-badge{margin-left:auto;background:#EAF2FF;color:#14213D;border:1px solid #CBD1DE;border-radius:999px;padding:6px 12px;font-size:var(--type-note);font-weight:600}
+.settings-frame .settings-title .connect-trigger{margin-left:auto}
 @media(max-width:1050px){.settings-frame #view{padding:24px 32px}}
 @media(max-width:639.98px){.settings-frame #view{padding:24px 16px}}
 @media(max-width:1050px){.settings-frame #side #nav-close{min-width:44px;top:14px;right:4px}}
@@ -441,80 +454,21 @@ html:has(#connect-dialog[open],#connect-link-dialog[open]){overflow:hidden}
 
 `;
 
-const settingsSidebarStyles = `
-/* Keep the two fixed regions outside the only scrolling flex child. */
-#side.settings-side{position:fixed;top:0;bottom:auto;height:100vh;height:100dvh;box-sizing:border-box;display:flex;flex-direction:column;overflow:visible;padding-bottom:max(8px,env(safe-area-inset-bottom))}
-#side.settings-side>.settings-top,#side.settings-side>.profile-footer{flex:none;background:var(--rail)}
-#side.settings-side .settings-top{padding-bottom:12px}
-#side.settings-side .settings-top .brand{height:64px;min-height:64px}
-#side.settings-side .side-menu{flex:1 1 0;min-height:0;overflow:hidden auto;overscroll-behavior:contain;scroll-padding:4px}
-#side.settings-side .settings-nav{padding-bottom:8px}
-#side.settings-side .settings-nav [role=group]{border:0;margin:0}
-#side.settings-side .settings-nav [role=group]+[role=group]{margin-top:12px;border:0}
-#side.settings-side .settings-nav .group{margin:0 8px 4px}
-#side.settings-side .nav,#side.settings-side .settings-nav .nav{margin:0;min-height:var(--control);line-height:var(--line-body);padding:4px 8px;gap:8px;align-items:center;box-sizing:border-box}
-#side.settings-side .back-dashboard{margin-top:4px}
-#side.settings-side .profile-footer{position:relative;border-top:1px solid #ffffff30;padding-top:8px}
-#profile-trigger{display:flex;align-items:center;gap:8px;padding:8px;width:100%;background:transparent;color:white;border:none;text-align:left;border-radius:8px}
-#profile-trigger:hover,#profile-trigger[aria-expanded=true]{background:#304361}
-.profile-initials{flex:none;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:#E8EDFA;color:#14213D;font-size:var(--type-note);font-weight:600}
-.profile-copy{min-width:0;flex:1}
-.profile-copy>*{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-.profile-copy strong{font-size:var(--type-body);font-weight:600}
-.profile-copy small{font-size:var(--type-badge);line-height:var(--line-badge);color:#cbd5e7}
-#profile-trigger svg{transform:rotate(180deg);width:16px;height:16px}
-.slim #profile-trigger :is(.profile-copy,svg){display:none}
-#side #profile-links{position:absolute;bottom:100%;left:0;z-index:2;width:min(252px,calc(100vw - 32px));padding:6px;background:var(--rail);color:white;border:1px solid #445779;border-radius:8px;box-shadow:0 6px 24px #101a3424;max-height:calc(100dvh - 108px);overflow:auto}
-#profile-links[hidden]{display:none}
-#side #profile-links a{display:flex;align-items:center;min-height:var(--control);padding:4px 8px;gap:8px;color:inherit;text-decoration:none;line-height:var(--line-body);font-weight:500}
-#side #profile-links a:hover,#side #profile-links a:focus-visible{background:var(--rail-active);outline-color:white!important}
-#side #profile-links hr{margin:4px 8px;border:0;border-top:1px solid #445779}
-@media(max-width:1050px){
-  #side.settings-side .settings-top .brand{padding-right:40px}
-  #side.settings-side #nav-close{top:10px}
-  #side.settings-side #profile-links{width:100%}
+function shellTopbar(active, user, title) {
+  const main = active.startsWith('main-');
+  const root = active === 'main-overview';
+  const group = enterpriseSections.find(([, items]) => items.some(([key]) => key === active));
+  const current = group?.[1].find(([key]) => key === active)?.[2] || title;
+  const trail = [];
+  if (!root) trail.push('<a href="/dashboard">Dasbor</a>');
+  if (!main && active !== 'settings') trail.push('<a href="/dashboard/settings">Pengaturan</a>');
+  trail.push(`<span aria-current="page">${esc(root ? 'Dasbor' : current)}</span>`);
+  return `<div class="bk-ui bk-topbar bk-shellbar">
+    <button type="button" id="toggle" aria-controls="side" aria-label="Buka navigasi">${icon('panel')}</button>
+    <nav aria-label="Jejak navigasi"><ol>${trail.map(item => `<li>${item}</li>`).join('')}</ol></nav>
+    <span class="bk-mode">${user?.mode === 'developer' ? 'Developer' : 'Creator & Business'}</span>
+  </div>`;
 }
-
-@media(min-width:1051px){
-  body.settings-frame{--side:248px}
-  body.settings-frame.slim{--side:68px}
-  .slim #side.settings-side{padding-inline:8px}
-  .slim #side .settings-top .primary span{display:none}
-  .slim #side.settings-side .nav{justify-content:center}
-  .slim #side #profile-trigger{justify-content:center}
-  .slim #side .settings-nav .group+.nav{margin-top:0}
-}
-#side.settings-side{
-  --rail:#14213D;--rail-soft:#DCE3F1;--rail-active:#293B5E;--rail-accent:#EC4380;
-  background:var(--rail);color:white;
-}
-#side.settings-side .brand-row{display:flex;align-items:center;justify-content:space-between}
-#side.settings-side .brand{min-width:0;color:white}
-#side.settings-side .brand img{width:32px;height:32px;border-radius:8px}
-#side.settings-side .brand span{color:var(--rail-accent)}
-#side.settings-side .nav{border-radius:8px;font-weight:400;color:white;background:transparent}
-#side.settings-side .nav svg{color:var(--rail-soft);width:var(--menu-icon);height:var(--menu-icon)}
-#side.settings-side .nav:hover,#side #profile-trigger:is(:hover,[aria-expanded=true]),#side #rail-toggle:hover{background:#233454;color:white}
-#side.settings-side .nav.on{background:var(--rail-active);color:white;font-weight:600;box-shadow:inset 3px 0 var(--rail-accent)}
-#side.settings-side .nav.on svg{color:var(--rail-accent)}
-#side.settings-side .settings-nav .group,#side .profile-copy small{color:var(--rail-soft)}
-#side.settings-side .profile-footer{margin-top:8px}
-#side.settings-side>.nav{flex:none}
-#side.settings-side .nav-count{margin-left:auto;padding:2px 8px;background:var(--rail-active);color:white;font-size:var(--type-badge);line-height:var(--line-badge);border-radius:8px}
-#side.settings-side .settings-top .primary{width:100%;border-radius:8px;background:#A3164F;color:white}
-#side.settings-side .settings-top .primary:hover{background:#82113F}
-#side.settings-side .side-menu{scrollbar-width:thin;scrollbar-color:#70809F transparent}
-#side #rail-toggle{display:none}
-@media(min-width:1051px){
-  #side #rail-toggle{display:grid;place-items:center;flex:none;width:var(--control);min-height:var(--control);background:transparent;color:var(--rail-soft);border-radius:8px;cursor:pointer;padding:0}
-  #rail-toggle svg{width:18px;height:18px}
-  .slim #side .brand-row{flex-direction:column}
-  .slim #side .settings-top .primary{padding-inline:0}
-  .slim #side .settings-top .brand{min-height:48px;height:48px}
-}
-#view .mode-badge{font-size:var(--type-badge);font-weight:500;color:#4A5568;background:white;border:1px solid #E2E6ED;border-radius:8px;padding:4px 8px}
-.settings-frame #view .settings-title{flex-wrap:wrap}
-`;
 
 export function shellPage({ title, active, user, body, pageStyles = '', scheduled }) {
   const social = active === 'accounts';
@@ -524,13 +478,15 @@ export function shellPage({ title, active, user, body, pageStyles = '', schedule
   return `<!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · BeresKonten</title><link rel="icon" href="/favicon.ico">
-<style>${shellBase}\n${accountStyles}${enterprise ? settingsFrameStyles : ''}${social ? socialStyles : ''}${pageStyles}${dashboardType}${settingsSidebarStyles}</style></head>
+<style>${shellBase}\n${accountStyles}${enterprise ? settingsFrameStyles : ''}${social ? socialStyles : ''}${pageStyles}${dashboardType}${enterprise ? shellTheme : ''}</style></head>
 <body class="account-page${enterprise ? ' settings-frame' : ''}${social ? ' social' : ''}">
 ${enterprise ? `<a class="skip" href="#konten">Lewati ke konten utama</a>
 <button id="shade" aria-label="Tutup navigasi" hidden></button>
 ${sidebar(scheduled, active, user)}
-<main id="konten" tabindex="-1"><div id="view">
-  <div class="settings-title"><button type="button" id="toggle" aria-controls="side" aria-label="Buka navigasi">${icon('panel')}</button><h1>${active === 'settings' ? 'Profil dan preferensi' : esc(title)}</h1>${main ? `<span class="mode-badge">${user?.mode==='developer'?'Developer':'Creator & Business'}</span>` : ''}${social ? connectButton : ''}</div>
+<main id="konten" tabindex="-1">
+  ${shellTopbar(active, user, title)}
+  <div id="view">
+  <div class="settings-title"><h1 class="bk-title">${active === 'settings' ? 'Profil dan preferensi' : esc(title)}</h1>${social ? connectButton : ''}</div>
   ${social ? body : '<div class="account-content">' + body + '</div>'}` : `${appFrame({ user, active })}
 <div id="view">
   <div class="heading"><p class="crumb"><a href="/dashboard/settings">Pengaturan</a> / ${esc(category)}</p><h1>${active === 'settings' ? 'Profil dan preferensi' : esc(title)}</h1></div>
