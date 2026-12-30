@@ -10,8 +10,8 @@ export const A11Y_CSS = `
 ${tokens}
 ${accessibility}
 :root{--bk-pink-text:#bc215b;--bk-pink-btn:var(--bk-action);--bk-pink-btn-hover:#a81c52;--bk-muted:#47566e;--bk-border-strong:var(--bk-control)}
-html{font-size:16px;-webkit-text-size-adjust:100%}
-body{font-size:1rem;line-height:1.6;overflow-wrap:anywhere}
+html{font-size:var(--dashboard-root,16px);-webkit-text-size-adjust:100%}
+body{font-size:var(--type-body,1rem);line-height:1.6;overflow-wrap:anywhere}
 p,li,td,th,label{overflow-wrap:break-word}
 .muted,.tagline,.sub,.trial,small,dt{color:var(--bk-muted)}
 .legal,.legal a{color:var(--bk-muted)}
@@ -23,7 +23,7 @@ aside a,header a,footer a{color:#273650}
 .btn.ghost{background:#fff0f6;color:var(--bk-pink-text)}
 .btn.ghost:hover{background:#ffe3ef;color:#a81c52}
 .plus{background:var(--bk-pink-btn)!important;color:#fff!important}
-input,select,textarea{min-height:44px;font-size:1rem;border-color:var(--bk-border-strong)!important;color:#1C2C50;background:#fff}
+input,select,textarea{min-height:44px;font-size:var(--type-input,1rem);border-color:var(--bk-border-strong)!important;color:#1C2C50;background:#fff}
 input[type=radio],input[type=checkbox]{min-height:24px;width:24px;height:24px;accent-color:var(--bk-pink-btn)}
 label{min-height:44px}
 aside a,.google,.google-btn,.links a,.back{display:flex;align-items:center;min-height:44px}
@@ -36,7 +36,7 @@ img{max-width:100%;height:auto}
 table{display:block;overflow-x:auto}
 .skip{position:absolute;left:-9999px;top:0;background:#1C2C50;color:#fff;padding:12px 18px;z-index:100;border-radius:0 0 12px 0}
 .skip:focus{left:0;color:#fff}
-@media(max-width:820px){main{padding:20px 16px 110px}h1{font-size:26px}.checklist{right:12px;left:12px;width:auto}}
+@media(max-width:820px){main{padding:20px 16px 110px}h1{font-size:var(--type-page,26px)}.checklist{right:12px;left:12px;width:auto}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
 @media(prefers-contrast:more){:root{--bk-muted:#33415c;--bk-border-strong:#5b6b82}.card,aside,table{border-color:#5b6b82}}
 `;

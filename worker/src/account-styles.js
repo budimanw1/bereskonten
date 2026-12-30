@@ -1,6 +1,6 @@
 export const accountStyles = `
 .account-page #view{max-width:1200px;margin-inline:auto}
-.account-page .heading p.crumb{margin:0 0 .6rem;font-size:.875rem;color:var(--bk-muted)}
+.account-page .heading p.crumb{margin:0 0 .6rem;font-size:var(--type-note);color:var(--bk-muted)}
 .crumb a,.account-content a:not(.primary){color:var(--bk-action);font-weight:650;text-decoration:underline;text-underline-offset:3px}
 .account-content,.account-content form,.options-stack{display:grid;gap:1.15rem;min-width:0;grid-template-columns:minmax(0,1fr)}
 .account-content .block{border:1px solid var(--bk-line);background:white;border-radius:var(--bk-radius);padding:var(--bk-space);box-shadow:var(--bk-shadow);min-width:0}
@@ -8,14 +8,14 @@ export const accountStyles = `
 .account-content .block h2+p,.account-content h3+p{margin-top:.4rem}
 .account-content :is(h2,h3){display:flex;align-items:center;gap:.7rem;line-height:1.35}
 .account-content h2 svg{height:2.1rem;width:2.1rem;border-radius:10px;background:var(--bk-tint);color:var(--bk-action);padding:7px}
-.account-content h2{font-size:1.18rem}
+.account-content h2{font-size:var(--type-section)}
 .account-content p,.account-content li{color:var(--bk-muted);line-height:1.6}
 .account-content ol{padding-inline-start:1.5rem}
 .account-content li+li{margin-top:.5rem}
 .account-content ul{padding:0;list-style:none}
-.account-content :is(input,select,button){font-size:1rem;min-height:44px}
+.account-content :is(input,select,button){font-size:var(--type-input);min-height:44px}
 .account-content input,.account-content select{width:100%;min-width:0;padding:.65rem .8rem;border-radius:var(--bk-field)}
-.account-content label{display:grid;gap:.45rem;min-width:0;font-weight:600;font-size:.92rem;align-content:start}
+.account-content label{display:grid;gap:.45rem;min-width:0;font-weight:600;font-size:var(--type-body);align-content:start}
 .account-content fieldset{border:0;padding:0;min-width:0;margin-inline:0}
 .account-content legend{font-weight:700;margin-bottom:.6rem;padding:0}
 .account-content :is(.sets,.plans){display:grid;gap:.9rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))}
@@ -31,10 +31,10 @@ export const accountStyles = `
 .account-content .align-end{align-items:flex-end}
 .account-content .split{display:grid;grid-template-columns:minmax(0,3fr) minmax(16rem,2fr);align-items:start;gap:1.15rem}
 .account-content .subtle{background:var(--bk-page);border-radius:12px;padding:1rem;overflow-wrap:anywhere}
-.account-content .subtle p{font-size:.9rem;margin-top:.35rem}
-.account-content .price{font-size:1.35rem;font-weight:750;color:var(--bk-navy);letter-spacing:-.04em}
+.account-content .subtle p{font-size:var(--type-note);margin-top:.35rem}
+.account-content .price{font-size:var(--type-page);font-weight:750;color:var(--bk-navy);letter-spacing:-.04em}
 .account-content .price small{font-weight:500;letter-spacing:0}
-.account-content .preview-msg{border-left:3px solid #a35e12;padding:.75rem 1rem;background:#fff6e6;border-radius:6px;color:#754103;font-size:.91rem}
+.account-content .preview-msg{border-left:3px solid #a35e12;padding:.75rem 1rem;background:#fff6e6;border-radius:6px;color:#754103;font-size:var(--type-note)}
 .account-content .danger{border-color:#e8bac3}
 .account-content .danger h2{color:var(--bk-danger)}
 .account-content .notice{color:var(--bk-success)}
@@ -48,15 +48,15 @@ export const accountStyles = `
 .account-content summary{cursor:pointer;min-height:44px;padding:.6rem 0;color:var(--bk-action);font-weight:650}
 .account-content .notice,.account-content .preview-msg{overflow-wrap:anywhere}
 .account-content .account-list li:last-child{padding-bottom:0}
-.account-content code,.account-content input[readonly]{background:var(--bk-page);font-family:ui-monospace,monospace;font-size:.925rem}
+.account-content code,.account-content input[readonly]{background:var(--bk-page);font-family:ui-monospace,monospace;font-size:var(--type-input)}
 .account-content .key{display:block;padding:1rem;border-radius:10px;overflow-wrap:anywhere;user-select:all}
-.account-content .primary{padding:.7rem 1.2rem;font-size:.95rem;min-height:44px}
+.account-content .primary{padding:.7rem 1.2rem;font-size:var(--type-body);min-height:44px}
 .account-content button[disabled]{background:#eef1f6;color:#526078;border:1px solid #bdc6d5;opacity:1}
 .account-content button[data-copy]{border-color:var(--bk-control)}
 .account-content [role=status]:empty{margin:0}
 .account-content a:focus-visible{text-decoration-thickness:2px}
 .account-content .tabs{display:flex;flex-wrap:wrap;gap:.45rem 1.25rem}
-.account-content .tabs a{padding:.3rem 0;font-size:.9rem}
+.account-content .tabs a{padding:.3rem 0;font-size:var(--type-body)}
 @media(max-width:830px){.account-content .split{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:540px){
  .account-page #view{padding-bottom:1.25rem}
