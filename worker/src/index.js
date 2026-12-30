@@ -20,7 +20,7 @@ import { listMembers, inviteMember, revokeInvite, removeMember, acceptInvite, ac
 import { listIdeas, createIdea, updateIdea, deleteIdea, moveIdea, listIdeaColumns, createIdeaColumn, updateIdeaColumn, deleteIdeaColumn, ideaToPost } from './ideas.js';
 import { calendarPosts, importPostsCsv, ensurePostSchema } from './calendar.js';
 import { listLinks, createLink, updateLink, deleteLink, linkStats, handleShortLink } from './links.js';
-import { listAutomations, createAutomation, updateAutomation, deleteAutomation, processComment, recordInboxEvent, verifyMetaSignature } from './automations.js';
+import { listAutomations, createAutomation, updateAutomation, deleteAutomation, processComment, recordInboxEvent, verifyMetaSignature, listAutomationRuns, testAutomation, ensureAutomationSchema } from './automations.js';
 import { listAccounts, disconnectAccount, assertAccountLimit, ensureAccountSchema, canAccessDestination, legacyOwnerId } from './accounts.js';
 import { enforceRateLimit, encryptTokenValue, decryptToken, verifyCsrf } from './security.js';
 import { handleAccountSecurity } from './account-security.js';
@@ -285,7 +285,14 @@ async function facebookPageToken(env, pageId, connectionId) {
   if (found?.access_token) return found.access_token;
   throw platformError('Token halaman Fanspage tidak ditemukan, hubungkan ulang Meta dan pilih halamannya', 403);
 }
-async function facebookContext(env, destinationId) {
+async function assertDestinationOwned(env, destination, ownerUserId) {
+  if (!ownerUserId || !destination) return;
+  if (destination.user_id === ownerUserId) return;
+  const ws = await accessibleWsIds(env, ownerUserId).catch(() => []);
+  if (destination.workspace_id && ws.includes(destination.workspace_id)) return;
+  const err = new Error('Akun tujuan bukan milik user ini'); err.code = 'forbidden'; err.status = 403; throw err;
+}
+async function facebookContext(env, destinationId, ownerUserId = null) {
   const destination = destinationId
     ? await env.DB.prepare('SELECT * FROM destinations WHERE id = ? OR chat_id = ?').bind(destinationId, destinationId).first()
     : await env.DB.prepare("SELECT * FROM destinations WHERE platform = 'facebook' ORDER BY created_at LIMIT 1").first();
@@ -293,6 +300,7 @@ async function facebookContext(env, destinationId) {
     const err = new Error('Fanspage belum terhubung, hubungkan Meta dulu lalu sinkronkan akun');
     err.code = 'needs_reauth'; throw err;
   }
+  await assertDestinationOwned(env, destination, ownerUserId);
   return { destination, pageId: destination.chat_id, token: await facebookPageToken(env, destination.chat_id, destination.connection_id), metaToken: await metaConnectionToken(env, destination.connection_id) };
 }
 async function graphGetFallback(url, token, fallbackToken) {
@@ -429,8 +437,9 @@ async function threadsContext(env, destinationId) {
   });
   return { destination, userId: destination?.chat_id || conn.open_id || 'me', token: destination?.connection_id ? conn.access_token : (env.THREADS_ACCESS_TOKEN || conn.access_token) };
 }
-async function instagramContext(env, destinationId) {
+async function instagramContext(env, destinationId, ownerUserId = null) {
   const destination = await destinationByPlatform(env, 'instagram', destinationId);
+  await assertDestinationOwned(env, destination, ownerUserId);
   const token = destination.connection_id ? await metaConnectionToken(env, destination.connection_id) : (env.INSTAGRAM_ACCESS_TOKEN || await metaConnectionToken(env));
   if (!token) throw Object.assign(new Error('Instagram belum disambungkan lewat Meta'), { code: 'needs_reauth' });
   return { destination, igId: destination.chat_id, token };
@@ -636,6 +645,59 @@ async function sendCommentDm(env, rule, comment, text) {
   }
   const { token } = await facebookContext(env, comment.destination_id || rule.destination_id);
   return graphCall(`https://graph.facebook.com/v21.0/${comment.id}/private_replies`, token, { message: text });
+}
+
+async function replyPublicComment(env, rule, comment, text) {
+  if (comment.platform === 'instagram') {
+    const { token } = await instagramContext(env, comment.destination_id || rule.destination_id);
+    return graphCall(`https://graph.facebook.com/v21.0/${comment.id}/replies`, token, { message: text });
+  }
+  const { token } = await facebookContext(env, comment.destination_id || rule.destination_id);
+  return graphCall(`https://graph.facebook.com/v21.0/${comment.id}/comments`, token, { message: text });
+}
+
+const automationCallbacks = (env) => [
+  (rule, comment, text) => sendCommentDm(env, rule, comment, text),
+  (rule, comment, text) => replyPublicComment(env, rule, comment, text),
+];
+
+// Polling cadangan webhook: hanya destination yang punya aturan aktif.
+async function pollAutomations(env, { ownerUserId = null, platform = null, destinationId = null, limit = 10 } = {}) {
+  await ensureAutomationSchema(env);
+  const { results: rules } = await env.DB.prepare(
+    'SELECT DISTINCT platform, destination_id, workspace_id FROM automations WHERE enabled = 1'
+  ).all();
+  const targets = new Map();
+  for (const r of rules) {
+    if (platform && r.platform !== platform) continue;
+    if (destinationId && r.destination_id && r.destination_id !== destinationId) continue;
+    const key = r.destination_id || (r.platform + ':any');
+    if (!targets.has(key)) targets.set(key, r);
+  }
+  if (destinationId && platform && !targets.size) targets.set(destinationId, { platform, destination_id: destinationId });
+  const outcomes = []; let checked = 0; const errors = [];
+  for (const target of targets.values()) {
+    try {
+      const comments = [];
+      if (target.platform === 'instagram') {
+        const { destination, igId, token } = await instagramContext(env, target.destination_id || destinationId, ownerUserId);
+        const media = await graphGet(`https://graph.facebook.com/v21.0/${igId}/media?fields=id&limit=${limit}`, token);
+        for (const m of media.data || []) {
+          const rows = await graphGet(`https://graph.facebook.com/v21.0/${m.id}/comments?fields=id,text,username,timestamp,from{id,username}&limit=50`, token);
+          for (const c of rows.data || []) comments.push({ id: c.id, text: c.text, platform: 'instagram', post_id: m.id, commenter_id: c.from?.id || c.username || null, commenter_name: c.username || c.from?.username || null, account_id: igId, destination_id: destination.id, workspace_id: destination.workspace_id || target.workspace_id || null, created_time: c.timestamp || null });
+        }
+      } else {
+        const { destination, pageId, token, metaToken } = await facebookContext(env, target.destination_id || destinationId, ownerUserId);
+        const feed = await graphGetFallback(`https://graph.facebook.com/v21.0/${pageId}/published_posts?fields=id,comments.limit(50){id,message,created_time,from{id,name}}&limit=${limit}`, token, metaToken);
+        for (const post of feed.data || []) for (const c of post.comments?.data || []) {
+          comments.push({ id: c.id, text: c.message, platform: 'facebook', post_id: post.id, commenter_id: c.from?.id || null, commenter_name: c.from?.name || null, account_id: pageId, destination_id: destination.id, workspace_id: destination.workspace_id || target.workspace_id || null, created_time: c.created_time || null });
+        }
+      }
+      checked += comments.length;
+      for (const comment of comments) outcomes.push(...await processComment(env, comment, ...automationCallbacks(env)));
+    } catch (err) { errors.push({ platform: target.platform, destination_id: target.destination_id || null, error: err.message }); }
+  }
+  return { checked_comments: checked, outcomes, errors };
 }
 
 async function handleRequest(request, env) {
@@ -1031,9 +1093,12 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           { name: 'list_media', description: 'Daftar media', inputSchema: { type: 'object', properties: {} } },
           { name: 'list_inbox', description: 'Daftar percakapan inbox DM Facebook/Instagram', inputSchema: { type: 'object', properties: { platform: { type: 'string' }, destination_id: { type: 'string' }, limit: { type: 'number' } } } },
           { name: 'list_automations', description: 'Daftar otomatisasi kata kunci komentar workspace', inputSchema: { type: 'object', properties: { workspace_id: { type: 'string' } } } },
-          { name: 'create_automation', description: 'Buat otomatisasi: komentar berisi kata kunci dibalas DM berisi tautan', inputSchema: { type: 'object', properties: { keyword: { type: 'string' }, dm_text: { type: 'string' }, reply: { type: 'string' }, link_url: { type: 'string' }, platform: { type: 'string' }, destination_id: { type: 'string' }, post_id: { type: 'string' }, match_type: { type: 'string' }, workspace_id: { type: 'string' } }, required: ['keyword'] } },
+          { name: 'create_automation', description: 'Buat otomatisasi: komentar berisi kata kunci dibalas DM berisi tautan', inputSchema: { type: 'object', properties: { keyword: { type: 'string' }, dm_text: { type: 'string' }, reply: { type: 'string' }, link_url: { type: 'string' }, platform: { type: 'string' }, destination_id: { type: 'string' }, post_id: { type: 'string' }, match_type: { type: 'string' }, name: { type: 'string' }, public_reply_text: { type: 'string' }, workspace_id: { type: 'string' } }, required: ['keyword','dm_text'] } },
           { name: 'update_automation', description: 'Edit otomatisasi kata kunci', inputSchema: { type: 'object', properties: { id: { type: 'string' }, keyword: { type: 'string' }, dm_text: { type: 'string' }, reply: { type: 'string' }, link_url: { type: 'string' }, platform: { type: 'string' }, destination_id: { type: 'string' }, post_id: { type: 'string' }, match_type: { type: 'string' }, enabled: { type: 'boolean' }, workspace_id: { type: 'string' } }, required: ['id'] } },
           { name: 'delete_automation', description: 'Hapus otomatisasi kata kunci', inputSchema: { type: 'object', properties: { id: { type: 'string' }, workspace_id: { type: 'string' } }, required: ['id'] } },
+          { name: 'automation_status', description: 'Status otomasi komentar: aturan, webhook, akun Instagram/Facebook, run terakhir', inputSchema: { type: 'object', properties: { workspace_id: { type: 'string' } } } },
+          { name: 'list_automation_runs', description: 'Riwayat hasil otomasi komentar (terkirim/gagal/dilewati)', inputSchema: { type: 'object', properties: { workspace_id: { type: 'string' }, automation_id: { type: 'string' }, limit: { type: 'number' } } } },
+          { name: 'test_automation', description: 'Uji kering aturan kata kunci tanpa mengirim DM', inputSchema: { type: 'object', properties: { text: { type: 'string' }, keyword: { type: 'string' }, match_type: { type: 'string' }, dm_text: { type: 'string' }, link_url: { type: 'string' }, public_reply_text: { type: 'string' } }, required: ['text','keyword'] } },
           { name: 'run_automations', description: 'Periksa komentar terbaru dan jalankan otomatisasi kata kunci', inputSchema: { type: 'object', properties: { platform: { type: 'string' }, destination_id: { type: 'string' }, limit: { type: 'number' } } } },
           { name: 'list_feed', description: 'Feed Threads', inputSchema: { type: 'object', properties: {} } },
           { name: 'list_mentions', description: 'Daftar mention', inputSchema: { type: 'object', properties: {} } },
@@ -1115,7 +1180,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         if (rpc.method === 'tools/list') return reply({ tools });
         if (rpc.method === 'tools/call') {
           const name = rpc.params?.name; const args = rpc.params?.arguments || {};
-          const routes = { me: ['GET','/v1/me'], get_profile: ['GET','/v1/profile'], update_profile: ['PATCH','/v1/profile'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], sync_threads_account: ['POST','/v1/accounts/sync-threads'], sync_youtube_channel: ['POST','/v1/accounts/sync-youtube'], sync_linkedin_account: ['POST','/v1/accounts/sync-linkedin'], linkedin_profile: ['GET','/v1/linkedin/profile'], list_linkedin_posts: ['GET','/v1/linkedin/posts'], linkedin_insights: ['GET','/v1/linkedin/insights'], sync_pinterest_account: ['POST','/v1/accounts/sync-pinterest'], pinterest_profile: ['GET','/v1/pinterest/profile'], list_pinterest_boards: ['GET','/v1/pinterest/boards'], list_pinterest_pins: ['GET','/v1/pinterest/pins'], pinterest_insights: ['GET','/v1/pinterest/insights'], youtube_channel: ['GET','/v1/youtube/channel'], list_youtube_videos: ['GET','/v1/youtube/videos'], youtube_video_status: ['GET','/v1/youtube/video-status'], youtube_insights: ['GET','/v1/youtube/insights'], youtube_comments: ['GET','/v1/youtube/comments'], reply_youtube_comment: ['POST','/v1/youtube/reply'], youtube_quota: ['GET','/v1/youtube/quota'], threads_profile: ['GET','/v1/threads/profile'], list_threads_posts: ['GET','/v1/threads/posts'], threads_insights: ['GET','/v1/threads/insights'], threads_post_insights: ['GET','/v1/threads/post-insights'], threads_replies: ['GET','/v1/threads/replies'], reply_threads: ['POST','/v1/threads/reply'], threads_mentions: ['GET','/v1/threads/mentions'], threads_quota: ['GET','/v1/threads/quota'], instagram_profile: ['GET','/v1/instagram/profile'], list_instagram_media: ['GET','/v1/instagram/media'], instagram_insights: ['GET','/v1/instagram/insights'], instagram_media_insights: ['GET','/v1/instagram/media-insights'], instagram_comments: ['GET','/v1/instagram/comments'], reply_instagram_comment: ['POST','/v1/instagram/reply'], instagram_quota: ['GET','/v1/instagram/quota'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], create_idea_column: ['POST','/v1/idea-columns'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], calendar_posts: ['GET','/v1/calendar'], import_posts_csv: ['POST','/v1/posts/import-csv'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], run_automations: ['POST','/v1/automations/run'], list_feed: ['GET','/v1/feed'], list_mentions: ['GET','/v1/mentions'], list_workspaces: ['GET','/v1/workspaces'], create_workspace: ['POST','/v1/workspaces'], create_connect_link: ['POST','/v1/connect-links'], list_connect_links: ['GET','/v1/connect-links'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], insights_summary: ['GET','/v1/insights/summary'] };
+          const routes = { me: ['GET','/v1/me'], get_profile: ['GET','/v1/profile'], update_profile: ['PATCH','/v1/profile'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], sync_threads_account: ['POST','/v1/accounts/sync-threads'], sync_youtube_channel: ['POST','/v1/accounts/sync-youtube'], sync_linkedin_account: ['POST','/v1/accounts/sync-linkedin'], linkedin_profile: ['GET','/v1/linkedin/profile'], list_linkedin_posts: ['GET','/v1/linkedin/posts'], linkedin_insights: ['GET','/v1/linkedin/insights'], sync_pinterest_account: ['POST','/v1/accounts/sync-pinterest'], pinterest_profile: ['GET','/v1/pinterest/profile'], list_pinterest_boards: ['GET','/v1/pinterest/boards'], list_pinterest_pins: ['GET','/v1/pinterest/pins'], pinterest_insights: ['GET','/v1/pinterest/insights'], youtube_channel: ['GET','/v1/youtube/channel'], list_youtube_videos: ['GET','/v1/youtube/videos'], youtube_video_status: ['GET','/v1/youtube/video-status'], youtube_insights: ['GET','/v1/youtube/insights'], youtube_comments: ['GET','/v1/youtube/comments'], reply_youtube_comment: ['POST','/v1/youtube/reply'], youtube_quota: ['GET','/v1/youtube/quota'], threads_profile: ['GET','/v1/threads/profile'], list_threads_posts: ['GET','/v1/threads/posts'], threads_insights: ['GET','/v1/threads/insights'], threads_post_insights: ['GET','/v1/threads/post-insights'], threads_replies: ['GET','/v1/threads/replies'], reply_threads: ['POST','/v1/threads/reply'], threads_mentions: ['GET','/v1/threads/mentions'], threads_quota: ['GET','/v1/threads/quota'], instagram_profile: ['GET','/v1/instagram/profile'], list_instagram_media: ['GET','/v1/instagram/media'], instagram_insights: ['GET','/v1/instagram/insights'], instagram_media_insights: ['GET','/v1/instagram/media-insights'], instagram_comments: ['GET','/v1/instagram/comments'], reply_instagram_comment: ['POST','/v1/instagram/reply'], instagram_quota: ['GET','/v1/instagram/quota'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], create_idea_column: ['POST','/v1/idea-columns'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], calendar_posts: ['GET','/v1/calendar'], import_posts_csv: ['POST','/v1/posts/import-csv'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], run_automations: ['POST','/v1/automations/run'], automation_status: ['GET','/v1/automations/status'], list_automation_runs: ['GET','/v1/automations/runs'], test_automation: ['POST','/v1/automations/test'], list_feed: ['GET','/v1/feed'], list_mentions: ['GET','/v1/mentions'], list_workspaces: ['GET','/v1/workspaces'], create_workspace: ['POST','/v1/workspaces'], create_connect_link: ['POST','/v1/connect-links'], list_connect_links: ['GET','/v1/connect-links'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], insights_summary: ['GET','/v1/insights/summary'] };
           let route = routes[name];
           if (name === 'list_posting_times' || name === 'set_posting_times' || name === 'add_posting_time') route = [name === 'list_posting_times' ? 'GET' : name === 'set_posting_times' ? 'PUT' : 'POST', `/v1/workspaces/${args.workspace_id || 'main'}/posting-times`];
           if (name === 'delete_posting_time') route = ['DELETE', `/v1/workspaces/${args.workspace_id || 'main'}/posting-times/${args.id}`];
@@ -1591,7 +1656,8 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           const outcomes = [];
           for (const entry of payload.entry || []) {
             const accountId = String(entry.id || '');
-            const dest = await env.DB.prepare('SELECT * FROM destinations WHERE chat_id = ?').bind(accountId).first().catch(() => null);
+            const destPlatform = payload.object === 'instagram' ? 'instagram' : 'facebook';
+            const dest = await env.DB.prepare('SELECT * FROM destinations WHERE chat_id = ? AND platform = ?').bind(accountId, destPlatform).first().catch(() => null);
             for (const change of entry.changes || []) {
               const v = change.value || {};
               const isComment = change.field === 'comments' || v.item === 'comment';
@@ -1601,8 +1667,9 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
                   id: v.id || v.comment_id, text: v.text || v.message, platform,
                   post_id: v.media?.id || v.post_id || null,
                   commenter_id: v.from?.id || null, commenter_name: v.from?.username || v.from?.name || null,
-                  account_id: accountId, destination_id: dest?.id || null,
-                }, (rule, comment, text) => sendCommentDm(env, rule, comment, text)));
+                  account_id: accountId, destination_id: dest?.id || null, workspace_id: dest?.workspace_id || null,
+                  created_time: v.created_time ? new Date(v.created_time * 1000).toISOString() : null,
+                }, ...automationCallbacks(env)));
               } else {
                 await recordInboxEvent(env, { platform: payload.object, account_id: accountId, kind: change.field, payload: v });
               }
@@ -1979,30 +2046,59 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         return fail(405, 'method_not_allowed', 'Method tidak didukung untuk anggota workspace');
       }
       if (path === '/v1/automations/run' && method === 'POST') {
-        const platform = (body.platform || 'instagram').toLowerCase();
-        const limit = Math.min(Number(body.limit) || 10, 25);
         try {
-          const comments = [];
-          if (platform === 'instagram') {
-            const { destination, igId, token } = await instagramContext(env, body.destination_id);
-            const media = await graphGet(`https://graph.facebook.com/v21.0/${igId}/media?fields=id&limit=${limit}`, token);
-            for (const m of media.data || []) {
-              const rows = await graphGet(`https://graph.facebook.com/v21.0/${m.id}/comments?fields=id,text,username,from{id,username}&limit=50`, token);
-              for (const c of rows.data || []) comments.push({ id: c.id, text: c.text, platform, post_id: m.id, commenter_id: c.from?.id || c.username || null, commenter_name: c.username || c.from?.username || null, account_id: igId, destination_id: destination.id });
-            }
-          } else {
-            const { destination, pageId, token, metaToken } = await facebookContext(env, body.destination_id);
-            const feed = await graphGetFallback(`https://graph.facebook.com/v21.0/${pageId}/published_posts?fields=id,comments.limit(50){id,message,from{id,name}}&limit=${limit}`, token, metaToken);
-            for (const post of feed.data || []) for (const c of post.comments?.data || []) {
-              comments.push({ id: c.id, text: c.message, platform, post_id: post.id, commenter_id: c.from?.id || null, commenter_name: c.from?.name || null, account_id: pageId, destination_id: destination.id });
-            }
-          }
-          const outcomes = [];
-          for (const comment of comments) {
-            outcomes.push(...await processComment(env, comment, (rule, c, text) => sendCommentDm(env, rule, c, text)));
-          }
-          return json({ checked_comments: comments.length, outcomes });
-        } catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message + (platform === 'instagram' ? ' (otomatisasi Instagram butuh izin instagram_manage_comments + instagram_manage_messages)' : ' (otomatisasi Facebook butuh izin pages_manage_engagement + pages_messaging)')); }
+          return json(await pollAutomations(env, {
+            ownerUserId: apiUserId,
+            platform: body.platform ? String(body.platform).toLowerCase() : null,
+            destinationId: body.destination_id || null,
+            limit: Math.min(Number(body.limit) || 10, 25),
+          }));
+        } catch (err) { return fail(err.status || 502, err.code || 'failed', err.message); }
+      }
+      if (path === '/v1/automations/status' && method === 'GET') {
+        try {
+          const listed = await listAutomations(env, apiUserId, url.searchParams.get('workspace_id') || undefined);
+          const runs = await listAutomationRuns(env, apiUserId, { workspace_id: listed.workspace_id, limit: 10 });
+          const ws = await accessibleWsIds(env, apiUserId); const ph = ws.map(() => '?').join(',') || "''";
+          const { results: accounts } = await env.DB.prepare(
+            `SELECT id, platform, name, username FROM destinations WHERE platform IN ('instagram','facebook') AND (user_id = ? OR workspace_id IN (${ph})) ORDER BY platform, created_at`
+          ).bind(apiUserId, ...ws).all().catch(() => ({ results: [] }));
+          return json({
+            workspace_id: listed.workspace_id,
+            rules: listed.data, accounts, recent_runs: runs.data,
+            webhook: {
+              url: 'https://bereskonten.pages.dev/webhooks/meta',
+              verify_token_configured: Boolean(env.META_WEBHOOK_VERIFY_TOKEN),
+              app_secret_configured: Boolean(env.META_APP_SECRET),
+              note: 'Webhook aktif setelah callback URL + verify token didaftarkan di Meta app (object instagram: comments, messages; object page: feed, messages) dan akun disubscribe. Polling cron tiap 5 menit berjalan sebagai cadangan untuk aturan aktif.',
+            },
+            polling: { cron: 'tiap 5 menit', only_active_rules: true },
+            limits: { anti_spam: 'sekali per pengomentar per postingan per aturan', max_sends_per_rule_per_hour: 50, comment_max_age_days: 7 },
+          });
+        } catch (err) { return fail(err.status || 400, err.code || 'automation_status_failed', err.message); }
+      }
+      if (path === '/v1/automations/runs' && method === 'GET') {
+        try {
+          return json(await listAutomationRuns(env, apiUserId, {
+            workspace_id: url.searchParams.get('workspace_id') || undefined,
+            automation_id: url.searchParams.get('automation_id') || undefined,
+            limit: url.searchParams.get('limit') || undefined,
+          }));
+        } catch (err) { return fail(err.status || 400, err.code || 'automation_runs_failed', err.message); }
+      }
+      if (path === '/v1/automations/test' && method === 'POST') {
+        try { return json({ data: testAutomation(body) }); }
+        catch (err) { return fail(err.status || 400, err.code || 'automation_test_failed', err.message); }
+      }
+      if (path === '/v1/automations/subscribe-webhook' && method === 'POST') {
+        // Subscribe Fanspage ke webhook app; field Instagram comments/messages
+        // diatur di Meta app webhook object instagram.
+        try {
+          const { destination, pageId, token } = await facebookContext(env, body.destination_id, apiUserId);
+          const result = await graphCall(`https://graph.facebook.com/v21.0/${pageId}/subscribed_apps`, token,
+            { subscribed_fields: ['feed', 'messages', 'messaging_postbacks'] });
+          return json({ ok: true, destination_id: destination.id, page_id: pageId, result });
+        } catch (err) { return fail(err.status || 502, err.code || 'subscribe_failed', err.message); }
       }
       if (path === '/v1/automations' || path.startsWith('/v1/automations/')) {
         if (!apiUserId) return fail(403, 'api_key_not_bound_to_user', 'API key ini belum terikat user. Buat API key baru dari dashboard agar otomatisasi terisolasi per user');
@@ -2316,6 +2412,9 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
 export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(runDueDeliveries(env));
+    if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() % 5 === 0) {
+      ctx.waitUntil(pollAutomations(env).catch(() => null));
+    }
   },
   fetch: handleRequest,
 };

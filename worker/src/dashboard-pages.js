@@ -1,7 +1,7 @@
 import { listIdeas, createIdea, createIdeaColumn, moveIdea } from './ideas.js';
 import { calendarPosts, importPostsCsv } from './calendar.js';
 import { listLinks, createLink, linkStats } from './links.js';
-import { listAutomations, createAutomation, updateAutomation } from './automations.js';
+import { listAutomations, createAutomation, updateAutomation, deleteAutomation, listAutomationRuns } from './automations.js';
 import { dashboardHomeHtml } from './dashboard-home.js';
 
 export const pages = new Map([
@@ -30,7 +30,19 @@ export async function dashboardPage(env, request, url, model, csrfGuard) {
         case 'ideas/add': await createIdea(env, uid, {...scope,text:field('text'),column_id:field('column_id')}); break;
         case 'ideas/move': await moveIdea(env, uid, id, {...scope,column_id:field('column_id')}); break;
         case 'links/create': await createLink(env, uid, {...scope,url:field('url'),slug:field('slug')}, url.origin); break;
-        case 'inbox/create': await createAutomation(env, uid, {...scope,platform:field('platform'),keyword:field('keyword'),reply:field('reply')}); break;
+        case 'inbox/create': await createAutomation(env, uid, {...scope,
+          name:field('name')||undefined, platform:field('platform')||'instagram',
+          destination_id:field('destination_id')||null, keyword:field('keyword'),
+          match_type:field('match_type')||'contains', dm_text:field('dm_text')||field('reply'),
+          link_url:field('link_url')||null, public_reply_text:field('public_reply_text')||null,
+          post_id:field('post_id')||null, enabled:field('enabled') !== '0'}); break;
+        case 'inbox/update': await updateAutomation(env, uid, id, {...scope,
+          name:field('name'), platform:field('platform')||undefined,
+          destination_id:field('destination_id')||null, keyword:field('keyword')||undefined,
+          match_type:field('match_type')||undefined, dm_text:field('dm_text')||field('reply')||undefined,
+          link_url:field('link_url')||null, public_reply_text:field('public_reply_text')||null,
+          post_id:field('post_id')||null}); break;
+        case 'inbox/delete': await deleteAutomation(env, uid, id, scope.workspace_id); break;
         case 'inbox/toggle': await updateAutomation(env, uid, id, {...scope,enabled:field('enabled') === '1'}); break;
         case 'calendar/import': {
           const file = form.get('csv');
@@ -51,7 +63,11 @@ export async function dashboardPage(env, request, url, model, csrfGuard) {
       data.links = await listLinks(env,uid,ws,url.origin);
       if (q.get('link')) data.detail = await linkStats(env,uid,q.get('link'),{workspace_id:ws,origin:url.origin,days:30});
     }
-    if (page === 'inbox') data.rules = await listAutomations(env,uid,ws);
+    if (page === 'inbox') {
+      data.rules = await listAutomations(env,uid,ws);
+      data.runs = await listAutomationRuns(env,uid,{workspace_id:data.rules.workspace_id,limit:50});
+      data.automationAccounts = (model.destinations||[]).filter(d=>['instagram','facebook'].includes(d.platform));
+    }
     if (page === 'calendar') {
       if (!/^\d{4}-(0[1-9]|1[012])$/.test(data.month)) data.month = new Date(Date.now()+7*3600000).toISOString().slice(0,7);
       data.calendar = await calendarPosts(env,{ownerUserId:uid,workspace_id:ws,date:data.month+'-01',view:'month'});
