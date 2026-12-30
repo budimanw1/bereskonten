@@ -259,7 +259,27 @@ const socialStyles = `
 .social #view h1,.social #view h2,.social #view h3,.social #view p{margin:0;color:inherit;letter-spacing:normal}
 .social #view h2{font-size:var(--type-section);margin-bottom:16px}
 .social #view h3{font-size:var(--type-section)}
-.social #view .plan{flex-wrap:wrap;gap:0 16px;color:var(--mut);font-size:var(--type-note)}
+.social #view .plan{flex-wrap:nowrap;gap:8px;color:var(--mut);font-size:var(--type-note);white-space:nowrap;overflow:hidden}
+.social #view .plan span{overflow:hidden;text-overflow:ellipsis}
+.social #view .plan a{flex:none}
+.social-list{list-style:none;margin:0;padding:0;overflow:visible}
+.social-account{position:relative;display:flex;align-items:center;gap:14px;padding:16px;min-width:0}
+.social-account+.social-account{border-top:1px solid var(--border)}
+.social-avatar{position:relative;flex:none;width:52px;height:52px;border-radius:50%;background:#14213D;color:white;display:grid;place-items:center;font-weight:700;font-size:20px}
+.social-avatar>img{width:100%;height:100%;object-fit:cover;border-radius:50%}
+.social-platform{position:absolute;right:-4px;bottom:-4px;width:24px;height:24px;border-radius:50%;background:white;border:2px solid white;display:grid;place-items:center}
+.social-platform svg{width:20px;height:20px}
+.social-main{flex:1;min-width:0;display:grid;gap:2px}
+.social-main strong,.social-main small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.social-main small{color:var(--mut);font-size:var(--type-note)}
+.social-menu{flex:none;position:relative}
+.social-menu summary{list-style:none;cursor:pointer;width:44px;height:44px;display:grid;place-items:center;border-radius:8px;font-weight:700;color:var(--mut)}
+.social-menu summary::-webkit-details-marker{display:none}
+.social-menu summary:hover{background:#F6F7FA}
+.social-menu form{position:absolute;right:0;top:48px;z-index:5;background:white;border:1px solid var(--border);border-radius:8px;box-shadow:0 8px 24px rgba(20,33,61,.14);padding:6px}
+.social-menu button{background:none;border:0;color:#B42318;padding:10px 14px;min-height:44px;white-space:nowrap;cursor:pointer;border-radius:6px}
+.social-menu button:hover{background:#FFF1F0}
+@media(max-width:420px){.social-account{gap:10px;padding:14px 12px}.social-avatar{width:46px;height:46px}.social-account .state{padding-inline:6px}}
 .social #view a{display:inline-flex;align-items:center;color:#A3164F;font-weight:600;text-decoration:underline;text-underline-offset:3px}
 .social #view section{margin-top:32px}
 .social .surface{background:white;border:1px solid var(--border);border-radius:8px}
@@ -342,7 +362,7 @@ html:has(#connect-dialog[open],#connect-link-dialog[open]){overflow:hidden}
 
  .social #view .plan{margin-top:8px}
 }
-@media(max-width:420px){.social #view .plan span{width:100%}.social #view .plan{row-gap:4px}}
+
 `;
 
 export function shellPage({ title, active, user, body }) {

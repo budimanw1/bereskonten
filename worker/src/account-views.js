@@ -137,26 +137,29 @@ export function accountsView(data = {}, notice = '', connect = {}) {
     if (!value || isNaN(d.getTime())) return '—';
     return d.getUTCDate() + ' ' + 'Jan Feb Mar Apr Mei Jun Jul Agu Sep Okt Nov Des'.split(' ')[d.getUTCMonth()] + ' ' + d.getUTCFullYear();
   };
-  const rows = accounts.map(a => `<tr>
-    <td><strong>${esc(a.name)}</strong>${a.username ? `<small>${esc(a.username)}</small>` : ''}</td>
-    <td><span class="network-label">${platformIcon(a.platform)}${esc(platforms.find(p => p[0] === a.platform)?.[1] || a.platform)}</span></td>
-    <td>${dateLabel(a.connected_since)}</td>
-    <td><span class="state${a.status === 'active' ? ' active' : ''}">${esc(a.status_label || a.status)}</span></td>
-    <td><form method="post" action="/dashboard/accounts/disconnect" data-confirm="Putuskan koneksi ${esc(a.name)} dari BeresKonten?">
+  const rows = accounts.map(a => {
+    const platformName = platforms.find(p => p[0] === a.platform)?.[1] || a.platform;
+    const initial = esc(String(a.name || '?').trim().charAt(0).toUpperCase() || '?');
+    return `<li class="social-account">
+    <span class="social-avatar">${a.picture_url ? `<img src="${esc(a.picture_url)}" alt="" loading="lazy">` : `<span aria-hidden="true">${initial}</span>`}<span class="social-platform" title="${esc(platformName)}">${brandPaths[a.platform] ? socialMark(a.platform) : platformIcon(a.platform)}</span></span>
+    <span class="social-main"><strong>${esc(a.name)}</strong>${a.username ? `<small>${esc(a.username)}</small>` : ''}
+      <small>${esc(platformName)} · Tersambung ${dateLabel(a.connected_since)}</small></span>
+    <span class="state${a.status === 'active' ? ' active' : ''}">${esc(a.status_label || a.status)}</span>
+    <details class="social-menu"><summary aria-label="Aksi untuk ${esc(a.name)}">•••</summary>
+      <form method="post" action="/dashboard/accounts/disconnect" data-confirm="Putuskan koneksi ${esc(a.name)} dari BeresKonten?">
       <input type="hidden" name="id" value="${esc(a.id)}">
       <button type="submit" aria-label="Putuskan ${esc(a.name)}">Putuskan</button>
-    </form></td></tr>`).join('');
+    </form></details></li>`;
+  }).join('');
   const success = notice === 'Akun berhasil diputuskan.';
-  return `<p class="plan">${ready ? `<span>${esc(s.active_accounts)}${s.account_limit != null ? ' dari ' + esc(s.account_limit) : ''} akun aktif</span>` : ''}
-    ${s.plan_label ? `<span>Paket ${esc(s.plan_label)}</span>` : ''}<a href="/dashboard/billing">Ganti paket</a></p>
+  return `<p class="plan">${ready ? `<span>${esc(s.active_accounts)}${s.account_limit != null ? ' dari ' + esc(s.account_limit) : ''} akun aktif${s.plan_label ? ' · Paket ' + esc(s.plan_label) : ''}.</span>` : ''}
+    <a href="/dashboard/billing">Ganti paket</a></p>
     ${notice ? `<p class="feedback" role="${success ? 'status' : 'alert'}">${esc(notice)}</p>` : ''}
     <p id="social-busy" role="status" hidden>Memuat…</p>
     <section><h2 id="linked">Akun terhubung</h2>
     ${!ready ? `<div class="surface empty" role="alert">Daftar akun gagal dimuat. <a href="/dashboard/accounts">Coba lagi</a></div>` :
       !rows ? `<div class="surface empty"><p>Hubungkan akun sosial pertama untuk mulai menjadwalkan konten.</p>${connectButton}</div>` :
-      `<div class="surface scroll" role="region" tabindex="0" aria-labelledby="linked"><table aria-labelledby="linked">
-      <thead><tr>${['Akun','Platform','Tersambung','Status','Aksi'].map(label => `<th scope="col">${label}</th>`).join('')}</tr></thead>
-      <tbody>${rows}</tbody></table></div>`}
+      `<ul class="surface social-list" aria-labelledby="linked">${rows}</ul>`}
     </section>
     <dialog id="connect-dialog" aria-labelledby="connect-title" aria-describedby="connect-note">
       <div class="connect-inner">
