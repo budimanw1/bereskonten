@@ -6,7 +6,7 @@
 // menyatakan pengiriman belum aktif (token tetap dibuat dan tersimpan hash-nya).
 import { ensureAuthTables, createSession, loginPage, currentUser } from './google-auth.js';
 import { A11Y_CSS } from './a11y-css.js';
-import { AUTH_CSS, AUTH_BRAND_HTML } from './auth-css.js';
+import { AUTH_CSS, AUTH_BRAND_HTML, GOOGLE_G } from './auth-css.js';
 
 const TRIAL_DAYS = 14;
 const SESSION_DAYS = 30;
@@ -85,22 +85,8 @@ function authCard({ title, sub, inner, split = false }) {
   return `<!doctype html><html lang="id"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} | BeresKonten</title><link rel="icon" href="/favicon.ico">
-<style>*{box-sizing:border-box;margin:0}body{min-height:100dvh;display:grid;place-items:center;padding:24px 16px;font:15px/1.55 system-ui,sans-serif;color:#1C2C50;background:radial-gradient(circle at 85% -10%,rgba(236,67,128,.35),transparent 55%),linear-gradient(160deg,#16223f,#1C2C50 55%,#24365f)}
-.card{width:min(430px,100%);background:#fff;border-radius:22px;padding:clamp(28px,6vw,40px);box-shadow:0 24px 60px rgba(6,12,30,.45)}
-.logo{font-size:30px;font-weight:800;letter-spacing:-.8px;text-align:center}.logo span{color:#EC4380}
-.tagline{color:#586680;font-size:13px;text-align:center;margin-top:2px}
-h1{font-size:21px;letter-spacing:-.4px;margin:24px 0 6px;text-align:center}.sub{color:#586680;font-size:14px;text-align:center}
-.banner{margin-top:16px;padding:12px 14px;border-radius:12px;background:#fff2d8;color:#7a5200;font-size:13.5px;border:1px solid #f0dcab}
-.ok{background:#e2f7ee;color:#0b5c3a;border-color:#bfe8d2}
-label{display:block;font-weight:650;font-size:13.5px;margin-top:14px}
-input{width:100%;margin-top:6px;padding:12px;border:1.5px solid #d6ddeb;border-radius:12px;font:inherit}
-.btn{display:block;width:100%;margin-top:18px;padding:13px;border:0;border-radius:14px;background:#EC4380;color:#fff;font:inherit;font-weight:700;cursor:pointer;text-align:center;text-decoration:none}
-.btn.ghost{background:#fff0f6;color:#bc215b}
-.google{display:flex;align-items:center;justify-content:center;margin-top:16px;padding:13px;border:1.5px solid #d6ddeb;border-radius:14px;color:#1C2C50;font-weight:650;text-decoration:none}
-.trial{margin-top:16px;font-size:13px;color:#586680;text-align:center}.trial b{color:#bc215b}
-.legal{margin-top:14px;font-size:12px;color:#8a97ad;text-align:center}.legal a{color:#8a97ad}
-.links{margin-top:18px;text-align:center;font-size:13.5px}.links a{color:#bc215b;font-weight:650}${A11Y_CSS}${AUTH_CSS}</style></head>
-<body>${split ? `<div class="auth-split">${AUTH_BRAND_HTML}` : ''}<main class="card"><p class="logo">Beres<span>Konten</span></p><p class="tagline">Konten tayang, urusan beres.</p>
+<style>${A11Y_CSS}\n${AUTH_CSS}</style></head>
+<body>${split ? `<div class="auth-split">${AUTH_BRAND_HTML}` : ''}<main class="card">${split ? '' : '<p class="logo">Beres<span>Konten</span></p><p class="tagline">Konten tayang, urusan beres.</p>'}
 <h1>${esc(title)}</h1><p class="sub">${esc(sub)}</p>${inner}
 <p class="legal">Dengan melanjutkan, kamu menyetujui <a href="/terms">Syarat Layanan</a> dan <a href="/privacy">Kebijakan Privasi</a> BeresKonten.</p>
 </main>${split ? '</div>' : ''}</body></html>`;
@@ -109,17 +95,17 @@ input{width:100%;margin-top:6px;padding:12px;border:1.5px solid #d6ddeb;border-r
 export function registerPage({ message = '', name = '', email = '' } = {}) {
   return authCard({
     title: 'Buat akun BeresKonten',
-    sub: 'Jadwalkan dan terbitkan konten ke semua platformmu.', split: true,
+    sub: 'Coba Pro gratis selama 14 hari tanpa kartu kredit.', split: true,
     inner: `${message ? `<p class="banner" role="alert">${esc(message)}</p>` : ''}
-    <a class="google" href="/auth/google/start">Daftar dengan Google</a>
+    <a class="google" href="/auth/google/start">${GOOGLE_G}Daftar dengan Google</a>
     <p class="divider">atau pakai email</p>
     <form class="auth-form" method="post" action="/register">
       <div class="field"><label for="f-name">Nama</label><input id="f-name" name="name" required maxlength="80" autocomplete="name" value="${esc(name)}"></div>
       <div class="field"><label for="f-email">Email</label><input id="f-email" name="email" type="email" required autocomplete="email" value="${esc(email)}"></div>
-      <div class="field"><label for="f-password">Kata sandi<small>min. 8 karakter</small></label><input id="f-password" name="password" type="password" required minlength="8" autocomplete="new-password"></div>
+      <div class="field"><label for="f-password">Kata sandi<small>Min. 8 karakter</small></label><input id="f-password" name="password" type="password" required minlength="8" autocomplete="new-password"></div>
       <button class="btn" type="submit">Buat akun</button>
     </form>
-    <p class="trial switch">Langsung dapat <b>Pro Trial 14 hari</b>, tanpa kartu. Sudah punya akun? <a href="/login">Masuk</a></p>`,
+    <p class="trial switch">Sudah punya akun? <a href="/login">Masuk</a></p>`,
   });
 }
 
@@ -311,31 +297,35 @@ export async function handleOnboarding(request, env, url, path) {
     sub: 'Tiga langkah singkat biar BeresKonten pas buat caramu kerja.',
     inner: `<form method="post" action="/welcome" id="wiz">
       <section data-step="1">
-        <p class="trial" style="text-align:left"><b>Langkah 1 dari 3</b> · Kamu pakai BeresKonten sebagai apa?</p>
+        <progress aria-label="Langkah 1 dari 3" value="1" max="3"></progress>
+        <h2 tabindex="-1">Langkah 1 dari 3 · Kamu pakai BeresKonten sebagai apa?</h2>
         ${[['creator-bisnis','Kreator & Bisnis','Kelola konten brand atau usahamu sendiri'],['freelancer','Freelancer','Kelola konten untuk beberapa klien'],['agency','Agency','Tim yang mengelola banyak brand']].map(([v,t,d],i)=>`
-        <label style="border:1.5px solid #d6ddeb;border-radius:14px;padding:14px;cursor:pointer"><input type="radio" name="account_type" value="${v}" ${i===0?'checked':''} style="width:auto;margin-right:8px"><b>${t}</b><br><span style="color:#586680;font-weight:400">${d}</span></label>`).join('')}
+        <label><input type="radio" name="account_type" value="${v}" ${i===0?'checked':''}><b>${t}</b><span>${d}</span></label>`).join('')}
         <button class="btn" type="button" data-next>Lanjut</button>
       </section>
       <section data-step="2" hidden>
-        <p class="trial" style="text-align:left"><b>Langkah 2 dari 3</b> · Hubungkan akun pertamamu</p>
+        <progress aria-label="Langkah 2 dari 3" value="2" max="3"></progress>
+        <h2 tabindex="-1">Langkah 2 dari 3 · Hubungkan akun pertamamu</h2>
         <a class="google" href="/auth/meta/start">Hubungkan Instagram / Fanspage</a>
         <a class="google" href="/auth/threads/start">Hubungkan Threads</a>
-        <p class="trial">Platform lain (TikTok, YouTube, LinkedIn, X, Pinterest, Telegram, Discord) bisa dihubungkan dari dashboard.</p>
-        <button class="btn" type="button" data-next>Lanjut</button>
-        <button class="btn ghost" type="button" data-next>Nanti saja</button>
+        <p class="trial">Kamu juga bisa menambahkan akun lain dari menu Koneksi akun di dasbor.</p>
+        <button class="btn" type="button" data-next>Lanjut tanpa menghubungkan akun</button>
+        <button class="step-back" type="button" data-back>Kembali</button>
       </section>
       <section data-step="3" hidden>
-        <p class="trial" style="text-align:left"><b>Langkah 3 dari 3</b> · Mau mulai dari mana?</p>
+        <progress aria-label="Langkah 3 dari 3" value="3" max="3"></progress>
+        <h2 tabindex="-1">Langkah 3 dari 3 · Mau mulai dari mana?</h2>
         ${[['post','Tulis post pertamaku'],['kalender','Susun kalender konten'],['ai','Ngobrol dengan AI (Claude/ChatGPT) lewat MCP']].map(([v,t],i)=>`
-        <label style="border:1.5px solid #d6ddeb;border-radius:14px;padding:14px;cursor:pointer"><input type="radio" name="start" value="${v}" ${i===0?'checked':''} style="width:auto;margin-right:8px"><b>${t}</b></label>`).join('')}
+        <label><input type="radio" name="start" value="${v}" ${i===0?'checked':''}><b>${t}</b></label>`).join('')}
         <button class="btn" type="submit">Mulai</button>
         <button class="btn ghost" type="submit" name="start" value="dashboard">Lewati, ke dashboard</button>
+        <button class="step-back" type="button" data-back>Kembali</button>
       </section>
     </form>
     <script>
-    document.querySelectorAll('[data-next]').forEach((b) => b.addEventListener('click', () => {
-      const cur = b.closest('[data-step]'); const next = cur.nextElementSibling;
-      if (next) { cur.hidden = true; next.hidden = false; }
+    document.querySelectorAll('#wiz [data-next], #wiz [data-back]').forEach((b) => b.addEventListener('click', () => {
+      const cur = b.closest('[data-step]'); const next = b.hasAttribute('data-back') ? cur.previousElementSibling : cur.nextElementSibling;
+      if (next) { cur.hidden = true; next.hidden = false; next.querySelector('h2').focus(); }
     }));
     </script>`,
   }));

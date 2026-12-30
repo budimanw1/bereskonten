@@ -1,7 +1,7 @@
 // Halaman Syarat Layanan & Kebijakan Privasi BeresKonten.
 // Isi ditulis jujur sesuai layanan saat ini; jangan klaim fitur/harga/kepatuhan
 // yang belum tentu. Perbarui tanggal berlaku bila isi berubah berarti.
-import { A11Y_CSS } from './a11y-css.js';
+import { readingStyles, publicHeader, publicFooter, readingClient } from './public-views.js';
 
 const EFFECTIVE = '30 Desember 2026';
 
@@ -12,37 +12,25 @@ function legalPage({ title, intro, sections }) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title} | BeresKonten</title><link rel="icon" href="/favicon.ico">
 <meta name="description" content="${title} BeresKonten. Konten tayang, urusan beres.">
-<style>*{box-sizing:border-box;margin:0}
-body{font:16px/1.7 system-ui,-apple-system,"Segoe UI",sans-serif;color:#1C2C50;background:#f5f7fb;padding:28px 16px 56px}
-main{width:min(760px,100%);margin:auto;background:#fff;border:1px solid #d7dfea;border-radius:20px;padding:clamp(24px,5vw,44px)}
-.brand{display:flex;align-items:center;gap:12px;text-decoration:none;color:#1C2C50;min-height:44px}
-.brand img{width:44px;height:44px;border-radius:50%}
-.brand b{font-size:22px;letter-spacing:-.5px}.brand b span{color:#bc215b}
-h1{font-size:clamp(26px,5vw,34px);line-height:1.2;letter-spacing:-.6px;margin:22px 0 8px}
-.effective{color:#47566e;font-size:14px}
-.intro{margin-top:14px}
-nav.toc{margin:22px 0;padding:16px 20px;background:#f2f5fa;border-radius:14px}
-nav.toc p{font-weight:700;margin-bottom:6px}
-nav.toc ol{padding-left:22px}
-nav.toc a{color:#bc215b;display:inline-flex;align-items:center;min-height:32px}
-section{margin-top:28px;scroll-margin-top:16px}
-h2{font-size:20px;line-height:1.3;margin-bottom:8px}
-p,li{color:#273650}
-ul,ol{padding-left:24px;margin-top:6px}
-li{margin-top:4px}
-a{color:#bc215b}
-.foot{margin-top:36px;padding-top:18px;border-top:1px solid #d7dfea;display:flex;flex-wrap:wrap;gap:8px 20px}
-.foot a{display:inline-flex;align-items:center;min-height:44px;font-weight:650}
-${A11Y_CSS}</style></head>
-<body><main>
-<a class="brand" href="/"><img src="/bereskonten-avatar.png" alt=""><b>Beres<span>Konten</span></b></a>
-<h1>${title}</h1>
-<p class="effective">Berlaku sejak ${EFFECTIVE}</p>
-<p class="intro">${intro}</p>
-<nav class="toc" aria-label="Daftar isi"><p>Daftar isi</p><ol>${toc}</ol></nav>
-${body}
-<div class="foot"><a href="/login">Masuk</a><a href="/register">Daftar gratis</a><a href="/terms">Syarat Layanan</a><a href="/privacy">Kebijakan Privasi</a><a href="/">Beranda</a></div>
-</main></body></html>`;
+<style>${readingStyles}</style></head>
+<body>${publicHeader()}
+<div class="reading">
+  <aside class="doc-list">
+    <details open><summary>Daftar isi</summary>
+      <nav aria-label="Daftar isi"><h2>Daftar isi</h2><ol>${toc}</ol></nav>
+    </details>
+  </aside>
+  <main id="utama" tabindex="-1">
+    <p class="eyebrow">BeresKonten / Dokumen layanan</p>
+    <h1>${title}</h1>
+    <p class="effective">Berlaku sejak ${EFFECTIVE}</p>
+    <p class="intro">${intro}</p>
+    ${body}
+    <div class="page-tools"><a href="#utama">Kembali ke atas</a><a href="/terms">Syarat Layanan</a><a href="/privacy">Kebijakan Privasi</a></div>
+  </main>
+</div>
+${publicFooter}
+<script>${readingClient}</script></body></html>`;
 }
 
 export function termsPage() {

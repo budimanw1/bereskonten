@@ -4,7 +4,7 @@
 // Butuh secret Cloudflare GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET.
 
 import { A11Y_CSS } from './a11y-css.js';
-import { AUTH_CSS, AUTH_BRAND_HTML } from './auth-css.js';
+import { AUTH_CSS, AUTH_BRAND_HTML, GOOGLE_G } from './auth-css.js';
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GOOGLE_USERINFO_URL = 'https://openidconnect.googleapis.com/v1/userinfo';
@@ -13,7 +13,7 @@ const SESSION_DAYS = 30;
 
 const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-const GOOGLE_G = '<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>';
+
 
 export function loginPage({ message = '' } = {}) {
   const banner = message
@@ -25,59 +25,14 @@ export function loginPage({ message = '' } = {}) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Masuk | BeresKonten</title>
-<meta name="description" content="Masuk ke BeresKonten dengan akun Google. Konten tayang, urusan beres.">
-<style>
-  * { box-sizing: border-box; margin: 0; }
-  body {
-    min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px;
-    font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1C2C50;
-    background:
-      radial-gradient(circle at 85% -10%, rgba(236,67,128,.35), transparent 55%),
-      radial-gradient(circle at -10% 110%, rgba(236,67,128,.18), transparent 50%),
-      linear-gradient(160deg, #16223f, #1C2C50 55%, #24365f);
-  }
-  .card {
-    width: min(420px, 100%); background: #fff; border-radius: 22px;
-    padding: clamp(28px, 6vw, 40px); text-align: center;
-    box-shadow: 0 24px 60px rgba(6, 12, 30, .45);
-  }
-  .logo { font-size: 30px; font-weight: 800; letter-spacing: -.8px; }
-  .logo span { color: #EC4380; }
-  .tagline { color: #586680; font-size: 13px; margin-top: 2px; }
-  h1 { font-size: 21px; letter-spacing: -.4px; margin: 26px 0 6px; }
-  .sub { color: #586680; font-size: 14px; }
-  .banner {
-    margin-top: 18px; padding: 12px 14px; border-radius: 12px; text-align: left;
-    background: #fff2d8; color: #7a5200; font-size: 13.5px; border: 1px solid #f0dcab;
-  }
-  .google-btn {
-    display: flex; align-items: center; justify-content: center; gap: 12px;
-    margin-top: 24px; padding: 13px 18px; border-radius: 14px;
-    border: 1.5px solid #d6ddeb; background: #fff; color: #1C2C50;
-    font-weight: 650; font-size: 15.5px; text-decoration: none;
-    transition: border-color .15s, box-shadow .15s, transform .15s;
-  }
-  .google-btn:hover { border-color: #EC4380; box-shadow: 0 8px 24px rgba(236,67,128,.18); transform: translateY(-1px); }
-  .google-btn:focus-visible { outline: 3px solid #2563eb; outline-offset: 3px; }
-  .google-btn svg { width: 22px; height: 22px; flex: none; }
-  .btn{display:block;width:100%;border:0;border-radius:14px;background:#b81c58;color:#fff;font:inherit;font-weight:700;cursor:pointer;text-align:center}
-  .trial { margin-top: 16px; font-size: 13px; color: #586680; }
-  .trial b { color: #bc215b; }
-  .back { display: inline-block; margin-top: 26px; font-size: 13.5px; color: #586680; text-decoration: none; }
-  .back:hover { color: #EC4380; }
-  .legal { margin-top: 14px; font-size: 12px; color: #8a97ad; }
-  .legal a { color: #8a97ad; }
-  ${A11Y_CSS}
-  ${AUTH_CSS}
-</style>
+<meta name="description" content="Masuk ke BeresKonten dengan Google atau email. Konten tayang, urusan beres.">
+<link rel="icon" href="/favicon.ico"><style>${A11Y_CSS}\n${AUTH_CSS}</style>
 </head>
 <body>
   <div class="auth-split">${AUTH_BRAND_HTML}
   <main class="card">
-    <p class="logo">Beres<span>Konten</span></p>
-    <p class="tagline">Konten tayang, urusan beres.</p>
     <h1>Masuk ke BeresKonten</h1>
-    <p class="sub">Jadwalkan dan terbitkan konten ke semua platformmu.</p>
+    <p class="sub">Lanjutkan mengelola jadwal dan akunmu.</p>
     ${banner}
     <a class="google-btn" href="/auth/google/start">${GOOGLE_G}Masuk dengan Google</a>
     <p class="divider">atau pakai email</p>
@@ -86,7 +41,7 @@ export function loginPage({ message = '' } = {}) {
       <div class="field"><label for="f-password">Kata sandi</label><input id="f-password" name="password" type="password" required autocomplete="current-password"></div>
       <button class="btn" type="submit">Masuk</button>
     </form>
-    <p class="trial switch">Belum punya akun? <a href="/register">Daftar gratis</a> — <b>Pro Trial 14 hari</b>, tanpa kartu kredit.</p>
+    <p class="trial switch">Belum punya akun? <a href="/register">Daftar gratis</a></p>
     <div class="auth-foot"><a class="back" href="/">&larr; Kembali ke beranda</a>
     <p class="legal">Dengan masuk, kamu menyetujui <a href="/terms">Syarat Layanan</a> dan <a href="/privacy">Kebijakan Privasi</a> BeresKonten.</p></div>
   </main></div>

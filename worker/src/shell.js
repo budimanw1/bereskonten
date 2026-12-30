@@ -1,88 +1,208 @@
-// Shell bersama BeresKonten: SATU sidebar utama untuk dashboard dan
-// pengaturan. Pengaturan adalah submenu di dalam shell yang sama,
-// bukan sidebar kedua yang berbeda.
+// One navigation tree and mobile drawer for the dashboard and all account pages.
 import { A11Y_CSS } from './a11y-css.js';
+import { dashboardStyles } from './dashboard-styles.js';
+import { icon } from './dashboard-icons.js';
+import { escapeUI as esc } from './ui-system.js';
+import { accountStyles, accountClient } from './account-styles.js';
 
-const esc = (v) => String(v ?? '').replace(/[&<>\"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const sections = [
+  ['Akun saya', [['settings','Profil & preferensi'], ['billing','Langganan'], ['affiliate','Afiliasi']]],
+  ['Ruang kerja', [['accounts','Akun sosial'], ['workspaces','Workspace'], ['members','Anggota']]],
+  ['Developer', [['api-key','API key'], ['integrations','Integrasi'], ['mcp','MCP']]],
+];
 
-export const SHELL_CSS = `
-*{box-sizing:border-box}body{margin:0;background:#f5f7fb;color:#1C2C50;font:16px/1.6 system-ui,sans-serif}
-.layout{display:grid;grid-template-columns:260px 1fr;min-height:100dvh}
-aside{background:#fff;border-right:1px solid #d7dfea;padding:20px 16px;display:flex;flex-direction:column;gap:2px}
-.logo{font-size:23px;font-weight:800;letter-spacing:-.6px;margin-bottom:14px}.logo span{color:#EC4380}
-aside h2{margin:16px 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#47566e}
-aside a{color:#273650;text-decoration:none;padding:7px 10px;border-radius:10px;display:flex;align-items:center;min-height:44px}
-aside a:hover{background:#fff0f6;color:#bc215b}
-aside a.active{background:#fff0f6;color:#a81c52;font-weight:800;box-shadow:inset 4px 0 #b81c58}
-aside a.active::before{content:"▸";margin-right:6px;font-weight:800}
-aside ul{list-style:none;margin:0;padding:0}aside li{padding:5px 10px;font-size:14px}
-.submenu{margin:2px 0 6px 14px;border-left:2px solid #e1e6ef;padding-left:8px}
-.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#0b5c3a;margin-right:8px}
-.plus{float:right;background:#b81c58;color:#fff;border-radius:8px;padding:0 9px;font-weight:800;min-height:44px;display:inline-flex;align-items:center}
-.sidefoot{margin-top:auto;border-top:1px solid #e1e6ef;padding-top:12px}
-main{padding:24px 22px 90px;max-width:1100px;width:100%;margin:auto}
-h1{font-size:28px;letter-spacing:-.6px;margin:0 0 4px}h2{font-size:19px;margin:28px 0 12px}h3{margin:0 0 8px;font-size:16px}
-.muted{color:#47566e}.card{background:#fff;border:1px solid #d7dfea;border-radius:18px;padding:18px}
-.btn{display:inline-flex;align-items:center;background:#b81c58;color:#fff;border:0;border-radius:12px;padding:10px 16px;font-weight:700;text-decoration:none;cursor:pointer;min-height:44px}
-.btn.ghost{background:#fff0f6;color:#bc215b}
-label{display:block;margin:10px 0}input,textarea,select{width:100%;padding:11px 12px;border:1px solid #8fa0b8;border-radius:12px;font:inherit;min-height:44px}
-input[type=radio],input[type=checkbox]{width:24px;height:24px;min-height:24px}
-button{min-height:44px;font:inherit;cursor:pointer}
-@media(max-width:820px){.layout{grid-template-columns:1fr}aside{border-right:0;border-bottom:1px solid #d7dfea}}
-${A11Y_CSS}`;
-
-const SETTINGS_KEYS = ['settings', 'billing', 'api-key', 'security', 'delete-account', 'affiliate', 'integrations', 'mcp'];
-
-export function sidebarHtml({ user = null, active = 'overview', destinations = [], counts = {}, platformsConnected = null } = {}) {
-  const link = (key, href, label) =>
-    `<a href="${href}"${active === key ? ' class="active" aria-current="page"' : ''}>${label}</a>`;
-  const inSettings = SETTINGS_KEYS.includes(active);
-  const accounts = destinations.length
-    ? destinations.map((d) => `<li><span class="dot" aria-hidden="true"></span>${esc(d.name || d.username || d.platform)} <small>${esc(d.platform)}</small></li>`).join('')
-    : '<li class="muted">Belum ada akun</li>';
-  const pc = platformsConnected ?? new Set(destinations.map((d) => d.platform)).size;
-  return `<aside aria-label="Navigasi utama">
-<div class="logo">Beres<span>Konten</span></div>
-<p class="muted" style="margin:0 0 6px"><b>Workspace utama</b> · <a href="/dashboard/workspaces" style="display:inline-flex;padding:0">Semua workspace</a></p>
-<h2>Akun <a class="plus" href="/dashboard#akun" aria-label="Hubungkan akun">+</a></h2>
-<ul>${accounts}</ul>
-<p><a class="btn" href="/dashboard#buat-post" style="justify-content:center">+ Post baru</a></p>
-<h2>Menu</h2>
-${link('overview', '/dashboard', 'Overview')}
-${link('posts', '/dashboard#post-terakhir', `Post ${counts.total ?? ''}`)}
-${link('comments', '/dashboard/accounts', 'Komentar')}
-${link('inbox', '/dashboard/accounts', 'Pesan masuk')}
-<h2>Terbitkan</h2>
-${link('calendar', '/dashboard#buat-post', 'Kalender & jadwal')}
-${link('media', '/dashboard/accounts', 'Media & akun')}
-<h2>Terlibat</h2>
-${link('automations', '/dashboard/accounts', 'Otomasi')}
-${link('analytics', '/dashboard#aktivitas', 'Analitik')}
-<div class="sidefoot">
-${link('mcp', '/dashboard/mcp', 'Hubungkan AI (MCP)')}
-${link('affiliate', '/dashboard/affiliate', 'Ajak & dapatkan')}
-<a href="/dashboard/settings"${inSettings ? ' class="active" aria-current="true"' : ''}>Pengaturan</a>
-${inSettings ? `<div class="submenu" aria-label="Submenu pengaturan">
-${link('settings', '/dashboard/settings', 'Profil')}
-${link('billing', '/dashboard/billing', 'Paket & tagihan')}
-${link('api-key', '/dashboard/api-key', 'API key')}
-${link('security', '/dashboard/settings#keamanan', 'Keamanan')}
-${link('delete-account', '/dashboard/settings#hapus-akun', 'Hapus akun')}
-</div>` : ''}
-<p class="card" style="padding:12px;margin:12px 0"><b>${pc}/10 platform terhubung</b></p>
-${user ? `<p style="margin:12px 0 0"><b>${esc(user.name || user.email)}</b><br><small class="muted">${esc(user.email)}<br>${user.trial_active ? `Pro Trial · sisa ${user.trial_days_left} hari` : 'Pro Trial berakhir'}</small><br><a href="/auth/logout" style="padding:0;color:#bc215b;font-weight:700">Keluar</a></p>` : '<p><a href="/login">Masuk</a> · <a href="/register">Daftar</a></p>'}
-</div>
-</aside>`;
+function settingsMenu(active) {
+  return `<details class="settings-nav" open>
+    <summary class="nav" aria-label="Pengaturan">${icon('gear')}<span>Pengaturan</span>${icon('down')}</summary>
+    <nav aria-label="Pengaturan">${sections.map(([label, items]) => `
+      <div class="group">${label}</div>
+      ${items.map(([key, text]) => `<a class="nav${active === key ? ' on' : ''}" ${active === key ? 'aria-current="page"' : ''} href="/dashboard/${key}">${text}</a>`).join('')}`).join('')}
+    </nav>
+  </details>`;
 }
 
-export function shellPage({ title, active, user, body, destinations = [], counts = {} }) {
+function sidebar(total, active) {
+  const home = active === 'overview';
+  const target = href => !home && href.startsWith('#') ? '/dashboard' + href : href;
+  const nav = (href, glyph, text) =>
+    `<a class="nav" href="${target(href)}" title="${text}" aria-label="${text}">${icon(glyph)}<span>${text}</span></a>`;
+  return `<aside id="side" aria-label="Navigasi utama">
+    <button id="nav-close" type="button" aria-label="Tutup menu">${icon('x')}</button>
+    <a href="/dashboard" class="brand" aria-label="BeresKonten"><img src="/bereskonten-app.png" alt=""><b>Beres<span>Konten</span></b></a>
+    <a class="primary" href="${target('#buat-post')}" aria-label="Buat post">${icon('plus')}<span>Buat post</span></a>
+    <nav>
+      <div class="group">Ruang kerja</div>
+      ${nav('#dasbor','dash','Dasbor')}
+      ${nav('#post-terakhir','list','Antrean')}
+      ${nav('#kalender','calendar','Kalender')}
+      ${nav('#ide','idea','Papan ide')}
+      ${nav('#media','photo','Pustaka media')}
+      ${nav('#tautan','link','Tautan singkat')}
+      <div class="group">Aktivitas</div>
+      ${nav('/dashboard/accounts','mail','Kotak masuk')}
+      ${nav('#linimasa','feed','Linimasa')}
+      ${nav('#aktivitas','chart','Statistik')}
+    </nav>
+    <div class="foot">
+      ${nav('#akun','link','Koneksi akun')}
+      ${home ? nav('/dashboard/settings','gear','Pengaturan') : settingsMenu(active)}
+      ${nav('#panduan','user','Panduan & akses')}
+    </div>
+    ${home ? `<div class="side-info">${Number(total)} akun terhubung</div>` : nav('/auth/logout','user','Keluar')}
+  </aside>`;
+}
+
+
+export const shellStyles = `
+${A11Y_CSS}
+${dashboardStyles}
+#side{scroll-padding-block:1rem}
+#side .brand{min-height:4.5rem}
+#side a:focus-visible,#side summary:focus-visible{outline-offset:-3px}
+#nav-close{display:none}
+.settings-nav summary{cursor:pointer;list-style:none}
+.settings-nav summary::-webkit-details-marker{display:none}
+.settings-nav summary svg:last-child{margin-left:auto}
+.settings-nav[open] summary svg:last-child{transform:rotate(180deg)}
+.settings-nav .group{font-size:.75rem;letter-spacing:.06em;margin:1rem .75rem .25rem}
+.settings-nav a.nav{padding:.47rem .85rem;font-size:.875rem;min-height:2.5rem}
+.settings-nav a.on{box-shadow:inset 3px 0 var(--bk-pink)}
+.slim .settings-nav :is(nav,summary svg:last-child){display:none}
+#side a,#side summary{border-radius:var(--bk-field)}
+#side .primary{background:var(--bk-action);box-shadow:inset 0 0 0 1px #f374a4}
+#side .primary:hover{background:var(--bk-hover)}
+#side .nav.on{box-shadow:inset 3px 0 #ff77ae}
+#side>.foot{flex:none}
+#side .brand img{flex:none}
+main#konten:focus{outline:0!important;box-shadow:none!important}
+#view button:focus-visible,#view .stat:focus-visible,dialog button:focus-visible{outline-offset:-3px}
+#view :is(.tiny,.date-link,.paging button,.ico){min-height:2rem}
+#view button.plain, #view a.plain{min-height:1.6rem}
+#view .cal .day:focus-visible{outline-offset:0}
+#view .cal .day[aria-pressed=true]{text-decoration:underline;text-underline-offset:.16em}
+#view .cal .dots i{outline:1px solid currentColor}
+#view td .title{text-decoration:underline;text-decoration-color:transparent}
+#view td .title:hover{text-decoration-color:currentColor}
+#view .title:focus-visible{outline-offset:-2px}
+#view .stat.active{box-shadow:inset 0 -3px var(--accent)}
+#view .stat strong{max-width:100%;position:relative;z-index:1;width:max-content;background:white}
+#view :is(.stat,.box){border-radius:var(--bk-radius)}
+#view .day.mark{background:var(--bk-action)}
+#view .cal{min-width:0}
+#view .week{grid-template-columns:repeat(7,minmax(0,1fr))}
+#view .day{width:min(100%,2rem);min-width:24px}
+#view .row,.channels .between{min-width:0}
+#view .tablewrap{padding:2px}
+#view .network{line-height:1.45}
+#view .tag{line-height:1.45}
+#view .plain.rose{text-decoration:underline;text-underline-offset:3px}
+#view .boxt{flex-wrap:wrap}
+#popup{scroll-padding-block:1rem}
+#popup #close{z-index:1}
+@media(max-width:1050px){
+  #nav-close{display:grid;place-items:center;position:absolute;top:1.45rem;right:.6rem;background:#32456d;color:white;border:none;padding:.4rem;min-width:36px;min-height:36px}
+  #side .brand{font-size:1.12rem}
+  #side .brand img{width:32px;height:32px}
+  body.open .float{display:none}
+  .float{bottom:max(.65rem,env(safe-area-inset-bottom))}
+  body:has(#view :focus-visible) .float{position:static;margin:0 1rem 1rem}
+}
+@media(max-width:420px){
+  header{gap:4px;padding:0 10px}
+  header .workspace{gap:4px}
+  header .workspace .coffee{display:none}
+  #view .stat{padding:10px}
+  #view .stat .row{font-size:.875rem;flex-wrap:wrap}
+  #view .stamp{width:25px;height:25px}
+  .channels .between,.calfooter{flex-wrap:wrap}
+  #view .stat .spark{width:40%}
+  td .tag{white-space:normal;max-width:7rem;text-align:left}
+  #view .tablewrap tr{grid-template-columns:minmax(0,1fr) minmax(0,6.6rem) 32px}
+  #view td:nth-child(2){white-space:normal}
+  #view .thumb{display:none}
+  #view .network svg:not(:first-child){display:none}
+}
+`;
+
+export function appFrame({ user, total, active = 'overview', counts = {} }) {
+  const home = active === 'overview';
+  const name = user?.name || user?.email || 'Profil';
+  return `<a class="skip" href="#konten">Lewati ke konten utama</a>
+<button id="shade" aria-label="Tutup navigasi" hidden></button>
+${sidebar(total, active)}
+<main id="konten" tabindex="-1">
+  <header>
+    <button class="ico" id="toggle" aria-controls="side" aria-label="Buka atau tutup navigasi">${icon('panel')}</button>
+    <a class="plain with workspace" href="/dashboard/workspaces"><span class="coffee">${icon('coffee')}</span><span class="cut">Workspace utama</span>${icon('down')}</a>
+    <div class="grow"></div>
+    ${home ? `<button class="search" id="find" aria-label="Cari konten">${icon('search')}<span class="desk">Cari konten…</span><kbd>Ctrl K</kbd></button>
+    <a class="ico ${counts.failed ? 'bell' : ''}" href="#post-terakhir" data-filter="failed" aria-label="${Number(counts.failed)||0} post gagal">${icon('bell')}</a>` : `<a class="plain rose with" href="/docs">${icon('idea')}Panduan</a>`}
+    <div class="separator"></div>
+    <a class="plain with" href="${home ? '#profil' : '/dashboard#profil'}" aria-label="Buka profil"><span class="profile">${esc(name.slice(0,2).toUpperCase())}</span><span class="cut labelname">${esc(name.split(/[ @]/)[0])}</span>${icon('down')}</a>
+  </header>
+`;
+}
+
+// Kept inside each page's closure so the drawer and dashboard can share menu().
+export const shellClient = String.raw`
+  const mobile = matchMedia('(max-width:1050px)');
+  const side = $('side');
+  const toggle = $('toggle');
+  function menu(open) {
+    const drawer = mobile.matches;
+    const modal = drawer && open;
+    const hadFocus = side.contains(document.activeElement);
+    document.body.classList.toggle('open', modal);
+    document.body.classList.toggle('slim', !drawer && !open);
+    $('konten').inert = modal;
+    side.inert = drawer && !open;
+    $('shade').hidden = !modal;
+    toggle.setAttribute('aria-expanded', String(open));
+    if (modal) $('nav-close').focus();
+    else if (drawer && hadFocus) toggle.focus();
+  }
+  toggle.onclick = () => menu(toggle.getAttribute('aria-expanded') !== 'true');
+  $('shade').onclick = $('nav-close').onclick = () => { menu(false); toggle.focus(); };
+  mobile.addEventListener('change', () => menu(!mobile.matches));
+  document.addEventListener('keydown', e => {
+    if (!document.body.classList.contains('open')) return;
+    if (e.key === 'Escape') { menu(false); toggle.focus(); }
+    if (e.key === 'Tab') {
+      const items = [...side.querySelectorAll('a,summary,button')].filter(el => el.getClientRects().length);
+      const first = items[0], last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
+  });
+  menu(!mobile.matches);
+  const settings = side.querySelector('details');
+  if (settings) {
+    settings.querySelector('summary').addEventListener('click', event => {
+      if (document.body.classList.contains('slim')) {
+        event.preventDefault();
+        menu(true);
+        settings.open = true;
+      }
+    });
+    side.querySelector('[aria-current]')?.scrollIntoView({block:'nearest'});
+  }
+`;
+
+export function shellPage({ title, active, user, body }) {
+  const category = sections.find(([,items]) => items.some(([key]) => key === active))?.[0];
   return `<!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)} — BeresKonten</title>
-<link rel="icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/bereskonten-app.png">
-<style>${SHELL_CSS}</style></head>
-<body><a class="skip" href="#konten">Lewati ke konten utama</a><div class="layout">
-${sidebarHtml({ user, active, destinations, counts })}
-<main id="konten"><h1>${esc(title)}</h1>${body}</main>
-</div></body></html>`;
+<title>${esc(title)} · BeresKonten</title><link rel="icon" href="/favicon.ico">
+<style>${shellStyles}\n${accountStyles}</style></head>
+<body class="account-page">
+${appFrame({ user, active })}
+<div id="view">
+  <div class="heading"><p class="crumb"><a href="/dashboard">Dasbor</a> / ${esc(category)}</p><h1>${esc(title)}</h1></div>
+  <div class="account-content">${body}</div>
+</div></main>
+<script>(() => {
+  const $ = id => document.getElementById(id);
+  ${shellClient}
+  ${accountClient}
+})();</script></body></html>`;
 }
