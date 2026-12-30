@@ -40,6 +40,13 @@ export const accountStyles = `
 .account-content .notice{color:var(--bk-success)}
 .account-content .account-list li{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap;border-top:1px solid var(--bk-line);padding:.85rem 0}
 .account-list strong{color:var(--bk-ink)}
+.account-content .workspace-name{display:grid;gap:.25rem;min-width:0;overflow-wrap:anywhere}
+.account-content .account-list :is(span,strong){min-width:0;overflow-wrap:anywhere}
+.account-content .account-list [data-confirm] button{border-color:var(--bk-danger);color:var(--bk-danger)}
+.account-content .account-list [data-confirm] button:hover{background:var(--bk-tint)}
+.account-content .row a[aria-current]{color:var(--bk-ink);font-weight:750;background:var(--bk-tint);padding:.55rem;border-radius:8px}
+.account-content summary{cursor:pointer;min-height:44px;padding:.6rem 0;color:var(--bk-action);font-weight:650}
+.account-content .notice,.account-content .preview-msg{overflow-wrap:anywhere}
 .account-content .account-list li:last-child{padding-bottom:0}
 .account-content code,.account-content input[readonly]{background:var(--bk-page);font-family:ui-monospace,monospace;font-size:.925rem}
 .account-content .key{display:block;padding:1rem;border-radius:10px;overflow-wrap:anywhere;user-select:all}
@@ -62,6 +69,11 @@ export const accountStyles = `
 `;
 
 export const accountClient = String.raw`
+  document.querySelectorAll('form[data-confirm]').forEach(form => {
+    form.addEventListener('submit', event => {
+      if (!window.confirm(form.dataset.confirm)) event.preventDefault();
+    });
+  });
   for (const button of document.querySelectorAll('[data-copy]')) {
     button.addEventListener('click', async () => {
       const target = $(button.dataset.copy);
