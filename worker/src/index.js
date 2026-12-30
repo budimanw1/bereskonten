@@ -490,7 +490,7 @@ async function sendToPlatform(env, destination, post, text) {
     let token = destination.connection_id ? null : env.THREADS_ACCESS_TOKEN;
     if (!token) { const conn = destination.connection_id
       ? await env.DB.prepare("SELECT access_token FROM connections WHERE id = ? AND platform = 'threads'").bind(destination.connection_id).first().catch(() => null)
-      : await env.DB.prepare("SELECT access_token FROM connections WHERE platform = 'threads' ORDER BY created_at DESC LIMIT 1").first().catch(() => null); token = conn?.access_token; }
+      : await env.DB.prepare("SELECT access_token FROM connections WHERE platform = 'threads' ORDER BY created_at DESC LIMIT 1").first().catch(() => null); token = conn?.access_token ? await decryptToken(env, conn.access_token) : null; }
     if (!token) { const err = new Error('Threads belum disambungkan, buka /auth/threads/start'); err.code = 'needs_reauth'; throw err; }
     if (!externalId) throw platformError('chat_id Threads (Threads User ID) wajib diisi', 400);
     const container = await graphCall(`https://graph.threads.net/v1.0/${externalId}/threads`, token,
@@ -512,7 +512,7 @@ async function sendToPlatform(env, destination, post, text) {
       const conn = destination.connection_id
         ? await env.DB.prepare("SELECT access_token FROM connections WHERE id = ? AND platform = 'tiktok'").bind(destination.connection_id).first().catch(() => null)
         : await env.DB.prepare("SELECT access_token FROM connections WHERE platform = 'tiktok' ORDER BY updated_at DESC").first().catch(() => null);
-      token = conn?.access_token;
+      token = conn?.access_token ? await decryptToken(env, conn.access_token) : null;
     }
     if (!token) {
       const err = new Error('TikTok belum disambungkan, buka /auth/tiktok/start untuk otorisasi');
@@ -953,7 +953,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
             { headers: { 'content-type': 'text/html; charset=utf-8' } });
         }
         if (path === '/demo' && method === 'GET') {
-          const row = await env.DB.prepare("SELECT access_token FROM connections WHERE id = ?").bind(sess).first().catch(() => null);
+          let row = await env.DB.prepare("SELECT access_token FROM connections WHERE id = ?").bind(sess).first().catch(() => null); if (row?.access_token) row = { access_token: await decryptToken(env, row.access_token) };
           let profileHtml = '';
           try {
             const fields = 'open_id,union_id,avatar_url,display_name,bio_description,profile_deep_link,is_verified,username,follower_count,following_count,likes_count,video_count';
@@ -968,13 +968,13 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           } catch {}
           return page('Buat konten TikTok', profileHtml + `<form method="post" action="/demo/publish">
             <p><label>Caption<br><textarea name="caption" rows="4" style="width:100%">Tes BeresKonten: konten tayang, urusan beres.</textarea></label></p>
-            <p><label>URL foto publik<br><input name="media_url" style="width:100%" value="${url.origin}/logo.jpg"></label></p>
+            <p><label>URL foto publik<br><input name="media_url" style="width:100%" value="${url.origin}/bereskonten-og.png"></label></p>
             <p>Privasi: <strong>Hanya saya (SELF_ONLY)</strong> — terkunci selama belum lolos audit TikTok.</p><p><label>Mode <select name="mode"><option value="DIRECT_POST">Direct Post (akun privat)</option><option value="MEDIA_UPLOAD">Draf ke kotak masuk</option></select></label></p>
             <p><button type="submit">Terbitkan sekarang</button></p></form>`);
         }
         if (path === '/demo/status' && method === 'GET') {
           const publishId = url.searchParams.get('publish_id') || '';
-          const row = await env.DB.prepare("SELECT access_token FROM connections WHERE id = ?").bind(sess).first().catch(() => null);
+          let row = await env.DB.prepare("SELECT access_token FROM connections WHERE id = ?").bind(sess).first().catch(() => null); if (row?.access_token) row = { access_token: await decryptToken(env, row.access_token) };
           const res = await fetch('https://open.tiktokapis.com/v2/post/publish/status/fetch/', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${row?.access_token || ''}` }, body: JSON.stringify({ publish_id: publishId }) });
           const body = await res.json().catch(() => ({}));
           return page('Status kiriman TikTok', `<pre>${JSON.stringify(body, null, 2).replace(/</g, '&lt;')}</pre>`);
@@ -985,7 +985,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           const mediaUrl = String(form.get('media_url') || ''); const mode = form.get('mode') === 'MEDIA_UPLOAD' ? 'MEDIA_UPLOAD' : 'DIRECT_POST';
           try {
             const result = await sendToPlatform(env, { platform: 'tiktok', chat_id: null }, { media_url: mediaUrl, caption_variants: '{}', post_mode: mode }, caption);
-            return page('Hasil terbit', `<p>Status: <strong>published</strong></p><p>Konten terkirim ke TikTok. ID kiriman: ${result.provider_message_id || '-'}</p><p><a href="/demo">Buat lagi</a></p>`);
+            return page('Hasil terbit', `<p>Status: <strong>published</strong></p><p>Konten terkirim ke TikTok. ID kiriman: ${result.provider_message_id || '-'}</p><p><a href="/demo/status?publish_id=${encodeURIComponent(result.provider_message_id || '')}">Cek status kiriman</a> · <a href="/demo">Buat lagi</a></p>`);
           } catch (err) {
             return page('Hasil terbit', `<p>Status: <strong>gagal</strong></p><p>${err.message}</p><p><a href="/demo">Coba lagi</a></p>`);
           }
