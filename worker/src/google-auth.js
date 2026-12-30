@@ -4,7 +4,7 @@
 // Butuh secret Cloudflare GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET.
 
 import { A11Y_CSS } from './a11y-css.js';
-import { AUTH_CSS, AUTH_BRAND_HTML, GOOGLE_G } from './auth-css.js';
+import { AUTH_CSS, AUTH_BRAND_HTML, GOOGLE_G, passwordButton, passwordHelp } from './auth-css.js';
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GOOGLE_USERINFO_URL = 'https://openidconnect.googleapis.com/v1/userinfo';
@@ -38,7 +38,8 @@ export function loginPage({ message = '' } = {}) {
     <p class="divider">atau pakai email</p>
     <form class="auth-form" method="post" action="/login">
       <div class="field"><label for="f-email">Email</label><input id="f-email" name="email" type="email" required autocomplete="email"></div>
-      <div class="field"><label for="f-password">Kata sandi</label><input id="f-password" name="password" type="password" required autocomplete="current-password"></div>
+      <div class="field"><label for="f-password">Kata sandi</label><div class="password-control"><input id="f-password" name="password" type="password" required autocomplete="current-password">${passwordButton}</div></div>
+      ${passwordHelp}
       <button class="btn" type="submit">Masuk</button>
     </form>
     <p class="trial switch">Belum punya akun? <a href="/register">Daftar gratis</a></p>

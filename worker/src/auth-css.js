@@ -45,6 +45,16 @@ input{width:100%;min-width:0;background:white;padding:.6rem .8rem;font:inherit;b
 .back{font-size:.86rem}
 .legal{font-size:.8rem;line-height:1.5;margin-top:.6rem}
 .legal a{display:inline-block;min-height:24px}
+.password-control{position:relative;min-width:0}
+.password-control input{padding-inline-end:3.2rem}
+.password-control button{position:absolute;right:.2rem;top:50%;transform:translateY(-50%);display:grid;place-items:center;padding:0;width:2.65rem;height:2.5rem;border:0;border-radius:8px;background:transparent;color:var(--bk-muted);cursor:pointer}
+.password-control button:hover{color:var(--bk-action);background:var(--bk-tint)}
+.password-control button[aria-pressed=false] .hide-line{display:none}
+.password-control svg{width:1.3rem;height:1.3rem}
+.auth-form .caps{font-size:.85rem;color:#754103;line-height:1.4}
+.auth-form .caps:empty{display:none}
+#wiz [data-step] h2:focus{outline-offset:4px}
+#wiz .step-controls{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem}
 form:not(.auth-form) label{margin-top:.7rem;gap:.25rem}
 #wiz{margin-top:1rem}
 #wiz [data-step]{border-top:1px solid var(--bk-line);padding-top:1rem}
@@ -108,4 +118,32 @@ export const AUTH_BRAND_HTML = `
 </aside>`;
 
 
-export const GOOGLE_G = '<svg aria-hidden="true" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>';
+export const GOOGLE_G = '<svg aria-hidden="true" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>';
+
+export const passwordButton = `<button type="button" hidden aria-pressed="false" aria-controls="f-password" aria-label="Tampilkan kata sandi" id="visible-password">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+    <path d="M2 12Q12-4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3.25"/>
+    <path class="hide-line" d="M4 4L20 20" stroke-linecap="round"/>
+  </svg>
+</button>`;
+
+export const passwordHelp = `<p id="caps-lock" role="status" class="caps"></p>
+<script>
+(() => {
+  const input = document.getElementById('f-password');
+  const toggle = document.getElementById('visible-password');
+  const hint = document.getElementById('caps-lock');
+  toggle.hidden = false;
+  function reveal(visible) {
+    input.type = visible ? 'text' : 'password';
+    toggle.setAttribute('aria-pressed', String(visible));
+    toggle.title = visible ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi';
+  }
+  toggle.onclick = () => reveal(input.type === 'password');
+  function caps(e) { hint.textContent = e.getModifierState?.('CapsLock') ? 'Caps Lock aktif.' : ''; }
+  input.addEventListener('keyup', caps);
+  input.addEventListener('keydown', caps);
+  input.addEventListener('blur', () => { hint.textContent = ''; });
+  window.addEventListener('pagehide', () => reveal(false));
+})();
+</script>`;

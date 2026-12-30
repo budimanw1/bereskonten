@@ -60,6 +60,10 @@ dialog input{display:block;width:100%;margin-block:.7rem}
 dialog .dialog-title{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
 dialog h2{margin:0;font-size:1.2rem}
 .results{margin-top:.5rem}
+.results a:focus-visible{outline-offset:-3px;background:var(--bk-tint);color:var(--bk-action)}
+.search-tip{color:var(--bk-muted);font-size:.86rem;margin:.15rem 0}
+.reading section{scroll-margin-top:1rem}
+.doc-list nav :focus-visible{outline-offset:-3px}
 #found{font-size:.875rem;color:var(--bk-muted)}
 code{font-size:.92em;background:var(--bk-page);padding:.12rem .35rem;border-radius:.35rem;overflow-wrap:anywhere}
 @media(max-width:920px){
@@ -125,8 +129,9 @@ export function docsView({ slug, title, body, section, sections, pages }) {
     </div>${publicFooter}
     <dialog aria-labelledby="search-heading" id="finder">
       <div class="dialog-title"><h2 id="search-heading">Cari panduan</h2><form method="dialog"><button>Tutup</button></form></div>
-      <input id="term" type="search" aria-label="Cari judul panduan" placeholder="Ketik judul atau topik" autofocus>
+      <input id="term" type="search" aria-describedby="search-tip" aria-label="Cari judul panduan" placeholder="Ketik judul atau topik" autofocus>
       <div id="found" role="status"></div>
+      <p class="search-tip" id="search-tip">Gunakan tombol panah untuk memilih topik dan Enter untuk membukanya.</p>
       <nav aria-label="Hasil pencarian" class="results">${Object.entries(pages).map(([id,[text]]) =>
         `<a href="${path(id)}">${esc(text)}</a>`).join('')}</nav>
     </dialog>
@@ -152,6 +157,21 @@ export function docsView({ slug, title, body, section, sections, pages }) {
       }
       document.getElementById('search-docs').onclick = openSearch;
       term.oninput = update;
+      dialog.addEventListener('keydown', e => {
+        if (e.altKey || e.ctrlKey || e.metaKey) return;
+        const items = results.filter(link => !link.hidden);
+        if (e.target === term && e.key === 'Enter' && !e.isComposing) {
+          e.preventDefault();
+          items[0]?.click();
+          return;
+        }
+        if (!['ArrowDown','ArrowUp'].includes(e.key) || !items.length) return;
+        e.preventDefault();
+        const position = items.indexOf(document.activeElement);
+        if (e.key === 'ArrowDown') items[(position + 1) % items.length].focus();
+        else if (position === 0) term.focus();
+        else items[position < 0 ? items.length - 1 : position - 1].focus();
+      });
       document.addEventListener('keydown', event => {
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
           event.preventDefault();
@@ -167,5 +187,23 @@ export const readingClient = `
   function adjustContents(){ contents.open = !compact.matches; }
   adjustContents();
   compact.addEventListener('change', adjustContents);
+  const chapters = Array.from(contents.querySelectorAll('a[href^="#"]'));
+  if (chapters.length) {
+    function markSection() {
+      for (const link of chapters) {
+        if (link.hash === location.hash) link.setAttribute('aria-current', 'location');
+        else link.removeAttribute('aria-current');
+      }
+    }
+    markSection();
+    window.addEventListener('hashchange', markSection);
+    contents.addEventListener('click', e => {
+      const link = e.target.closest('a[href^="#"]');
+      if (!link || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      if (compact.matches) contents.open = false;
+      const part = document.getElementById(link.hash.slice(1));
+      part?.focus({preventScroll:true});
+    });
+  }
 `;
 

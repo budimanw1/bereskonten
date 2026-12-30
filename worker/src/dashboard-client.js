@@ -41,12 +41,44 @@ export const dashboardClient = String.raw`
         $('pages').append(b);
       }
     }
-    document.querySelectorAll('.stat').forEach(a => a.classList.toggle('active', a.dataset.filter === status));
-    $('filter-toggle').classList.toggle('filtered', fields.some(f => f.value));
+    document.querySelectorAll('.stat').forEach(a => {
+      const selected = a.dataset.filter === status;
+      a.classList.toggle('active', selected);
+      if (selected) a.setAttribute('aria-current', 'true');
+      else a.removeAttribute('aria-current');
+    });
+    const active = fields.filter(f => f.value);
+    $('filter-toggle').classList.toggle('filtered', active.length > 0);
+    $('empty-reset').hidden = !active.length;
+    const summary = $('filter-summary');
+    summary.replaceChildren();
+    summary.hidden = !active.length || !$('filters').hidden;
+    active.forEach(field => {
+      const value = field.selectedOptions?.[0]?.textContent || field.value;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'tiny remove-filter';
+      button.textContent = value + ' ×';
+      button.setAttribute('aria-label', 'Hapus filter ' + value);
+      button.onclick = () => {
+        field.value = '';
+        field.dispatchEvent(new Event('input'));
+        $('filter-toggle').focus();
+      };
+      summary.append(button);
+    });
+    const note = $('day-note');
+    note.hidden = !day;
+    note.textContent = day ? day + ' · ' + matches.length + ' post sesuai filter' : '';
+    if ($('date-from-grid')) {
+      $('date-from-grid').hidden = !day || day < today;
+      $('date-from-grid').textContent = 'Pakai tanggal ' + day;
+    }
   }
 
   function filters(open) {
     $('filters').hidden = !open;
+    $('filter-summary').hidden = open || !fields.some(field => field.value);
     $('filter-toggle').setAttribute('aria-expanded', String(open));
   }
   function filterStatus(value) {
@@ -57,7 +89,10 @@ export const dashboardClient = String.raw`
     calendar();
   }
   $('filter-toggle').onclick = () => filters($('filters').hidden);
-  $('reset').onclick = () => filterStatus('');
+  $('reset').onclick = $('empty-reset').onclick = () => {
+    filterStatus('');
+    $('filter-toggle').focus();
+  };
   fields.forEach(el => el.addEventListener('input', () => {
     if (el === $('day')) {
       if (el.value) month = new Date(el.value.slice(0,7) + '-01T00:00:00Z');
@@ -85,7 +120,7 @@ export const dashboardClient = String.raw`
     filters(true);
     calendar();
     render();
-    if (matchMedia('(max-width:905px)').matches) $('post-terakhir').scrollIntoView();
+    if (matchMedia('(max-width:905px)').matches) $('queue-title').focus();
   }
   function calendar() {
     $('month').textContent = month.toLocaleString('id-ID', {month:'long', year:'numeric', timeZone:'UTC'});
@@ -111,7 +146,8 @@ export const dashboardClient = String.raw`
       b.classList.toggle('mark', selected || (!$('day').value && key === today));
       b.setAttribute('aria-pressed', String(selected));
       if (key === today) b.setAttribute('aria-current', 'date');
-      b.setAttribute('aria-label', key + ' · ' + list.length + ' konten');
+      const states = list.map(row => row.querySelector('.tag').textContent);
+      b.setAttribute('aria-label', key + ' · ' + list.length + ' konten ' + states.join(', '));
       b.textContent = d.getUTCDate();
       const dots = document.createElement('span');
       dots.className = 'dots';
@@ -124,7 +160,7 @@ export const dashboardClient = String.raw`
       b.onclick = () => {
         month = new Date(key.slice(0,7) + '-01T00:00:00Z');
         selectDay(selected ? '' : key);
-        grid.querySelector('[data-key="' + key + '"]')?.focus({ preventScroll: true });
+        if (!matchMedia('(max-width:905px)').matches) grid.querySelector('[data-key="' + key + '"]')?.focus();
       };
       grid.append(b);
     }
@@ -164,7 +200,7 @@ export const dashboardClient = String.raw`
     if (mobile.matches) menu(false);
     const target = $(key);
     if (target?.classList.contains('panel')) {
-      show(target, target.querySelector('h2').textContent, key === 'buat-post');
+      show(target, target.querySelector('h2').textContent, ['buat-post','media','linimasa'].includes(key));
       return;
     }
     if (popup.open) popup.close();
@@ -174,10 +210,45 @@ export const dashboardClient = String.raw`
       if (active) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current');
     });
-    if (['dasbor','post-terakhir','linimasa'].includes(key)) filterStatus(key === 'linimasa' ? 'published' : '');
-    if (key === 'linimasa') $('post-terakhir').scrollIntoView();
-    else if (key === 'dasbor') window.scrollTo(0, 0);
-    else target?.scrollIntoView({block:'nearest'});
+    if (['dasbor','post-terakhir'].includes(key)) filterStatus('');
+    if (key === 'dasbor') window.scrollTo(0, 0);
+    else if (key === 'post-terakhir') $('queue-title').focus();
+    else if (key === 'kalender') {
+      $('kalender').scrollIntoView({block:'nearest'});
+      $('week').querySelector('.mark')?.focus({preventScroll:true});
+    } else target?.scrollIntoView({block:'nearest'});
+  }
+  for (const search of document.querySelectorAll('[data-library-search]')) {
+    const panel = search.closest('.panel');
+    const items = [...panel.querySelectorAll('.asset-row,.link-item')];
+    if (!items.length) search.closest('label').hidden = true;
+    search.oninput = () => {
+      const keyword = search.value.trim().toLowerCase();
+      let count = 0;
+      for (const item of items) {
+        item.hidden = !(item.dataset.media || item.textContent).toLowerCase().includes(keyword);
+        if (!item.hidden) count++;
+      }
+      panel.querySelector('[data-library-count]').textContent = count ? count + ' hasil' : 'Tidak ada hasil yang cocok.';
+    };
+  }
+  async function copyContent(el) {
+    const root = el.closest('.link-item,.stack');
+    const source = root.querySelector('a[href],.caption');
+    const status = root.querySelector('[role="status"]');
+    const value = el.hasAttribute('data-copy-link') ? source.href : root.querySelector('.caption').textContent;
+    try {
+      await navigator.clipboard.writeText(value);
+      status.textContent = 'Berhasil disalin.';
+    } catch {
+      const field = document.createElement('textarea');
+      field.readOnly = true;
+      field.value = value;
+      field.setAttribute('aria-label', 'Teks untuk disalin');
+      status.replaceChildren('Pilih Salin pada perangkatmu.', field);
+      field.focus();
+      field.select();
+    }
   }
   document.addEventListener('click', e => {
     const el = e.target.closest('a,button');
@@ -186,19 +257,28 @@ export const dashboardClient = String.raw`
       e.preventDefault();
       filterStatus(el.classList.contains('active') ? '' : el.dataset.filter);
       $('post-terakhir').scrollIntoView({block:'nearest'});
-    } else if (el.hasAttribute('data-detail')) {
+    } else if (el.matches('[data-copy-link],[data-copy-text]')) {
+      copyContent(el);
+    } else if (el.matches('[data-detail],[data-row]')) {
+      const row = el.closest('tr') || rows[Number(el.dataset.row)];
       const detail = document.createElement('div');
       detail.className = 'box pad stack';
       const h = document.createElement('h2');
       h.textContent = 'Detail konten';
-      detail.append(h, el.closest('tr').querySelector('template').content.cloneNode(true));
+      detail.append(h, row.querySelector('template').content.cloneNode(true));
+      if (activePanel?.id === 'linimasa') {
+        const back = document.createElement('a');
+        back.href = '#linimasa';
+        back.textContent = 'Kembali ke linimasa';
+        detail.append(back);
+      }
       show(detail, h.textContent);
     } else if (el.hasAttribute('data-dismiss')) popup.close();
     else if (el.matches('[data-caption],[data-media]')) {
       const field = $(el.hasAttribute('data-caption') ? 'f-caption' : 'f-media');
       if (field && field.value && !confirm('Ganti isian di post yang sedang dibuat?')) return;
       if (field) {
-        field.value = el.textContent;
+        field.value = el.dataset.media || el.textContent;
         field.dispatchEvent(new Event('input', {bubbles:true}));
         field.dispatchEvent(new Event('change'));
       }
@@ -216,13 +296,42 @@ export const dashboardClient = String.raw`
   const form = $('schedule');
   if (form) {
     const text = $('f-caption'), media = $('f-media'), when = $('f-jadwal'), img = $('preview-image');
+    const selectedDay = $('date-from-grid');
+    selectedDay.onclick = () => {
+      const date = $('day').value;
+      if (!date) return;
+      const current = new Date(Date.now() + 7 * 3600000);
+      const nextHour = new Date(current.getTime() + 3600000).toISOString().slice(0,16);
+      const slot = date + 'T' + (when.value.slice(11,16) || '09:00');
+      if (slot <= current.toISOString().slice(0,16) && nextHour.slice(0,10) !== date) {
+        when.focus();
+        $('when-hint').textContent = 'Pilih jam yang masih tersedia hari ini atau gunakan tanggal lain.';
+        return;
+      }
+      when.value = slot > current.toISOString().slice(0,16) ? slot : nextHour;
+      when.dispatchEvent(new Event('input', {bubbles:true}));
+      when.focus();
+    };
+    $('clear-time').onclick = () => {
+      when.value = '';
+      when.dispatchEvent(new Event('input', {bubbles:true}));
+      when.focus();
+    };
     function preview() {
+      $('clear-time').hidden = !when.value;
+      const now = new Date(Date.now() + 7 * 3600000).toISOString().slice(0,16);
+      const past = when.value && when.value <= now;
+      when.setCustomValidity(past ? 'Pilih waktu mendatang dalam WIB.' : '');
+      $('when-hint').textContent = past ? 'Waktu ini sudah lewat. Pilih jam berikutnya atau kosongkan jadwal.' :
+        'Tanpa jadwal, post langsung masuk antrean. Waktu mengikuti WIB.';
       $('preview-account').textContent = $('f-tujuan').selectedOptions[0]?.textContent || '';
       $('length').textContent = text.value.length + ' / 2200 karakter';
+      text.setCustomValidity(text.value.length > 2200 ? 'Persingkat caption hingga 2200 karakter.' :
+        text.value && !text.value.trim() ? 'Isi caption terlebih dahulu.' : '');
       $('preview-caption').textContent = text.value || 'Caption akan tampil di sini.';
       $('preview-date').textContent = when.value ? when.value.replace('T', ' ') + ' WIB' : 'Masuk antrean secepatnya';
       $('send').querySelector('span').textContent = when.value ? 'Jadwalkan' : 'Antrekan sekarang';
-      text.setCustomValidity(text.value && !text.value.trim() ? 'Isi caption terlebih dahulu.' : '');
+
     }
     function previewMedia() {
       img.hidden = true;
@@ -231,7 +340,14 @@ export const dashboardClient = String.raw`
       try {
         const url = new URL(media.value);
         if (url.protocol !== 'https:' || url.username || url.password || /\.(mp4|mov|webm)$/i.test(url.pathname)) return;
-        img.onload = () => { img.hidden = false; $('preview-note').textContent = ''; };
+        const requested = media.value.trim();
+        img.onload = () => {
+          if (media.value.trim() === requested) {
+            img.hidden = false;
+            $('preview-note').textContent = '';
+          }
+        };
+        img.onerror = () => { img.hidden = true; $('preview-note').textContent = 'Gambar tidak bisa ditampilkan. Periksa URL media.'; };
         img.src = url.href;
       } catch { /* A partial URL is still being typed. */ }
     }
@@ -240,6 +356,8 @@ export const dashboardClient = String.raw`
     media.onchange = previewMedia;
     media.oninput = () => { img.hidden = true; $('preview-note').textContent = ''; };
     form.onsubmit = e => {
+      preview();
+      if (!form.reportValidity()) { e.preventDefault(); return; }
       if ($('send').disabled) { e.preventDefault(); return; }
       $('send').disabled = true;
       $('send').querySelector('span').textContent = 'Memproses…';

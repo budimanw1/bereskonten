@@ -7,12 +7,12 @@ import { accountStyles, accountClient } from './account-styles.js';
 
 const sections = [
   ['Akun saya', [['settings','Profil & preferensi'], ['billing','Langganan'], ['affiliate','Afiliasi']]],
-  ['Ruang kerja', [['accounts','Akun sosial'], ['workspaces','Workspace'], ['members','Anggota']]],
+  ['Ruang kerja', [ ['workspaces','Workspace'], ['members','Anggota']]],
   ['Developer', [['api-key','API key'], ['integrations','Integrasi'], ['mcp','MCP']]],
 ];
 
 function settingsMenu(active) {
-  return `<details class="settings-nav" open>
+  return `<details class="settings-nav"${active === 'overview' ? '' : ' open'}>
     <summary class="nav" aria-label="Pengaturan">${icon('gear')}<span>Pengaturan</span>${icon('down')}</summary>
     <nav aria-label="Pengaturan">${sections.map(([label, items]) => `
       <div class="group">${label}</div>
@@ -25,7 +25,7 @@ function sidebar(total, active) {
   const home = active === 'overview';
   const target = href => !home && href.startsWith('#') ? '/dashboard' + href : href;
   const nav = (href, glyph, text) =>
-    `<a class="nav" href="${target(href)}" title="${text}" aria-label="${text}">${icon(glyph)}<span>${text}</span></a>`;
+    `<a class="nav${active === 'accounts' && href === '/dashboard/accounts' ? ' on' : ''}" href="${target(href)}" ${active === 'accounts' && href === '/dashboard/accounts' ? 'aria-current="page"' : ''} title="${text}" aria-label="${text}">${icon(glyph)}<span>${text}</span></a>`;
   return `<aside id="side" aria-label="Navigasi utama">
     <button id="nav-close" type="button" aria-label="Tutup menu">${icon('x')}</button>
     <a href="/dashboard" class="brand" aria-label="BeresKonten"><img src="/bereskonten-app.png" alt=""><b>Beres<span>Konten</span></b></a>
@@ -39,13 +39,13 @@ function sidebar(total, active) {
       ${nav('#media','photo','Pustaka media')}
       ${nav('#tautan','link','Tautan singkat')}
       <div class="group">Aktivitas</div>
-      ${nav('/dashboard/accounts','mail','Kotak masuk')}
+      ${nav('/dashboard/accounts','user','Akun sosial')}
       ${nav('#linimasa','feed','Linimasa')}
       ${nav('#aktivitas','chart','Statistik')}
     </nav>
     <div class="foot">
       ${nav('#akun','link','Koneksi akun')}
-      ${home ? nav('/dashboard/settings','gear','Pengaturan') : settingsMenu(active)}
+      ${settingsMenu(active)}
       ${nav('#panduan','user','Panduan & akses')}
     </div>
     ${home ? `<div class="side-info">${Number(total)} akun terhubung</div>` : nav('/auth/logout','user','Keluar')}
@@ -133,7 +133,7 @@ ${sidebar(total, active)}
 <main id="konten" tabindex="-1">
   <header>
     <button class="ico" id="toggle" aria-controls="side" aria-label="Buka atau tutup navigasi">${icon('panel')}</button>
-    <a class="plain with workspace" href="/dashboard/workspaces"><span class="coffee">${icon('coffee')}</span><span class="cut">Workspace utama</span>${icon('down')}</a>
+    <a class="plain with workspace" href="/dashboard/workspaces"><span class="coffee">${icon('coffee')}</span><span class="cut">Workspace</span>${icon('down')}</a>
     <div class="grow"></div>
     ${home ? `<button class="search" id="find" aria-label="Cari konten">${icon('search')}<span class="desk">Cari konten…</span><kbd>Ctrl K</kbd></button>
     <a class="ico ${counts.failed ? 'bell' : ''}" href="#post-terakhir" data-filter="failed" aria-label="${Number(counts.failed)||0} post gagal">${icon('bell')}</a>` : `<a class="plain rose with" href="/docs">${icon('idea')}Panduan</a>`}
@@ -184,12 +184,16 @@ export const shellClient = String.raw`
         settings.open = true;
       }
     });
-    side.querySelector('[aria-current]')?.scrollIntoView({block:'nearest'});
+    const current = side.querySelector('[aria-current]');
+    if (current && !mobile.matches) side.scrollTop = Math.max(0, current.offsetTop - side.clientHeight * .68);
+    settings.addEventListener('toggle', () => {
+      if (settings.open) settings.querySelector('nav')?.scrollIntoView({block:'nearest'});
+    });
   }
 `;
 
 export function shellPage({ title, active, user, body }) {
-  const category = sections.find(([,items]) => items.some(([key]) => key === active))?.[0];
+  const category = active === 'accounts' ? 'Ruang kerja' : sections.find(([,items]) => items.some(([key]) => key === active))?.[0];
   return `<!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · BeresKonten</title><link rel="icon" href="/favicon.ico">

@@ -72,7 +72,7 @@ function postRow(p, byId) {
   }) : '';
   const media = publicMedia(p.media_url);
   const photo = media && !/\.(mp4|webm|mov)(\?|$)/i.test(media);
-  return `<tr data-status="${esc(p.status)}" data-day="${when.slice(0,10)}" data-platform="${esc(keys.join(' '))}">
+  return `<tr data-status="${esc(p.status)}" data-day="${when.slice(0,10)}" data-when="${when}" data-platform="${esc(keys.join(' '))}">
     <td><div class="row">
       <span class="thumb">${icon(photo ? 'photo' : 'feed')}${photo ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(media)}" alt="">` : ''}</span>
       <div class="grow"><button class="plain title" type="button" data-detail>${esc(title)}</button>
@@ -80,9 +80,10 @@ function postRow(p, byId) {
       </div></div>
       <template><div class="stack">
         <b>${esc(names)}</b><p class="caption">${esc(title)}</p>
+        ${p.text ? '<button type="button" data-copy-text>Salin caption</button><span role="status" class="meta"></span>' : ''}
         <p>${esc(state)} · ${when ? date + ' ' + when.slice(11) + ' WIB' : 'Tanpa jadwal'}</p>
         ${media ? `<a class="rose" href="${esc(media)}" target="_blank" rel="noopener noreferrer">Buka media</a>` : ''}
-        ${p.status === 'failed' ? '<p class="note">Periksa koneksi akun dan status pengiriman sebelum membuat post baru.</p>' : ''}
+        ${p.status === 'failed' ? '<p class="note">Periksa koneksi akun dan status pengiriman sebelum membuat post baru. <a href="#akun">Lihat koneksi akun</a></p>' : ''}
       </div></template>
     </td>
     <td>${when ? `${date} <div class="meta">${when.slice(11).replace(':','.')}</div>` : '—'}</td>
@@ -115,18 +116,20 @@ function composer(destinations) {
     ${options ? `<form method="post" action="/dashboard/schedule" class="stack" id="schedule">
       <div class="formgrid">
         <div class="stack">
-          <label class="field">Akun tujuan<select id="f-tujuan" name="destination_id" required>${options}</select></label>
-          <label class="field">Caption<textarea id="f-caption" name="caption" rows="6" placeholder="Tulis caption kontenmu…" maxlength="2200" required></textarea></label>
+          <label class="field">Akun tujuan<select id="f-tujuan" name="destination_id" required>${destinations.length > 1 ? '<option value="">Pilih satu akun</option>' : ''}${options}</select></label>
+          <label class="field">Caption<textarea id="f-caption" name="caption" aria-describedby="length" rows="6" placeholder="Tulis caption kontenmu…" maxlength="2200" required></textarea></label>
           <small id="length">0 / 2200 karakter</small>
           <label class="field">URL media publik (opsional)<input type="url" id="f-media" name="media_url" placeholder="https://…" pattern="https?://.+" title="Gunakan URL HTTP atau HTTPS"></label>
-          <label class="field">Jadwal tayang (WIB)<input type="datetime-local" id="f-jadwal" name="scheduled_at" step="60"></label>
-          <small>Kosongkan jadwal untuk masuk antrean secepatnya.</small>
+          <label class="field">Jadwal tayang (WIB)<input type="datetime-local" id="f-jadwal" name="scheduled_at" step="60" aria-describedby="when-hint"></label>
+          <small id="when-hint">Tanpa jadwal, post langsung masuk antrean. Waktu mengikuti WIB.</small>
+          <div class="row wrap"><button type="button" class="tiny" id="date-from-grid" hidden></button>
+            <button type="button" class="plain rose" id="clear-time" hidden>Kosongkan jadwal</button></div>
         </div>
         <div class="preview stack"><h3>Pratinjau</h3><div class="box">
           <div class="pad" id="preview-account"></div>
           <img id="preview-image" hidden alt="Pratinjau media" referrerpolicy="no-referrer">
           <p class="pad caption" id="preview-caption"></p></div>
-          <small id="preview-note"></small><span id="preview-date"></span>
+          <small id="preview-note" role="status"></small><span id="preview-date" class="meta"></span>
         </div>
       </div>
       <div class="actions"><button type="button" data-dismiss>Tutup</button>
@@ -162,26 +165,54 @@ function panels({ destinations, posts, user, counts, activity }) {
       <h3>Panduan & akses</h3>
       <a href="/docs/api-reference">Panduan API</a><a href="/dashboard/api-key">API key</a>
       <a href="/dashboard/affiliate">Ajak & dapatkan</a><a href="/dashboard/integrations">Integrasi</a>
-      <a href="/dashboard/accounts">Komentar, pesan masuk & otomasi</a>
+      <a href="/dashboard/accounts">Kelola koneksi akun sosial</a>
       <a href="/dashboard/members">Anggota</a><a href="/dashboard/billing">Paket & tagihan</a>
+    </section>
+    <section id="linimasa" class="box pad stack panel">
+      <h2>Linimasa</h2>
+      <p class="muted">Post terbit dan terbit sebagian dari antrean terbaru, diurutkan menurut jadwal WIB.</p>
+      <div class="history-list">${posts.map((p, i) => ({p, i})).filter(({p}) =>
+        ['published','partially_published'].includes(p.status))
+        .sort((a,b) => wib(b.p.scheduled_at).localeCompare(wib(a.p.scheduled_at)))
+        .map(({p, i}) => `<button type="button" class="history-post" data-row="${i}">
+          <small>${wib(p.scheduled_at).replace('T',' ') || 'Jadwal tidak tercatat'} · ${statusLabels.get(p.status)[0]}</small>
+          <span>${esc(p.text || 'Konten tanpa teks')}</span>
+        </button>`).join('') || '<p>Belum ada post yang terbit di antrean terbaru.</p>'}</div>
+      <a href="#post-terakhir">Lihat semua status</a>
     </section>
     <section id="aktivitas" class="box pad stack panel"><h2>Aktivitas 30 hari terakhir</h2>
       <div class="bars" role="img" aria-label="Jumlah post dibuat per hari (UTC)">${bars}</div>
       <p>${activity.reduce((sum, a) => sum + Number(a.count), 0)} post dibuat dalam 30 hari terakhir (UTC).</p>
+      <details class="activity-values"><summary>Rincian harian</summary>
+        <dl>${activity.map(a => `<div><dt>${esc(a.day)}</dt><dd>${Number(a.count)} post</dd></div>`).join('')}</dl>
+      </details>
+      <h3>Status seluruh post</h3>
+      <div class="metric-list">${['scheduled','published','draft','failed'].map(k =>
+        `<div><span>${statusLabels.get(k)[0]}</span><strong>${Number(counts[k]) || 0}</strong></div>`).join('')}</div>
+      <p class="muted">Status lain, termasuk terbit sebagian, bisa dilihat di filter antrean.</p>
     </section>
     <section id="ide" class="box pad stack panel"><h2>Papan ide</h2>
-      <p>Gunakan draf terbaru sebagai bahan untuk post baru. Draf asli tetap tersimpan.</p>
+      <p>Pilih draf untuk menyalin caption ke post baru. Draf asli tetap tersimpan.</p>
       ${posts.filter(p => p.status === 'draft').map(p => `<button class="reuse" data-caption>${esc(p.text)}</button>`).join('') || '<p class="muted">Belum ada draf di antrean terbaru.</p>'}
-      <a href="/docs/ide">Panduan ide konten</a>
+      <div class="row wrap"><a class="primary" href="#buat-post">Buat post</a><a href="/docs/ide">Panduan ide konten</a></div>
     </section>
     <section id="media" class="box pad stack panel"><h2>Pustaka media</h2>
-      <p>Pilih URL media dari post terbaru untuk digunakan kembali.</p>
-      ${media.map(url => `<button class="reuse" data-media>${esc(url)}</button>`).join('') || '<p class="muted">Belum ada media HTTPS di antrean terbaru.</p>'}
+      <p>Pilih media dari post terbaru untuk digunakan kembali.</p>
+      <label class="field">Cari media<input type="search" data-library-search placeholder="Nama file atau domain"></label>
+      <small role="status" data-library-count></small>
+      ${media.map(url => `<button class="asset-row" type="button" data-media="${esc(url)}">
+        ${icon(/\.(mp4|webm|mov)(\?|$)/i.test(url) ? 'feed' : 'photo')}
+        <span><strong>${esc(new URL(url).pathname.split('/').pop() || 'Media')}</strong>
+        <small>${esc(new URL(url).hostname)}</small></span><span>Gunakan</span></button>`).join('') || '<p class="muted">Belum ada media HTTPS di antrean terbaru.</p>'}
       <a href="/docs/media">Panduan media</a>
     </section>
     <section id="tautan" class="box pad stack panel"><h2>Tautan singkat</h2>
-      <p>Tautan HTTPS dari caption terbaru</p>
-      ${links.map(url => `<a href="${esc(url)}" rel="noopener noreferrer" target="_blank">${esc(url)}</a>`).join('') || '<p class="muted">Tidak ada tautan di caption terbaru.</p>'}
+      <p>Salin atau buka tautan HTTPS yang sudah ada di caption terbaru.</p>
+      <label class="field">Cari tautan<input type="search" data-library-search placeholder="Kata kunci atau domain"></label>
+      <small role="status" data-library-count></small>
+      ${links.map(url => `<div class="link-item"><div class="row">
+        <a class="grow" href="${esc(url)}" rel="noopener noreferrer" target="_blank">${esc(url)}<span class="sr-only"> (tab baru)</span></a>
+        <button class="tiny" data-copy-link type="button">Salin</button></div><small role="status"></small></div>`).join('') || '<p class="muted">Tidak ada tautan di caption terbaru.</p>'}
       <a href="/docs/link">Panduan tautan singkat</a>
     </section>
   </div>`;
@@ -212,10 +243,11 @@ ${appFrame({ user, total: destinations.length, counts })}
     <div class="cols">
       <section id="post-terakhir" class="box">
         <div class="boxt between">
-          <h2>Antrean konten</h2>
+          <h2 id="queue-title" tabindex="-1">Antrean konten</h2>
           <button id="filter-toggle" class="tiny" aria-controls="filters" aria-expanded="false">${icon('filter')}Filter</button>
         </div>
         ${scope ? `<p class="scope meta">${scope}</p>` : ''}
+        <div id="filter-summary" class="row wrap" hidden></div>
         <div id="filters" class="row wrap" hidden>
           <input id="query" type="search" placeholder="Cari konten…" aria-label="Cari konten">
           <select id="status" aria-label="Filter status"><option value="">Semua status</option>
@@ -230,7 +262,8 @@ ${appFrame({ user, total: destinations.length, counts })}
         <div class="tablewrap" tabindex="0" role="region" aria-label="Antrean konten, gulir untuk melihat semua kolom">
           <table aria-label="Antrean konten"><thead><tr><th scope="col">Konten</th><th scope="col">Jadwal (WIB)</th><th scope="col">Status</th><th aria-label="Aksi"></th></tr></thead>
           <tbody>${posts.map(p => postRow(p, byId)).join('')}</tbody></table>
-          <div class="empty" id="empty" ${posts.length ? 'hidden' : ''}>${posts.length ? 'Tidak ada post yang cocok di antrean terbaru.' : 'Belum ada post.'}
+          <div class="empty" id="empty" ${posts.length ? 'hidden' : ''}>${posts.length ? 'Tidak ada post terbaru yang sesuai dengan filter.' : 'Belum ada post.'}
+            <button class="tiny" id="empty-reset" type="button" hidden>Hapus filter</button>
             <a class="plain rose" href="${destinations.length ? '#buat-post' : '#akun'}">${destinations.length ? 'Buat post' : 'Hubungkan akun'}</a></div>
         </div>
         <div class="between paging"><span class="meta" id="range" role="status"></span><div class="row" id="pages"></div></div>
@@ -242,6 +275,7 @@ ${appFrame({ user, total: destinations.length, counts })}
             <button class="ico" id="next" aria-label="Bulan berikutnya">${icon('right')}</button>
           </div></div>
           <div class="week" id="week"></div>
+          <div class="day-note" id="day-note" role="status" hidden></div>
           <div class="between calfooter"><button id="today" class="plain">Hari ini</button>
             <button id="all-days" class="plain rose">Semua tanggal</button></div>
         </section>

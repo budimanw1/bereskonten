@@ -7,7 +7,7 @@ const EFFECTIVE = '30 Desember 2026';
 
 function legalPage({ title, intro, sections }) {
   const toc = sections.map(([id, heading]) => `<li><a href="#${id}">${heading}</a></li>`).join('');
-  const body = sections.map(([id, heading, html]) => `<section id="${id}"><h2>${heading}</h2>${html}</section>`).join('');
+  const body = sections.map(([id, heading, html]) => `<section id="${id}" tabindex="-1" aria-labelledby="title-${id}"><h2 id="title-${id}">${heading}</h2>${html}</section>`).join('');
   return `<!doctype html><html lang="id"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title} | BeresKonten</title><link rel="icon" href="/favicon.ico">

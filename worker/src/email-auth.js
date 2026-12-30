@@ -6,7 +6,7 @@
 // menyatakan pengiriman belum aktif (token tetap dibuat dan tersimpan hash-nya).
 import { ensureAuthTables, createSession, loginPage, currentUser } from './google-auth.js';
 import { A11Y_CSS } from './a11y-css.js';
-import { AUTH_CSS, AUTH_BRAND_HTML, GOOGLE_G } from './auth-css.js';
+import { AUTH_CSS, AUTH_BRAND_HTML, GOOGLE_G, passwordButton, passwordHelp } from './auth-css.js';
 
 const TRIAL_DAYS = 14;
 const SESSION_DAYS = 30;
@@ -102,7 +102,8 @@ export function registerPage({ message = '', name = '', email = '' } = {}) {
     <form class="auth-form" method="post" action="/register">
       <div class="field"><label for="f-name">Nama</label><input id="f-name" name="name" required maxlength="80" autocomplete="name" value="${esc(name)}"></div>
       <div class="field"><label for="f-email">Email</label><input id="f-email" name="email" type="email" required autocomplete="email" value="${esc(email)}"></div>
-      <div class="field"><label for="f-password">Kata sandi<small>Min. 8 karakter</small></label><input id="f-password" name="password" type="password" required minlength="8" autocomplete="new-password"></div>
+      <div class="field"><label for="f-password">Kata sandi<small>Min. 8 karakter</small></label><div class="password-control"><input id="f-password" name="password" type="password" required minlength="8" autocomplete="new-password">${passwordButton}</div></div>
+      ${passwordHelp}
       <button class="btn" type="submit">Buat akun</button>
     </form>
     <p class="trial switch">Sudah punya akun? <a href="/login">Masuk</a></p>`,
@@ -294,7 +295,7 @@ export async function handleOnboarding(request, env, url, path) {
   const firstName = esc((user.name || user.email || '').split(/[\s@]/)[0]);
   return html(authCard({
     title: `Selamat datang, ${firstName}`,
-    sub: 'Tiga langkah singkat biar BeresKonten pas buat caramu kerja.',
+    sub: 'Pilih cara kerja, hubungkan akun, lalu tentukan langkah pertama.',
     inner: `<form method="post" action="/welcome" id="wiz">
       <section data-step="1">
         <progress aria-label="Langkah 1 dari 3" value="1" max="3"></progress>
@@ -318,11 +319,15 @@ export async function handleOnboarding(request, env, url, path) {
         ${[['post','Tulis post pertamaku'],['kalender','Susun kalender konten'],['ai','Ngobrol dengan AI (Claude/ChatGPT) lewat MCP']].map(([v,t],i)=>`
         <label><input type="radio" name="start" value="${v}" ${i===0?'checked':''}><b>${t}</b></label>`).join('')}
         <button class="btn" type="submit">Mulai</button>
-        <button class="btn ghost" type="submit" name="start" value="dashboard">Lewati, ke dashboard</button>
+        <button class="btn ghost" type="submit" name="start" value="dashboard">Lewati dan buka dasbor</button>
         <button class="step-back" type="button" data-back>Kembali</button>
       </section>
     </form>
     <script>
+    // Submit only the selected shortcut when the user explicitly skips the last step.
+    document.getElementById('wiz').addEventListener('formdata', event => {
+      if (event.formData.getAll('start').includes('dashboard')) event.formData.set('start', 'dashboard');
+    });
     document.querySelectorAll('#wiz [data-next], #wiz [data-back]').forEach((b) => b.addEventListener('click', () => {
       const cur = b.closest('[data-step]'); const next = b.hasAttribute('data-back') ? cur.previousElementSibling : cur.nextElementSibling;
       if (next) { cur.hidden = true; next.hidden = false; next.querySelector('h2').focus(); }
