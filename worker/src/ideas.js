@@ -2,7 +2,8 @@
 // Kolom bawaan: Ideas, In progress, Ready. Ide lama tanpa user/workspace
 // tidak diklaim ke siapa pun agar tidak bocor antaruser.
 import { ensureWorkspaceSchema, ensureMainWorkspace } from './workspaces.js';
-import { ensureMemberSchema } from './workspace-members.js';
+import { ensureMemberSchema, accessibleWorkspaces } from './workspace-members.js';
+import { ensureAccountSchema, legacyOwnerId, canAccessDestination } from './accounts.js';
 
 export const DEFAULT_IDEA_COLUMNS = ['Ideas', 'In progress', 'Ready'];
 const nowIso = () => new Date().toISOString();
@@ -301,31 +302,46 @@ export async function moveIdea(env, userId, ideaId, input = {}) {
 }
 
 // Ubah ide jadi postingan draf. Tujuan posting opsional; draf tanpa tujuan
-// bisa dilengkapi nanti di composer.
+// bisa dilengkapi nanti di composer. Destination di-scope: hanya milik user
+// ini, di workspace yang bisa dia akses, atau legacy milik user paling awal.
 export async function ideaToPost(env, userId, ideaId, input = {}) {
   const idea = await findIdea(env, userId, ideaId, input.workspace_id);
   const destinationIds = Array.isArray(input.destination_ids) ? input.destination_ids : [];
-  for (const id of destinationIds) {
-    const found = await env.DB.prepare('SELECT id FROM destinations WHERE id = ?').bind(id).first()
-      .catch(() => null);
-    if (!found) throw fail(400, 'unknown_destination', `Destination ${id} tidak ditemukan`);
+  if (destinationIds.length) {
+    await ensureAccountSchema(env).catch(() => {});
+    const wsIds = (await accessibleWorkspaces(env, { id: userId }).catch(() => [])).map((w) => w.id);
+    const legacyOwner = await legacyOwnerId(env);
+    for (const id of destinationIds) {
+      const found = await env.DB.prepare(
+        'SELECT id, user_id, workspace_id FROM destinations WHERE id = ?'
+      ).bind(id).first().catch(() => null);
+      if (!found) throw fail(400, 'unknown_destination', `Destination ${id} tidak ditemukan`);
+      if (!canAccessDestination(found, userId, wsIds, legacyOwner)) {
+        throw fail(403, 'destination_forbidden', `Destination ${id} bukan milikmu`);
+      }
+    }
   }
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS posts (
     id TEXT PRIMARY KEY, text TEXT, media_url TEXT, destination_ids TEXT,
     caption_variants TEXT, expires_at TEXT, status TEXT, created_at TEXT, updated_at TEXT
   )`).run();
+  await addColumn(env, 'posts', 'user_id', 'TEXT');
+  await addColumn(env, 'posts', 'workspace_id', 'TEXT');
   const post = {
     id: crypto.randomUUID(),
     text: input.text !== undefined ? cleanText(input.text) : idea.text,
     media_url: input.media_url || null,
     destination_ids: destinationIds,
     status: 'draft',
+    user_id: userId,
+    workspace_id: idea.workspace_id,
     created_at: nowIso(),
     updated_at: nowIso(),
   };
   await env.DB.prepare(
-    'INSERT INTO posts (id, text, media_url, destination_ids, caption_variants, expires_at, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)'
-  ).bind(post.id, post.text, post.media_url, JSON.stringify(destinationIds), '{}', 'draft', post.created_at, post.updated_at).run();
+    'INSERT INTO posts (id, text, media_url, destination_ids, caption_variants, expires_at, status, user_id, workspace_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)'
+  ).bind(post.id, post.text, post.media_url, JSON.stringify(destinationIds), '{}', 'draft',
+    post.user_id, post.workspace_id, post.created_at, post.updated_at).run();
   await env.DB.prepare('UPDATE ideas SET post_id = ?, updated_at = ? WHERE id = ?')
     .bind(post.id, nowIso(), idea.id).run();
   return { idea: publicIdea({ ...idea, post_id: post.id }), post };
