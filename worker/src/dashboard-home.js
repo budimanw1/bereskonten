@@ -28,7 +28,7 @@ function compose({destinations}) {
     <div><button>Jadwalkan</button></div></form>`;
 }
 
-function queue({posts,number,pages,counts}) {
+function queue({posts,number=1,pages=1,counts}) {
   return card('Semua post · '+counts.total,posts.length ? table(['Konten','Jadwal (WIB)','Status'],posts.map(p=>[esc(p.text||'—'),time(p.scheduled_at),esc(statuses[p.status]||p.status)]))+
     `<nav class="db-row" aria-label="Halaman antrean">${number>1?action('?page='+(number-1),'Sebelumnya'):''}<span>Halaman ${number} dari ${pages}</span>${number<pages?action('?page='+(number+1),'Berikutnya'):''}</nav>` : empty('Belum ada post.')+action('/dashboard/compose','Buat post'));
 }
@@ -81,7 +81,8 @@ const panels = {overview,compose,queue,ideas,calendar,links,inbox,
   stats: ({activity}) => card('Post dibuat dalam 30 hari terakhir',series(activity,'count','Post'))};
 
 export function dashboardHomeHtml(model) {
-  const {user,page,error,ok} = model;
+  const {user,error,ok} = model;
+  const page = panels[model.page] ? model.page : 'overview';
   const notice = error ? `<p role="alert">${esc(error)}</p>${action('/dashboard/'+page,'Kembali')}` :
     ok && page !== 'calendar' ? `<p role="status">${page==='overview'?'Konten terjadwal.':'Perubahan tersimpan.'}</p>` : '';
   return shellPage({title:titles[page],active:'main-'+page,user,pageStyles,
