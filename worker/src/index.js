@@ -870,9 +870,13 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         const { results: statusRows } = await env.DB.prepare(`SELECT status, COUNT(*) AS n FROM posts WHERE user_id = ? OR workspace_id IN (${ph}) GROUP BY status`).bind(...scope).all().catch(() => ({ results: [] }));
         for (const r of statusRows) { counts.total += r.n; if (counts[r.status] !== undefined) counts[r.status] = r.n; }
         const perPage = 20;
+        const queueView = url.searchParams.get('view') === 'history' ? 'history' : 'scheduled';
+        const queueStatuses = queueView === 'history' ? ['published','failed','cancelled'] : ['scheduled','publishing','draft','action_required','retry_wait','pending'];
+        const queueCounts = { scheduled: 0, history: 0 };
+        for (const r of statusRows) queueCounts[['published','failed','cancelled'].includes(r.status) ? 'history' : 'scheduled'] += r.n;
         const number = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10) || 1);
-        const pagesCount = Math.max(1, Math.ceil(counts.total / perPage));
-        const { results: posts } = await env.DB.prepare(`SELECT * FROM posts WHERE user_id = ? OR workspace_id IN (${ph}) ORDER BY created_at DESC LIMIT ? OFFSET ?`).bind(...scope, perPage, (number - 1) * perPage).all().catch(() => ({ results: [] }));
+        const pagesCount = Math.max(1, Math.ceil(queueCounts[queueView] / perPage));
+        const { results: posts } = await env.DB.prepare(`SELECT * FROM posts WHERE (user_id = ? OR workspace_id IN (${ph})) AND status IN (${queueStatuses.map(() => '?').join(',')}) ORDER BY COALESCE(scheduled_at, created_at) ${queueView === 'history' ? 'DESC' : 'ASC'} LIMIT ? OFFSET ?`).bind(...scope, ...queueStatuses, perPage, (number - 1) * perPage).all().catch(() => ({ results: [] }));
         const destById = new Map(destinations.map(d => [d.id, d]));
         const postIds = posts.map(p => p.id);
         const deliveries = postIds.length ? (await env.DB.prepare(`SELECT d.post_id, d.destination_id, d.status, dest.name, dest.username, dest.platform FROM deliveries d LEFT JOIN destinations dest ON dest.id = d.destination_id WHERE d.post_id IN (${postIds.map(() => '?').join(',')})`).bind(...postIds).all().catch(() => ({ results: [] }))).results : [];
@@ -887,7 +891,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         const actMap = Object.fromEntries(actRows.map((r) => [r.day, r.n]));
         const activity = [];
         for (let i = 29; i >= 0; i--) { const day = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10); activity.push({ day, count: actMap[day] || 0 }); }
-        return dashboardPage(env, request, url, { user, destinations, counts, posts, number, pages: pagesCount, activity }, csrfGuard);
+        return dashboardPage(env, request, url, { user, destinations, counts, posts, number, pages: pagesCount, activity, queueView, queueCounts }, csrfGuard);
       }
       if (path === '/demo' || path === '/demo/publish' || path === '/demo/status' || path === '/dashboard' || path === '/dashboard/schedule') {
         const cookie = request.headers.get('cookie') || '';

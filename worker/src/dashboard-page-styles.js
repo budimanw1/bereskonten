@@ -20,6 +20,7 @@ export const pageStyles = `
 #view .db button{background:#A3164F;color:white;border-color:#A3164F}
 #view .db button:hover{background:#81133F}
 #view .db .db-action:hover{background:#F6F7FA;text-decoration:underline}
+#view .db .db-switch-on{background:#A3164F;border-color:#A3164F;color:white;font-weight:600}
 .db :focus-visible{outline:3px solid #245bcc!important;outline-offset:2px}
 .db .db-scroll{overflow:auto;min-width:0}
 .db table{border-collapse:collapse;width:100%;min-width:560px}

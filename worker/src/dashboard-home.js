@@ -3,7 +3,7 @@ import { escapeUI as esc } from './ui-system.js';
 import { pageStyles } from './dashboard-page-styles.js';
 
 const titles = {overview:'Dasbor',compose:'Buat post',queue:'Antrean',calendar:'Kalender',ideas:'Papan ide',links:'Tautan',inbox:'Kotak masuk',stats:'Statistik'};
-const statuses = {scheduled:'Terjadwal',published:'Tayang',draft:'Draf',failed:'Gagal',publishing:'Diproses'};
+const statuses = {scheduled:'Terjadwal',published:'Tayang',draft:'Draf',failed:'Gagal',publishing:'Diproses',action_required:'Perlu tindakan',retry_wait:'Menunggu coba lagi',pending:'Menunggu',cancelled:'Dibatalkan'};
 const card = (title,body) => `<section class="db-card"><h2>${title}</h2>${body}</section>`;
 const action = (url,label) => `<a class="db-action" href="${esc(url)}">${label}</a>`;
 const empty = label => `<p class="db-muted">${label}</p>`;
@@ -28,9 +28,12 @@ function compose({destinations}) {
     <div><button>Jadwalkan</button></div></form>`;
 }
 
-function queue({posts,number=1,pages=1,counts}) {
-  return card('Semua post · '+counts.total,posts.length ? table(['Konten','Akun','Platform','Jadwal (WIB)','Status'],posts.map(p=>{const t=p.targets||[];return [esc(p.text||'—'),t.map(x=>esc(x.name+(x.username&&x.name!==x.username?' ('+x.username+')':''))).join('<br>')||'—',t.map(x=>esc(x.platform)).join('<br>')||'—',time(p.scheduled_at),esc(statuses[p.status]||p.status)]}))+
-    `<nav class="db-row" aria-label="Halaman antrean">${number>1?action('?page='+(number-1),'Sebelumnya'):''}<span>Halaman ${number} dari ${pages}</span>${number<pages?action('?page='+(number+1),'Berikutnya'):''}</nav>` : empty('Belum ada post.')+action('/dashboard/compose','Buat post'));
+function queue({posts,number=1,pages=1,queueView='scheduled',queueCounts={scheduled:0,history:0}}) {
+  const tab = (view,label) => `<a class="db-action${queueView===view?' db-switch-on':''}" href="?view=${view}"${queueView===view?' aria-current="page"':''}>${label} · ${queueCounts[view]}</a>`;
+  const switcher = `<nav class="db-row" aria-label="Jenis antrean">${tab('scheduled','Terjadwal')}${tab('history','Riwayat')}</nav>`;
+  const title = (queueView==='history'?'Riwayat':'Terjadwal')+' · '+queueCounts[queueView];
+  return card(title,switcher+(posts.length ? table(['Konten','Akun','Platform','Jadwal (WIB)','Status'],posts.map(p=>{const t=p.targets||[];return [esc(p.text||'—'),t.map(x=>esc(x.name+(x.username&&x.name!==x.username?' ('+x.username+')':''))).join('<br>')||'—',t.map(x=>esc(x.platform)).join('<br>')||'—',time(p.scheduled_at||p.published_at),esc(statuses[p.status]||p.status)]}))+
+    `<nav class="db-row" aria-label="Halaman antrean">${number>1?action('?view='+queueView+'&page='+(number-1),'Sebelumnya'):''}<span>Halaman ${number} dari ${pages}</span>${number<pages?action('?view='+queueView+'&page='+(number+1),'Berikutnya'):''}</nav>` : empty(queueView==='history'?'Belum ada riwayat post.':'Belum ada post terjadwal.')+action('/dashboard/compose','Buat post')));
 }
 
 function ideas({board}) {
