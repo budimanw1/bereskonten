@@ -24,6 +24,7 @@ import { listAccounts, disconnectAccount, assertAccountLimit, ensureAccountSchem
 import { enforceRateLimit, encryptTokenValue, decryptToken, verifyCsrf } from './security.js';
 import { handleAccountSecurity } from './account-security.js';
 import { linkedinConfigured, linkedinScopes, linkedinAuthUrl, linkedinExchangeCode, linkedinProfile, linkedinToken, syncLinkedinDestinations, linkedinPost, linkedinPosts, linkedinInsights } from './linkedin.js';
+import { pinterestConfigured, pinterestScopes, pinterestAuthUrl, pinterestExchangeCode, pinterestProfile, pinterestBoards, pinterestToken, syncPinterestDestinations, pinterestPost, pinterestPins, pinterestInsights } from './pinterest.js';
 import { CONNECT_PLATFORMS, createConnectLink, listConnectLinks, revokeConnectLink, resolveConnectToken, startConnectAttempt, connectContext, completeConnectAttempt, failConnectAttempt, connectPage, CONNECT_COOKIE_CLEAR, ensureConnectLinkSchema } from './connect-links.js';
 const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'facebook', 'x', 'pinterest', 'linkedin', 'discord'];
 const MAX_RETRIES = 3;
@@ -80,7 +81,7 @@ const DOC_PAGES = {
   'x': ['X','Posting teks, foto, dan video terjadwal ke akun X. Biaya per post mengikuti ketentuan platform X bila berlaku. **Status: sedang dibangun, belum ada koneksi X.**'],
   'telegram': ['Telegram','Kirim teks, foto, dan video terjadwal ke channel atau grup Telegram lewat bot. Cocok untuk promo affiliate dengan tanggal kedaluwarsa supaya promo basi tidak terkirim. **Status: adapter bot ada di backend, belum jadi fitur dashboard utama.**'],
   'discord': ['Discord','Posting teks, foto, dan video terjadwal ke channel server Discord lewat webhook. Berguna untuk komunitas yang butuh pengumuman rutin. **Status: sedang dibangun.**'],
-  'pinterest': ['Pinterest','Simpan foto sebagai Pin ke board Pinterest dengan judul dan link tujuan, terjadwal dari dashboard. **Status: sedang dibangun, belum ada koneksi Pinterest.**'],
+  'pinterest': ['Pinterest','Posting Pin gambar ke board Pinterest dari kalender yang sama. **Status: backend siap (OAuth, sync board, posting Pin terjadwal, analytics); menunggu app Pinterest Developer terkonfigurasi dan akses Trial/Standard.**'],
   'api': ['Pengenalan API','REST API BeresKonten memakai JSON dan autentikasi `Authorization: Bearer <api_key>`. API yang sama dipakai dashboard, jadi yang bisa dilakukan di dashboard bisa diotomatiskan. Waktu dikirim dengan zona waktu, misalnya `2026-12-30T09:00:00+07:00`. **Status: API dasar live di Cloudflare Worker; API key per akun sedang dibangun.**'],
   'api/posts': ['API Post','Buat post, jadwalkan, terbitkan sekarang, ubah, batalkan, dan coba ulang yang gagal lewat endpoint posts dan deliveries. Setiap tujuan platform punya status sendiri supaya kegagalan satu platform tidak mengulang yang sudah terbit. Kirim `Idempotency-Key` saat membuat post supaya request dobel tidak jadi post dobel. **Status: endpoint dasar sudah ada dan terdokumentasi di API reference.**'],
   'api/media': ['API Media','Upload foto dan video sekali, lalu pakai ulang di banyak post dari pustaka media. Media juga bisa diambil dari URL publik. **Status: sedang dibangun; saat ini post memakai URL foto publik (JPEG).**'],
@@ -533,6 +534,7 @@ async function sendToPlatform(env, destination, post, text) {
   }
   if (destination.platform === 'youtube') return youtubeUpload(env, post, text, destination);
   if (destination.platform === 'linkedin') return linkedinPost(env, destination, post, text);
+  if (destination.platform === 'pinterest') return pinterestPost(env, destination, post, text);
   if (destination.platform === 'telegram') {
     const result = post.media_url
       ? await telegramCall(env, 'sendPhoto', { chat_id: destination.chat_id, photo: post.media_url, caption: text.slice(0, 900) })
@@ -1046,6 +1048,11 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           { name: 'linkedin_profile', description: 'Profil LinkedIn terhubung', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
           { name: 'list_linkedin_posts', description: 'Daftar postingan LinkedIn tujuan (butuh r_member_social terbatas atau r_organization_social untuk Page)', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, limit: { type: 'number' } } } },
           { name: 'linkedin_insights', description: 'Insights LinkedIn: statistik Page, atau ringkasan suka/komentar bila post_id diisi; profil pribadi tidak punya API analytics terbuka', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, post_id: { type: 'string' } } } },
+          { name: 'sync_pinterest_account', description: 'Sinkronkan akun dan board Pinterest jadi tujuan posting (satu tujuan per board)', inputSchema: { type: 'object', properties: {} } },
+          { name: 'pinterest_profile', description: 'Profil Pinterest terhubung', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
+          { name: 'list_pinterest_boards', description: 'Daftar board Pinterest terhubung', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, limit: { type: 'number' } } } },
+          { name: 'list_pinterest_pins', description: 'Daftar Pin pada board tujuan Pinterest', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, limit: { type: 'number' } } } },
+          { name: 'pinterest_insights', description: 'Analytics Pinterest akun bisnis 28 hari, atau satu Pin bila pin_id diisi', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, pin_id: { type: 'string' }, start_date: { type: 'string' }, end_date: { type: 'string' }, metric_types: { type: 'string' } } } },
           { name: 'insights_summary', description: 'Ringkasan statistik', inputSchema: { type: 'object', properties: {} } },
         ];
         const reply = (result) => json({ jsonrpc: '2.0', id: rpc.id ?? null, result });
@@ -1054,7 +1061,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         if (rpc.method === 'tools/list') return reply({ tools });
         if (rpc.method === 'tools/call') {
           const name = rpc.params?.name; const args = rpc.params?.arguments || {};
-          const routes = { me: ['GET','/v1/me'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], sync_threads_account: ['POST','/v1/accounts/sync-threads'], sync_youtube_channel: ['POST','/v1/accounts/sync-youtube'], sync_linkedin_account: ['POST','/v1/accounts/sync-linkedin'], linkedin_profile: ['GET','/v1/linkedin/profile'], list_linkedin_posts: ['GET','/v1/linkedin/posts'], linkedin_insights: ['GET','/v1/linkedin/insights'], youtube_channel: ['GET','/v1/youtube/channel'], list_youtube_videos: ['GET','/v1/youtube/videos'], youtube_video_status: ['GET','/v1/youtube/video-status'], youtube_insights: ['GET','/v1/youtube/insights'], youtube_comments: ['GET','/v1/youtube/comments'], reply_youtube_comment: ['POST','/v1/youtube/reply'], youtube_quota: ['GET','/v1/youtube/quota'], threads_profile: ['GET','/v1/threads/profile'], list_threads_posts: ['GET','/v1/threads/posts'], threads_insights: ['GET','/v1/threads/insights'], threads_post_insights: ['GET','/v1/threads/post-insights'], threads_replies: ['GET','/v1/threads/replies'], reply_threads: ['POST','/v1/threads/reply'], threads_mentions: ['GET','/v1/threads/mentions'], threads_quota: ['GET','/v1/threads/quota'], instagram_profile: ['GET','/v1/instagram/profile'], list_instagram_media: ['GET','/v1/instagram/media'], instagram_insights: ['GET','/v1/instagram/insights'], instagram_media_insights: ['GET','/v1/instagram/media-insights'], instagram_comments: ['GET','/v1/instagram/comments'], reply_instagram_comment: ['POST','/v1/instagram/reply'], instagram_quota: ['GET','/v1/instagram/quota'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], create_idea_column: ['POST','/v1/idea-columns'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], calendar_posts: ['GET','/v1/calendar'], import_posts_csv: ['POST','/v1/posts/import-csv'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], run_automations: ['POST','/v1/automations/run'], list_feed: ['GET','/v1/feed'], list_mentions: ['GET','/v1/mentions'], list_workspaces: ['GET','/v1/workspaces'], create_workspace: ['POST','/v1/workspaces'], create_connect_link: ['POST','/v1/connect-links'], list_connect_links: ['GET','/v1/connect-links'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], insights_summary: ['GET','/v1/insights/summary'] };
+          const routes = { me: ['GET','/v1/me'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], sync_threads_account: ['POST','/v1/accounts/sync-threads'], sync_youtube_channel: ['POST','/v1/accounts/sync-youtube'], sync_linkedin_account: ['POST','/v1/accounts/sync-linkedin'], linkedin_profile: ['GET','/v1/linkedin/profile'], list_linkedin_posts: ['GET','/v1/linkedin/posts'], linkedin_insights: ['GET','/v1/linkedin/insights'], sync_pinterest_account: ['POST','/v1/accounts/sync-pinterest'], pinterest_profile: ['GET','/v1/pinterest/profile'], list_pinterest_boards: ['GET','/v1/pinterest/boards'], list_pinterest_pins: ['GET','/v1/pinterest/pins'], pinterest_insights: ['GET','/v1/pinterest/insights'], youtube_channel: ['GET','/v1/youtube/channel'], list_youtube_videos: ['GET','/v1/youtube/videos'], youtube_video_status: ['GET','/v1/youtube/video-status'], youtube_insights: ['GET','/v1/youtube/insights'], youtube_comments: ['GET','/v1/youtube/comments'], reply_youtube_comment: ['POST','/v1/youtube/reply'], youtube_quota: ['GET','/v1/youtube/quota'], threads_profile: ['GET','/v1/threads/profile'], list_threads_posts: ['GET','/v1/threads/posts'], threads_insights: ['GET','/v1/threads/insights'], threads_post_insights: ['GET','/v1/threads/post-insights'], threads_replies: ['GET','/v1/threads/replies'], reply_threads: ['POST','/v1/threads/reply'], threads_mentions: ['GET','/v1/threads/mentions'], threads_quota: ['GET','/v1/threads/quota'], instagram_profile: ['GET','/v1/instagram/profile'], list_instagram_media: ['GET','/v1/instagram/media'], instagram_insights: ['GET','/v1/instagram/insights'], instagram_media_insights: ['GET','/v1/instagram/media-insights'], instagram_comments: ['GET','/v1/instagram/comments'], reply_instagram_comment: ['POST','/v1/instagram/reply'], instagram_quota: ['GET','/v1/instagram/quota'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], create_idea_column: ['POST','/v1/idea-columns'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], calendar_posts: ['GET','/v1/calendar'], import_posts_csv: ['POST','/v1/posts/import-csv'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], run_automations: ['POST','/v1/automations/run'], list_feed: ['GET','/v1/feed'], list_mentions: ['GET','/v1/mentions'], list_workspaces: ['GET','/v1/workspaces'], create_workspace: ['POST','/v1/workspaces'], create_connect_link: ['POST','/v1/connect-links'], list_connect_links: ['GET','/v1/connect-links'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], insights_summary: ['GET','/v1/insights/summary'] };
           let route = routes[name];
           if (name === 'list_workspace_members') route = ['GET', `/v1/workspaces/${args.workspace_id || 'main'}/members`];
           if (name === 'invite_workspace_member') route = ['POST', `/v1/workspaces/${args.workspace_id || 'main'}/invites`];
@@ -1388,6 +1395,55 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       }
       return new Response(metaCallbackPage({ ok: true, platform: 'LinkedIn', destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': clearState } });
     }
+
+    if (path === '/auth/pinterest/start') {
+      const connectState = await connectAttemptState(env, request, url, 'pinterest');
+      if (connectState === 'invalid') return connectInvalidPage();
+      const pinUser = connectState ? null : await currentUser(env, request).catch(() => null);
+      if (!connectState && !pinUser) return new Response(null, { status: 302, headers: { location: '/login' } });
+      if (!pinterestConfigured(env)) return new Response(metaCallbackPage({ ok: false, platform: 'Pinterest', error: { error_message: 'App Pinterest Developer belum dikonfigurasi di BeresKonten (PINTEREST_CLIENT_ID/PINTEREST_CLIENT_SECRET belum terpasang). Buat app di Pinterest Developer, daftarkan redirect URI https://bereskonten.pages.dev/auth/pinterest/callback, minta akses Trial lalu Standard, kemudian pasang client id/secret sebagai secret Worker.' } }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      const redirect = 'https://' + (request.headers.get('x-forwarded-host') || url.host) + '/auth/pinterest/callback';
+      const state = connectState || crypto.randomUUID();
+      return new Response(null, { status: 302, headers: { location: pinterestAuthUrl(env, redirect, state), 'set-cookie': 'bk_pin_state=' + state + '; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax' } });
+    }
+    if (path === '/auth/pinterest/callback') {
+      const connectCtx = await connectContext(env, request, url, 'pinterest');
+      if (connectCtx?.invalid) return connectInvalidPage();
+      const pinFail = async (msg) => { await failConnectAttempt(env, connectCtx); return new Response(metaCallbackPage({ ok: false, platform: 'Pinterest', error: { error_message: msg } }), { headers: { 'content-type': 'text/html; charset=utf-8' } }); };
+      const cookieState = (request.headers.get('cookie') || '').match(/bk_pin_state=([^;]+)/)?.[1];
+      if (!url.searchParams.get('code')) return await pinFail('Pinterest tidak memberi kode otorisasi: ' + (url.searchParams.get('error_description') || url.searchParams.get('error') || 'dibatalkan'));
+      if (!cookieState || cookieState !== url.searchParams.get('state')) return await pinFail('State OAuth tidak cocok, coba hubungkan ulang dari dashboard.');
+      if (!pinterestConfigured(env)) return await pinFail('App Pinterest Developer belum dikonfigurasi di BeresKonten.');
+      const redirect = 'https://' + (request.headers.get('x-forwarded-host') || url.host) + '/auth/pinterest/callback';
+      let data;
+      try { data = await pinterestExchangeCode(env, url.searchParams.get('code'), redirect); }
+      catch (e) { return await pinFail(e.message); }
+      await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT, open_id TEXT, access_token TEXT, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT)').run();
+      try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN updated_at TEXT').run(); } catch(e) {}
+      try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch(e) {}
+      const connId = crypto.randomUUID();
+      const pinUser = connectCtx ? null : await currentUser(env, request).catch(() => null);
+      await env.DB.prepare('INSERT INTO connections (id, platform, access_token, refresh_token, open_id, scope, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(connId, 'pinterest', await encryptTokenValue(env, data.access_token), data.refresh_token ? await encryptTokenValue(env, data.refresh_token) : '', '', data.scope || pinterestScopes(env), Date.now() + (data.expires_in || 2592000) * 1000, now(), now()).run();
+      await ensureConnectLinkSchema(env).catch(() => {});
+      await env.DB.prepare('UPDATE connections SET user_id = ?, workspace_id = ?, connect_link_id = ? WHERE id = ?')
+        .bind(connectCtx?.ownerUserId || pinUser?.id || null, connectCtx?.workspaceId || null, connectCtx?.linkId || null, connId).run().catch(() => {});
+      let synced = []; let syncError = null; let boardNote = null;
+      try {
+        const out = await syncPinterestDestinations(env, upsertDestination, { accessToken: data.access_token, connectionId: connId, ownerUserId: connectCtx?.ownerUserId || pinUser?.id || null, workspaceId: connectCtx?.workspaceId || null });
+        synced = out.destinations; boardNote = out.board_note;
+        if (out.profile?.username) await env.DB.prepare('UPDATE connections SET open_id = ? WHERE id = ?').bind(String(out.profile.username), connId).run().catch(() => {});
+      } catch (e) { syncError = e.message; }
+      if (syncError) return await pinFail('Token tersimpan tapi sinkron akun/board Pinterest gagal: ' + syncError);
+      const clearState = 'bk_pin_state=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax';
+      if (connectCtx) {
+        await completeConnectAttempt(env, connectCtx);
+        const headers = new Headers({ 'content-type': 'text/html; charset=utf-8' });
+        headers.append('set-cookie', CONNECT_COOKIE_CLEAR);
+        headers.append('set-cookie', clearState);
+        return new Response(connectPage({ link: { platform: 'pinterest' }, done: true, destinations: synced }), { headers });
+      }
+      return new Response(metaCallbackPage({ ok: true, platform: 'Pinterest', destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': clearState } });
+    }
     if (path === '/auth/logout') { await destroySession(env, request); const h = new Headers({ location: '/login' }); h.append('set-cookie', 'bk_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax'); h.append('set-cookie', 'bk_tiktok_conn=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax'); return new Response(null, { status: 302, headers: h }); }
       const brandAsset = brandAssetResponse(path); if (brandAsset) return brandAsset;
       if (path === '/health') return json({ ok: true, service: 'bereskonten', version: '0.1.0' });
@@ -1523,6 +1579,30 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           if (path === '/v1/linkedin/insights' && method === 'GET') return json(await linkedinInsights(env, destination, url.searchParams.get('post_id')));
           return fail(405, 'method_not_allowed', 'Method tidak didukung untuk ' + path);
         } catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message); }
+      }
+
+      if (path === '/v1/accounts/sync-pinterest' && method === 'POST') {
+        try { const out = await syncPinterestDestinations(env, upsertDestination, { ownerUserId: apiUserId }); return json({ data: out.destinations, board_note: out.board_note }); }
+        catch (err) { return fail(err.status || (err.code === 'needs_reauth' ? 401 : 502), err.code || 'failed', err.message); }
+      }
+      if (path.startsWith('/v1/pinterest/')) {
+        try {
+          const destId = url.searchParams.get('destination_id') || body.destination_id;
+          let destination = null;
+          try { destination = await destinationByPlatform(env, 'pinterest', destId); } catch (e) { if (destId || path !== '/v1/pinterest/profile') throw e; }
+          if (destination && apiUserId && destination.user_id && destination.user_id !== apiUserId) return fail(403, 'forbidden', 'Destination Pinterest ini milik user lain');
+          if (path === '/v1/pinterest/profile' && method === 'GET') {
+            const token = await pinterestToken(env, destination?.connection_id, apiUserId);
+            return json({ destination_id: destination?.id || null, platform: 'pinterest', profile: await pinterestProfile(env, token) });
+          }
+          if (path === '/v1/pinterest/boards' && method === 'GET') {
+            const token = await pinterestToken(env, destination?.connection_id, apiUserId);
+            return json({ data: await pinterestBoards(env, token, Math.min(Number(url.searchParams.get('limit')) || 100, 100)) });
+          }
+          if (path === '/v1/pinterest/pins' && method === 'GET') return json({ data: await pinterestPins(env, destination, Math.min(Number(url.searchParams.get('limit')) || 25, 100)) });
+          if (path === '/v1/pinterest/insights' && method === 'GET') return json(await pinterestInsights(env, destination, { pin_id: url.searchParams.get('pin_id'), start_date: url.searchParams.get('start_date'), end_date: url.searchParams.get('end_date'), metric_types: url.searchParams.get('metric_types') }));
+          return fail(405, 'method_not_allowed', 'Method tidak didukung untuk ' + path);
+        } catch (err) { return fail(err.status || (err.code === 'needs_reauth' ? 401 : 502), err.code || 'failed', err.message); }
       }
       if (path.startsWith('/v1/youtube/')) {
         try {

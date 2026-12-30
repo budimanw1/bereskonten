@@ -10,6 +10,7 @@ export const CONNECT_PLATFORMS = {
   tiktok: { label: 'TikTok', start: '/auth/tiktok/start' },
   youtube: { label: 'YouTube', start: '/auth/youtube/start' },
   linkedin: { label: 'LinkedIn', start: '/auth/linkedin/start' },
+  pinterest: { label: 'Pinterest', start: '/auth/pinterest/start' },
 };
 const ALIASES = { facebook: 'meta', instagram: 'meta', fb: 'meta', ig: 'meta' };
 
@@ -114,7 +115,7 @@ async function ownedWorkspace(env, ownerUserId, workspaceId) {
 
 export async function createConnectLink(env, ownerUserId, input = {}, origin = '') {
   const platform = normalizeConnectPlatform(input.platform);
-  if (!platform) throw err('platform harus salah satu: meta (facebook/instagram), threads, tiktok, youtube', 'invalid_platform', 400);
+  if (!platform) throw err('platform harus salah satu: meta (facebook/instagram), threads, tiktok, youtube, linkedin, pinterest', 'invalid_platform', 400);
   const ws = await ownedWorkspace(env, ownerUserId, input.workspace_id || input.workspaceId);
   await ensureConnectLinkSchema(env);
   let expiresAt;
