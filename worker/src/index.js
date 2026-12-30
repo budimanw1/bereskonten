@@ -72,7 +72,7 @@ const DOC_PAGES = {
   'instagram': ['Instagram','Rencananya kamu bisa menjadwalkan foto, carousel, Reels, dan Story dari composer yang sama dengan platform lain, dengan caption versi Instagram sendiri. Komentar dan statistik akan masuk ke inbox dan halaman statistik BeresKonten. **Status: adapter backend siap, koneksi akun Instagram belum live; menunggu aplikasi Meta dan izin resmi.**'],
   'threads': ['Threads','Tulis utas teks, foto, atau video sekali, lalu jadwalkan dalam WIB seperti platform lain. Balasan dan percakapan publik nantinya bisa dipantau dari feed dan inbox. **Status: adapter backend siap, koneksi akun Threads belum live; menunggu aplikasi Meta.**'],
   'facebook': ['Fanspage','Terbitkan teks, link, foto, dan video ke Halaman Facebook yang kamu kelola, terjadwal atau sekarang. Pesan Messenger dan komentar Halaman nantinya masuk ke inbox yang sama. **Status: adapter backend siap, koneksi Fanspage belum live; menunggu aplikasi Meta dan izin halaman.**'],
-  'youtube': ['YouTube','Upload video dan Shorts terjadwal dengan judul, deskripsi, dan pengaturan privasi dari dashboard. Komentar dan statistik channel akan tampil di BeresKonten. **Status: sedang dibangun, belum ada koneksi YouTube.**'],
+  'youtube': ['YouTube','Upload video dan Shorts terjadwal dengan judul, deskripsi, dan pengaturan privasi dari dashboard. Komentar dan statistik channel akan tampil di BeresKonten. **Status: backend siap (OAuth, upload terjadwal, komentar, statistik); koneksi dibuka setelah konfigurasi Google selesai.**'],
   'linkedin': ['LinkedIn','Posting teks, foto, video, dan link ke profil pribadi atau halaman perusahaan. Cocok untuk mode Bisnis yang mengelola brand dan tim. **Status: sedang dibangun, belum ada koneksi LinkedIn.**'],
   'x': ['X','Posting teks, foto, dan video terjadwal ke akun X. Biaya per post mengikuti ketentuan platform X bila berlaku. **Status: sedang dibangun, belum ada koneksi X.**'],
   'telegram': ['Telegram','Kirim teks, foto, dan video terjadwal ke channel atau grup Telegram lewat bot. Cocok untuk promo affiliate dengan tanggal kedaluwarsa supaya promo basi tidak terkirim. **Status: adapter bot ada di backend, belum jadi fitur dashboard utama.**'],
@@ -263,15 +263,21 @@ async function threadsGet(path, token) {
 // /auth/youtube/callback terdaftar di OAuth client yang sama, YouTube Data
 // API v3 + YouTube Analytics API aktif, dan scope di bawah di consent screen.
 const YT_SCOPES = 'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.force-ssl https://www.googleapis.com/auth/yt-analytics.readonly';
-async function youtubeConnection(env, connectionId) {
+async function youtubeConnection(env, connectionId, ownerUserId) {
+  // Token YouTube tidak boleh bocor antar-user: tanpa connection_id eksplisit,
+  // hanya koneksi milik pemilik API key yang dipakai. Koneksi legacy tanpa
+  // user_id hanya untuk master key (ownerUserId null).
   const row = connectionId
     ? await env.DB.prepare("SELECT * FROM connections WHERE id = ? AND platform = 'youtube'").bind(connectionId).first().catch(() => null)
-    : await env.DB.prepare("SELECT * FROM connections WHERE platform = 'youtube' ORDER BY created_at DESC LIMIT 1").first().catch(() => null);
+    : ownerUserId
+      ? await env.DB.prepare("SELECT * FROM connections WHERE platform = 'youtube' AND user_id = ? ORDER BY created_at DESC LIMIT 1").bind(ownerUserId).first().catch(() => null)
+      : await env.DB.prepare("SELECT * FROM connections WHERE platform = 'youtube' ORDER BY created_at DESC LIMIT 1").first().catch(() => null);
+  if (row && ownerUserId && row.user_id && row.user_id !== ownerUserId) throw Object.assign(new Error('Koneksi YouTube ini milik user lain'), { code: 'needs_reauth' });
   if (!row?.access_token && !row?.refresh_token) throw Object.assign(new Error('YouTube belum terhubung. Buka /auth/youtube/start dulu.'), { code: 'needs_reauth' });
   return row;
 }
-async function youtubeToken(env, connectionId) {
-  const row = await youtubeConnection(env, connectionId);
+async function youtubeToken(env, connectionId, ownerUserId) {
+  const row = await youtubeConnection(env, connectionId, ownerUserId);
   const exp = Number(row.expires_at) || Date.parse(row.expires_at) || 0;
   if (row.access_token && exp > Date.now() + 60000) return row.access_token;
   if (!row.refresh_token) throw Object.assign(new Error('Token YouTube kedaluwarsa dan tidak ada refresh token, hubungkan ulang di /auth/youtube/start'), { code: 'needs_reauth' });
@@ -280,6 +286,7 @@ async function youtubeToken(env, connectionId) {
   const data = await res.json().catch(() => ({}));
   if (!data.access_token) throw Object.assign(new Error('Refresh token YouTube ditolak Google: ' + (data.error_description || data.error || res.status)), { code: 'needs_reauth' });
   await env.DB.prepare('UPDATE connections SET access_token = ?, expires_at = ?, updated_at = ? WHERE id = ?').bind(data.access_token, Date.now() + (data.expires_in || 3600) * 1000, now(), row.id).run().catch(() => {});
+  if (data.refresh_token) await env.DB.prepare('UPDATE connections SET refresh_token = ? WHERE id = ?').bind(data.refresh_token, row.id).run().catch(() => {});
   return data.access_token;
 }
 async function ytGet(path, token) {
@@ -288,8 +295,17 @@ async function ytGet(path, token) {
   if (!res.ok || data.error) throw platformError(data.error?.message || ('YouTube API ' + res.status), res.status);
   return data;
 }
+async function youtubeContext(env, destinationId, ownerUserId) {
+  if (destinationId) {
+    const dest = await env.DB.prepare("SELECT * FROM destinations WHERE id = ? AND platform = 'youtube'").bind(destinationId).first().catch(() => null);
+    if (!dest) throw platformError('Destination YouTube tidak ditemukan', 404);
+    if (ownerUserId && dest.user_id && dest.user_id !== ownerUserId) throw platformError('Destination YouTube ini milik user lain', 403);
+    return { destination: dest, token: await youtubeToken(env, dest.connection_id || null, ownerUserId) };
+  }
+  return { destination: null, token: await youtubeToken(env, null, ownerUserId) };
+}
 async function syncYoutubeDestination(env, opts = {}) {
-  const token = opts.accessToken || await youtubeToken(env, opts.connectionId);
+  const token = opts.accessToken || await youtubeToken(env, opts.connectionId, opts.ownerUserId);
   const data = await ytGet('channels?part=snippet,statistics,contentDetails&mine=true', token);
   const ch = (data.items || [])[0];
   if (!ch) throw platformError('Akun Google ini tidak punya channel YouTube', 400);
@@ -297,6 +313,7 @@ async function syncYoutubeDestination(env, opts = {}) {
   const metadata = JSON.stringify({ title: ch.snippet?.title || null, custom_url: ch.snippet?.customUrl || null, thumbnail_url: ch.snippet?.thumbnails?.default?.url || null, subscriber_count: ch.statistics?.subscriberCount ?? null, video_count: ch.statistics?.videoCount ?? null, view_count: ch.statistics?.viewCount ?? null, uploads_playlist: ch.contentDetails?.relatedPlaylists?.uploads || null });
   const name = ch.snippet?.title || 'YouTube';
   const saved = await upsertDestination(env, { platform: 'youtube', name, chat_id: ch.id, username: ch.snippet?.customUrl || null, metadata: JSON.parse(metadata) }, opts);
+  if (opts.connectionId) await env.DB.prepare('UPDATE connections SET open_id = ? WHERE id = ?').bind(ch.id, opts.connectionId).run().catch(() => {});
   return [saved];
 }
 async function youtubeUpload(env, post, text, destination) {
@@ -304,15 +321,24 @@ async function youtubeUpload(env, post, text, destination) {
   const token = await youtubeToken(env, destination?.connection_id);
   const media = await fetch(post.media_url);
   if (!media.ok) throw platformError('Video media_url tidak bisa diambil: HTTP ' + media.status, 400);
-  const bytes = await media.arrayBuffer();
+  const declaredLen = Number(media.headers.get('content-length')) || 0;
+  if (declaredLen > 512 * 1024 * 1024) throw platformError('Video terlalu besar untuk upload lewat Worker (maks 512 MB)', 400);
+  // Stream langsung bila panjang diketahui agar video besar tidak memenuhi
+  // memori Worker; bila tidak, buffer dengan batas yang sama.
+  const bytes = declaredLen ? null : await media.arrayBuffer();
+  if (bytes && bytes.byteLength > 512 * 1024 * 1024) throw platformError('Video terlalu besar untuk upload lewat Worker (maks 512 MB)', 400);
+  const uploadLen = declaredLen || bytes.byteLength;
   const lines = String(text || '').split('\n').filter(Boolean);
-  const title = (post.title || lines[0] || 'Video BeresKonten').slice(0, 100);
-  const status = { privacyStatus: post.privacy_status || env.YOUTUBE_PRIVACY_STATUS || 'public', selfDeclaredMadeForKids: false };
+  const title = String(post.title || lines[0] || 'Video BeresKonten').replace(/[<>]/g, '').trim().slice(0, 100) || 'Video BeresKonten';
+  const privacy = ['public', 'unlisted', 'private'].includes(post.privacy_status) ? post.privacy_status : (['public', 'unlisted', 'private'].includes(env.YOUTUBE_PRIVACY_STATUS) ? env.YOUTUBE_PRIVACY_STATUS : 'public');
+  const status = { privacyStatus: privacy, selfDeclaredMadeForKids: post.made_for_kids === true };
   if (post.scheduled_at && Date.parse(post.scheduled_at) > Date.now() + 60000) { status.privacyStatus = 'private'; status.publishAt = new Date(post.scheduled_at).toISOString(); }
-  const init = await fetch('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status', { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json', 'x-upload-content-length': String(bytes.byteLength), 'x-upload-content-type': media.headers.get('content-type') || 'video/*' }, body: JSON.stringify({ snippet: { title, description: String(text || '').slice(0, 5000), categoryId: post.category_id || '22' }, status }) });
+  const tags = Array.isArray(post.tags) ? post.tags.map((t) => String(t).slice(0, 100)).filter(Boolean).slice(0, 30) : undefined;
+  const notify = post.notify_subscribers === false ? '&notifySubscribers=false' : '';
+  const init = await fetch('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status' + notify, { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json', 'x-upload-content-length': String(uploadLen), 'x-upload-content-type': media.headers.get('content-type') || 'video/*' }, body: JSON.stringify({ snippet: { title, description: String(text || '').replace(/[<>]/g, '').slice(0, 5000), categoryId: String(post.category_id || '22'), tags }, status }) });
   const session = init.headers.get('location');
   if (!init.ok || !session) { const d = await init.json().catch(() => ({})); throw platformError(d.error?.message || ('Upload YouTube ditolak HTTP ' + init.status), init.status); }
-  const put = await fetch(session, { method: 'PUT', headers: { 'content-type': media.headers.get('content-type') || 'video/*' }, body: bytes });
+  const put = await fetch(session, { method: 'PUT', headers: { 'content-type': media.headers.get('content-type') || 'video/*', 'content-length': String(uploadLen) }, body: bytes || media.body });
   const data = await put.json().catch(() => ({}));
   if (!put.ok || !data.id) throw platformError(data.error?.message || ('Upload YouTube gagal HTTP ' + put.status), put.status);
   return { provider_message_id: String(data.id) };
@@ -949,14 +975,14 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           { name: 'schedule_post', description: 'Jadwalkan post yang sudah dibuat', inputSchema: { type: 'object', properties: { id: { type: 'string' }, scheduled_at: { type: 'string' } }, required: ['id','scheduled_at'] } },
           { name: 'get_post_status', description: 'Status post dan pengiriman per tujuan', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
 
-          { name: 'sync_youtube_channel', description: 'Sinkronkan channel YouTube terhubung jadi tujuan posting', inputSchema: { type: 'object', properties: {} } },
-          { name: 'youtube_channel', description: 'Info channel YouTube terhubung', inputSchema: { type: 'object', properties: {} } },
-          { name: 'list_youtube_videos', description: 'Daftar video channel YouTube', inputSchema: { type: 'object', properties: { limit: { type: 'number' } } } },
-          { name: 'youtube_video_status', description: 'Status dan statistik satu video YouTube', inputSchema: { type: 'object', properties: { video_id: { type: 'string' } }, required: ['video_id'] } },
-          { name: 'youtube_insights', description: 'Insights channel YouTube 28 hari (butuh scope yt-analytics.readonly)', inputSchema: { type: 'object', properties: { start_date: { type: 'string' }, end_date: { type: 'string' }, metrics: { type: 'string' } } } },
-          { name: 'youtube_comments', description: 'Komentar video/channel YouTube', inputSchema: { type: 'object', properties: { video_id: { type: 'string' }, limit: { type: 'number' } } } },
-          { name: 'reply_youtube_comment', description: 'Balas komentar YouTube (butuh scope youtube.force-ssl)', inputSchema: { type: 'object', properties: { comment_id: { type: 'string' }, text: { type: 'string' } }, required: ['comment_id','text'] } },
-          { name: 'youtube_quota', description: 'Info kuota unit YouTube API', inputSchema: { type: 'object', properties: {} } },
+          { name: 'sync_youtube_channel', description: 'Sinkronkan channel YouTube terhubung jadi tujuan posting', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
+          { name: 'youtube_channel', description: 'Info channel YouTube terhubung', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
+          { name: 'list_youtube_videos', description: 'Daftar video channel YouTube', inputSchema: { type: 'object', properties: { limit: { type: 'number' }, destination_id: { type: 'string' } } } },
+          { name: 'youtube_video_status', description: 'Status dan statistik satu video YouTube', inputSchema: { type: 'object', properties: { video_id: { type: 'string' }, destination_id: { type: 'string' } }, required: ['video_id'] } },
+          { name: 'youtube_insights', description: 'Insights channel YouTube 28 hari (butuh scope yt-analytics.readonly)', inputSchema: { type: 'object', properties: { start_date: { type: 'string' }, end_date: { type: 'string' }, metrics: { type: 'string' }, destination_id: { type: 'string' } } } },
+          { name: 'youtube_comments', description: 'Komentar video/channel YouTube', inputSchema: { type: 'object', properties: { video_id: { type: 'string' }, limit: { type: 'number' }, destination_id: { type: 'string' } } } },
+          { name: 'reply_youtube_comment', description: 'Balas komentar YouTube (butuh scope youtube.force-ssl)', inputSchema: { type: 'object', properties: { comment_id: { type: 'string' }, text: { type: 'string' }, destination_id: { type: 'string' } }, required: ['comment_id','text'] } },
+          { name: 'youtube_quota', description: 'Info kuota unit YouTube API', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
           { name: 'insights_summary', description: 'Ringkasan statistik', inputSchema: { type: 'object', properties: {} } },
         ];
         const reply = (result) => json({ jsonrpc: '2.0', id: rpc.id ?? null, result });
@@ -1224,6 +1250,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       const res = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ code: url.searchParams.get('code'), client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: redirect, grant_type: 'authorization_code' }) });
       const data = await res.json().catch(() => ({}));
       if (!data.access_token) return await ytFail('Penukaran kode ditolak Google: ' + (data.error_description || data.error || res.status) + '. Pastikan redirect URI ' + redirect + ' terdaftar dan YouTube Data API v3 aktif.');
+      if (!data.refresh_token) return await ytFail('Google tidak memberi refresh token, jadi koneksi akan mati dalam 1 jam. Cabut akses BeresKonten di myaccount.google.com/permissions lalu hubungkan ulang.');
       try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch (e) {}
       const connId = crypto.randomUUID();
       const ytUser = connectCtx ? null : await currentUser(env, request).catch(() => null);
@@ -1233,7 +1260,13 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         .bind(connectCtx?.ownerUserId || ytUser?.id || null, connectCtx?.workspaceId || null, connectCtx?.linkId || null, connId).run().catch(() => {});
       let synced = []; let syncError = null;
       try { synced = await syncYoutubeDestination(env, { accessToken: data.access_token, connectionId: connId, ownerUserId: connectCtx?.ownerUserId || ytUser?.id || null, workspaceId: connectCtx?.workspaceId || null }); } catch (e) { syncError = e.message; }
-      if (syncError) return await ytFail('Token tersimpan tapi sinkron channel gagal: ' + syncError);
+      if (syncError) { await env.DB.prepare('DELETE FROM connections WHERE id = ?').bind(connId).run().catch(() => {}); return await ytFail('Sinkron channel gagal, koneksi tidak disimpan: ' + syncError); }
+      // Hubungkan ulang channel yang sama: buang koneksi lama milik user ini
+      // yang tidak lagi dipakai destination mana pun.
+      await env.DB.prepare(`DELETE FROM connections WHERE platform = 'youtube' AND id != ? AND open_id != ''
+        AND open_id = (SELECT open_id FROM connections WHERE id = ?)
+        AND COALESCE(user_id, '') = COALESCE((SELECT user_id FROM connections WHERE id = ?), '')
+        AND id NOT IN (SELECT connection_id FROM destinations WHERE connection_id IS NOT NULL)`).bind(connId, connId, connId).run().catch(() => {});
       if (connectCtx) {
         await completeConnectAttempt(env, connectCtx);
         const headers = new Headers({ 'content-type': 'text/html; charset=utf-8' });
@@ -1243,6 +1276,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       }
       return new Response(metaCallbackPage({ ok: true, platform: 'YouTube', destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': 'bk_yt_state=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax' } });
     }
+
     if (path === '/auth/logout') { await destroySession(env, request); const h = new Headers({ location: '/login' }); h.append('set-cookie', 'bk_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax'); h.append('set-cookie', 'bk_tiktok_conn=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax'); return new Response(null, { status: 302, headers: h }); }
       const brandAsset = brandAssetResponse(path); if (brandAsset) return brandAsset;
       if (path === '/health') return json({ ok: true, service: 'bereskonten', version: '0.1.0' });
@@ -1343,9 +1377,10 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         try { return json({ data: await syncYoutubeDestination(env, { ownerUserId: apiUserId }) }); }
         catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message); }
       }
+
       if (path.startsWith('/v1/youtube/')) {
         try {
-          const token = await youtubeToken(env);
+          const { token } = await youtubeContext(env, url.searchParams.get('destination_id') || body.destination_id || null, apiUserId);
           const limit = Math.min(Number(url.searchParams.get('limit')) || 25, 50);
           if (path === '/v1/youtube/channel' && method === 'GET') {
             const d = await ytGet('channels?part=snippet,statistics,contentDetails,status&mine=true', token);
@@ -1624,7 +1659,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       if (path === '/v1/insights/best-times' && method === 'GET') return json({ data: ['06:30','12:00','16:00','19:30'] });
       if (path === '/v1/media/from-url' && method === 'POST') return json({ url: body.url || '' });
       if (path === '/v1/comments/reply' && method === 'POST') {
-        if (body.platform === 'youtube') return handleRequest(new Request(url.origin + '/v1/youtube/reply', { method: 'POST', headers: { authorization: request.headers.get('authorization') || '', 'content-type': 'application/json' }, body: JSON.stringify({ comment_id: body.comment_id || body.id, text: body.text }) }), env);
+        if (body.platform === 'youtube') return handleRequest(new Request(url.origin + '/v1/youtube/reply', { method: 'POST', headers: { authorization: request.headers.get('authorization') || '', 'content-type': 'application/json' }, body: JSON.stringify({ comment_id: body.comment_id || body.id, text: body.text, destination_id: body.destination_id || null }) }), env);
         if (body.platform === 'threads' || body.platform === 'instagram') {
           const target = body.platform === 'threads' ? '/v1/threads/reply' : '/v1/instagram/reply';
           const payload = body.platform === 'threads' ? { post_id: body.post_id || body.id || body.comment_id, text: body.text, media_url: body.media_url, destination_id: body.destination_id } : { comment_id: body.comment_id || body.id, text: body.text, destination_id: body.destination_id };
@@ -1828,7 +1863,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       const accQuota = path.match(/^\/v1\/accounts\/([^/]+)\/quota$/);
       if (accQuota && method === 'GET') {
         const qDest = await env.DB.prepare('SELECT * FROM destinations WHERE id = ? OR chat_id = ?').bind(accQuota[1], accQuota[1]).first().catch(() => null);
-        if (qDest && qDest.platform === 'youtube') return handleRequest(new Request(url.origin + '/v1/youtube/quota', { headers: { authorization: request.headers.get('authorization') || '' } }), env);
+        if (qDest && qDest.platform === 'youtube') return handleRequest(new Request(url.origin + '/v1/youtube/quota?destination_id=' + encodeURIComponent(qDest.id), { headers: { authorization: request.headers.get('authorization') || '' } }), env);
         if (qDest && (qDest.platform === 'threads' || qDest.platform === 'instagram')) return handleRequest(new Request(url.origin + '/v1/' + qDest.platform + '/quota?destination_id=' + encodeURIComponent(qDest.id), { headers: { authorization: request.headers.get('authorization') || '' } }), env);
         try {
           const { destination, pageId, token } = await facebookContext(env, accQuota[1] === 'facebook' ? null : accQuota[1]);
@@ -1844,9 +1879,9 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       if (accInsights && method === 'GET') {
         const iDest = await env.DB.prepare('SELECT * FROM destinations WHERE id = ? OR chat_id = ?').bind(accInsights[1], accInsights[1]).first().catch(() => null);
         if (iDest && iDest.platform === 'youtube') {
-          const chRes = await handleRequest(new Request(url.origin + '/v1/youtube/channel', { headers: { authorization: request.headers.get('authorization') || '' } }), env);
+          const chRes = await handleRequest(new Request(url.origin + '/v1/youtube/channel?destination_id=' + encodeURIComponent(iDest.id), { headers: { authorization: request.headers.get('authorization') || '' } }), env);
           const ch = await chRes.json().catch(() => ({}));
-          const insRes = await handleRequest(new Request(url.origin + '/v1/youtube/insights', { headers: { authorization: request.headers.get('authorization') || '' } }), env);
+          const insRes = await handleRequest(new Request(url.origin + '/v1/youtube/insights?destination_id=' + encodeURIComponent(iDest.id), { headers: { authorization: request.headers.get('authorization') || '' } }), env);
           const ins = await insRes.json().catch(() => ({}));
           return json({ destination_id: iDest.id, platform: 'youtube', channel: ch.channel || null, insights: ins.rows || null, insights_error: insRes.ok ? null : (ins.error?.message || ins.message || 'insights gagal') }, ch.channel ? 200 : chRes.status);
         }
