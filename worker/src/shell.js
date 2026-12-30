@@ -35,13 +35,33 @@ const enterpriseSections = [
   ];
 const enterprisePages = new Set(enterpriseSections.flatMap(([, items]) => items.map(([key]) => key)));
 
+function profileFooter(user) {
+  const email = String(user?.email || '');
+  const name = String(user?.name || '').trim() || email.split('@')[0] || 'Profil';
+  const initials = name.split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join('').toUpperCase();
+  return `<div class="profile-footer">
+    <button id="profile-trigger" type="button" aria-expanded="false" aria-controls="profile-links" aria-label="Menu profil ${esc(name)}" title="${esc(name)}">
+      <span class="profile-initials" aria-hidden="true">${esc(initials)}</span>
+      <span class="profile-copy"><strong>${esc(name)}</strong><small>${esc(email)}</small></span>
+      ${icon('down')}
+    </button>
+    <nav id="profile-links" aria-label="Menu profil" hidden>
+      <a href="/dashboard/settings">${icon('user')}Profil dan preferensi</a>
+      <a href="/docs">${icon('idea')}Panduan</a>
+      <hr>
+      <a href="/auth/logout">${icon('logout')}Keluar</a>
+    </nav>
+  </div>`;
+}
+
 function settingsMenu(active, user) {
   const enterprise = enterprisePages.has(active);
   const groups = enterprise ? enterpriseSections : sections;
-  return `${enterprise ? nav('/dashboard/workspaces','coffee','Workspace') : ''}
+  return `${nav('/dashboard/workspaces','coffee','Workspace')}
     <a href="/dashboard" class="nav back-dashboard" aria-label="Kembali ke dashboard" title="Kembali ke dashboard">
       ${icon('left')}<span>Kembali ke dashboard</span>
     </a>
+    </div>
     <div class="side-menu">
       <nav class="settings-nav" aria-label="Pengaturan">
         ${groups.map(([label, items]) => `<div role="group" aria-label="${label}">
@@ -49,9 +69,8 @@ function settingsMenu(active, user) {
           ${items.map(([key, glyph, text]) => nav('/dashboard/' + key, glyph, text, key === active)).join('')}
         </div>`).join('')}
       </nav>
-      <div class="foot">${enterprise ? nav('/docs','idea','Panduan') + nav('/dashboard/settings','user',esc(user?.name || user?.email || 'Profil')) : ''}
-        ${nav('/auth/logout', 'logout', 'Keluar')}</div>
-    </div>`;
+    </div>
+    ${profileFooter(user)}`;
 }
 
 function dashboardMenu(total) {
@@ -81,8 +100,9 @@ function dashboardMenu(total) {
 
 function sidebar(total, active, user) {
   const home = active === 'overview';
-  return `<aside id="side" aria-label="${home ? 'Navigasi utama' : 'Navigasi pengaturan'}">
+  return `<aside id="side" ${home ? '' : 'class="settings-side"'} aria-label="${home ? 'Navigasi utama' : 'Navigasi pengaturan'}">
     <button id="nav-close" type="button" aria-label="Tutup menu">${icon('x')}</button>
+    ${home ? '' : '<div class="settings-top">'}
     <a href="/dashboard" class="brand" aria-label="BeresKonten"><img src="/bereskonten-app.png" alt=""><b>Beres<span>Konten</span></b></a>
     ${home ? dashboardMenu(total) : settingsMenu(active, user)}
   </aside>`;
@@ -178,7 +198,7 @@ export function appFrame({ user, total, active = 'overview', counts = {} }) {
   const name = user?.name || user?.email || 'Profil';
   return `<a class="skip" href="#konten">Lewati ke konten utama</a>
 <button id="shade" aria-label="Tutup navigasi" hidden></button>
-${sidebar(total, active)}
+${sidebar(total, active, user)}
 <main id="konten" tabindex="-1">
   <header>
     <button class="ico" id="toggle" aria-controls="side" aria-label="Buka atau tutup navigasi">${icon('panel')}</button>
@@ -197,7 +217,48 @@ export const shellClient = String.raw`
   const mobile = matchMedia('(max-width:1050px)');
   const side = $('side');
   const toggle = $('toggle');
+  const profileButton = $('profile-trigger');
+  const profileLinks = $('profile-links');
+  function closeProfile(restore = false) {
+    if (!profileLinks || profileLinks.hidden) return;
+    profileLinks.hidden = true;
+    profileButton.setAttribute('aria-expanded', 'false');
+    if (restore) profileButton.focus();
+  }
+  if (profileButton) {
+    const footer = profileButton.parentElement;
+    const links = [...profileLinks.querySelectorAll('a')];
+    function openProfile(index) {
+      profileLinks.hidden = false;
+      profileButton.setAttribute('aria-expanded', 'true');
+      links[index].focus({preventScroll:true});
+    }
+    profileButton.onclick = () => profileLinks.hidden ? openProfile(0) : closeProfile(true);
+    footer.addEventListener('keydown', event => {
+      const index = links.indexOf(event.target);
+      if (event.key === 'Escape' && !profileLinks.hidden) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeProfile(true);
+        return;
+      }
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      const positions = {
+        ArrowDown: (index + 1) % links.length,
+        ArrowUp: index <= 0 ? links.length - 1 : index - 1,
+        Home: 0, End: links.length - 1
+      };
+      if (Object.hasOwn(positions, event.key)) {
+        event.preventDefault();
+        openProfile(positions[event.key]);
+      }
+    });
+    const dismiss = event => { if (!footer.contains(event.target)) closeProfile(); };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('focusin', dismiss);
+  }
   function menu(open) {
+    closeProfile();
     const drawer = mobile.matches;
     const modal = drawer && open;
     const hadFocus = side.contains(document.activeElement);
@@ -321,6 +382,41 @@ html:has(#connect-dialog[open]){overflow:hidden}
 @media(max-width:420px){.social #view .plan span{width:100%}.social #view .plan{row-gap:4px}}
 `;
 
+const settingsSidebarStyles = `
+/* Keep the two fixed regions outside the only scrolling flex child. */
+#side.settings-side{position:fixed;top:0;bottom:auto;height:100vh;height:100dvh;box-sizing:border-box;display:flex;flex-direction:column;overflow:visible;padding-bottom:max(8px,env(safe-area-inset-bottom))}
+#side.settings-side>.settings-top,#side.settings-side>.profile-footer{flex:none;background:var(--navy)}
+#side.settings-side .settings-top{padding-bottom:12px}
+#side.settings-side .settings-top .brand{height:64px;min-height:64px}
+#side.settings-side .side-menu{flex:1 1 0;min-height:0;overflow:hidden auto;overscroll-behavior:contain;scroll-padding:4px}
+#side.settings-side .settings-nav{padding-bottom:8px}
+#side.settings-side .settings-nav [role=group]{border:0;margin:0}
+#side.settings-side .settings-nav [role=group]+[role=group]{margin-top:16px;border:0}
+#side.settings-side .settings-nav .group{margin:0 8px 4px}
+#side.settings-side .nav,#side.settings-side .settings-nav .nav{margin:0;min-height:var(--control);line-height:var(--line-body);padding:4px 8px;gap:8px;align-items:center;box-sizing:border-box}
+#side.settings-side .back-dashboard{margin-top:4px}
+#side.settings-side .profile-footer{position:relative;border-top:1px solid #ffffff30;padding-top:8px}
+#profile-trigger{display:flex;align-items:center;gap:8px;padding:8px;width:100%;background:transparent;color:white;border:none;text-align:left;border-radius:8px}
+#profile-trigger:hover,#profile-trigger[aria-expanded=true]{background:#304361}
+.profile-initials{flex:none;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:#E8EDFA;color:#14213D;font-size:var(--type-note);font-weight:600}
+.profile-copy{min-width:0;flex:1}
+.profile-copy>*{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.profile-copy strong{font-size:var(--type-body);font-weight:600}
+.profile-copy small{font-size:var(--type-badge);line-height:var(--line-badge);color:#cbd5e7}
+#profile-trigger svg{transform:rotate(180deg);width:16px;height:16px}
+.slim #profile-trigger :is(.profile-copy,svg){display:none}
+#side #profile-links{position:absolute;bottom:100%;left:0;z-index:2;width:min(252px,calc(100vw - 32px));padding:6px;background:white;color:#14213D;border:1px solid #E2E6ED;border-radius:8px;box-shadow:0 6px 24px #101a3424;max-height:calc(100dvh - 108px);overflow:auto}
+#profile-links[hidden]{display:none}
+#side #profile-links a{display:flex;align-items:center;min-height:var(--control);padding:4px 8px;gap:8px;color:inherit;text-decoration:none;line-height:var(--line-body);font-weight:500}
+#side #profile-links a:hover,#side #profile-links a:focus-visible{background:#F1F4FA;outline-color:#245bcc!important}
+#side #profile-links hr{margin:4px 8px;border:0;border-top:1px solid #E2E6ED}
+@media(max-width:1050px){
+  #side.settings-side .settings-top .brand{padding-right:40px}
+  #side.settings-side #nav-close{top:10px}
+  #side.settings-side #profile-links{width:100%}
+}
+`;
+
 export function shellPage({ title, active, user, body }) {
   const social = active === 'accounts';
   const enterprise = enterprisePages.has(active);
@@ -328,7 +424,7 @@ export function shellPage({ title, active, user, body }) {
   return `<!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · BeresKonten</title><link rel="icon" href="/favicon.ico">
-<style>${shellBase}\n${accountStyles}${enterprise ? settingsFrameStyles : ''}${social ? socialStyles : ''}${dashboardType}</style></head>
+<style>${shellBase}\n${accountStyles}${enterprise ? settingsFrameStyles : ''}${social ? socialStyles : ''}${dashboardType}${settingsSidebarStyles}</style></head>
 <body class="account-page${enterprise ? ' settings-frame' : ''}${social ? ' social' : ''}">
 ${enterprise ? `<a class="skip" href="#konten">Lewati ke konten utama</a>
 <button id="shade" aria-label="Tutup navigasi" hidden></button>
