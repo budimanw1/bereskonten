@@ -35,7 +35,7 @@ const enterpriseSections = [
   ];
 const enterprisePages = new Set(enterpriseSections.flatMap(([, items]) => items.map(([key]) => key)));
 
-function profileFooter(user) {
+function profileFooter(user, main = false) {
   const email = String(user?.email || '');
   const name = String(user?.name || '').trim() || email.split('@')[0] || 'Profil';
   const initials = name.split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join('').toUpperCase();
@@ -47,7 +47,7 @@ function profileFooter(user) {
     </button>
     <nav id="profile-links" aria-label="Menu profil" hidden>
       <a href="/dashboard/settings">${icon('user')}Profil dan preferensi</a>
-      <a href="/docs">${icon('idea')}Panduan</a>
+      ${main ? '' : `<a href="/docs">${icon('idea')}Panduan</a>`}
       <hr>
       <a href="/auth/logout">${icon('logout')}Keluar</a>
     </nav>
@@ -73,38 +73,29 @@ function settingsMenu(active, user) {
     ${profileFooter(user)}`;
 }
 
-function dashboardMenu(total) {
-  return `<a class="primary" href="#buat-post" aria-label="Buat post">${icon('plus')}<span>Buat post</span></a>
-    <div class="side-menu">
-      <nav>
-        <div class="group">Ruang kerja</div>
-        ${nav('#dasbor','dash','Dasbor')}
-        ${nav('#post-terakhir','list','Antrean')}
-        ${nav('#kalender','calendar','Kalender')}
-        ${nav('#ide','idea','Papan ide')}
-        ${nav('#media','photo','Pustaka media')}
-        ${nav('#tautan','link','Tautan singkat')}
-        <div class="group">Aktivitas</div>
-        ${nav('/dashboard/accounts','user','Akun sosial')}
-        ${nav('#linimasa','feed','Linimasa')}
-        ${nav('#aktivitas','chart','Statistik')}
-      </nav>
-      <div class="foot">
-        ${nav('#akun','link','Koneksi akun')}
-        ${nav('/dashboard/settings','gear','Pengaturan')}
-        ${nav('#panduan','user','Panduan & akses')}
-      </div>
-      <div class="side-info">${Number(total)} akun terhubung</div>
-    </div>`;
+function dashboardMenu(active, user) {
+  const routes = [
+    ['overview','dash','Dasbor'], ['queue','list','Antrean'], ['calendar','calendar','Kalender'],
+    ['ideas','idea','Papan ide'], ['links','link','Tautan'], ['inbox','mail','Kotak masuk'],
+    ['stats','chart','Statistik'], ['accounts','user','Akun sosial'], ['settings','gear','Pengaturan']
+  ];
+  return `${nav('/dashboard/workspaces','coffee','Workspace')}
+    <a class="primary" href="/dashboard/compose"${active === 'compose' ? ' aria-current="page"' : ''}>${icon('plus')}<span>Buat post</span></a>
+    </div>
+    <div class="side-menu"><nav class="settings-nav" aria-label="Menu utama">
+      ${routes.map(([key,glyph,label]) => nav(key === 'overview' ? '/dashboard' : '/dashboard/' + key,glyph,label,key === active)).join('')}
+    </nav></div>
+    ${nav('/docs','idea','Panduan')}
+    ${profileFooter(user, true)}`;
 }
 
 function sidebar(total, active, user) {
-  const home = active === 'overview';
-  return `<aside id="side" ${home ? '' : 'class="settings-side"'} aria-label="${home ? 'Navigasi utama' : 'Navigasi pengaturan'}">
+  const home = active.startsWith('main-') || active === 'overview';
+  return `<aside id="side" class="settings-side" aria-label="${home ? 'Navigasi utama' : 'Navigasi pengaturan'}">
     <button id="nav-close" type="button" aria-label="Tutup menu">${icon('x')}</button>
-    ${home ? '' : '<div class="settings-top">'}
+    <div class="settings-top">
     <a href="/dashboard" class="brand" aria-label="BeresKonten"><img src="/bereskonten-app.png" alt=""><b>Beres<span>Konten</span></b></a>
-    ${home ? dashboardMenu(total) : settingsMenu(active, user)}
+    ${home ? dashboardMenu(active.replace(/^main-/, ''), user) : settingsMenu(active, user)}
   </aside>`;
 }
 
@@ -451,14 +442,14 @@ const settingsSidebarStyles = `
 }
 `;
 
-export function shellPage({ title, active, user, body }) {
+export function shellPage({ title, active, user, body, pageStyles = "" }) {
   const social = active === 'accounts';
-  const enterprise = enterprisePages.has(active);
+  const enterprise = active.startsWith('main-') || enterprisePages.has(active);
   const category = sections.find(([, items]) => items.some(([key]) => key === active))?.[0] || 'Other apps';
   return `<!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · BeresKonten</title><link rel="icon" href="/favicon.ico">
-<style>${shellBase}\n${accountStyles}${enterprise ? settingsFrameStyles : ''}${social ? socialStyles : ''}${dashboardType}${settingsSidebarStyles}</style></head>
+<style>${shellBase}\n${accountStyles}${enterprise ? settingsFrameStyles : ''}${social ? socialStyles : ''}${dashboardType}${settingsSidebarStyles}${pageStyles}</style></head>
 <body class="account-page${enterprise ? ' settings-frame' : ''}${social ? ' social' : ''}">
 ${enterprise ? `<a class="skip" href="#konten">Lewati ke konten utama</a>
 <button id="shade" aria-label="Tutup navigasi" hidden></button>
