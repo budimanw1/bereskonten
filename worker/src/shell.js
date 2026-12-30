@@ -35,33 +35,13 @@ const enterpriseSections = [
   ];
 const enterprisePages = new Set(enterpriseSections.flatMap(([, items]) => items.map(([key]) => key)));
 
-function profileFooter(user, main = false) {
-  const email = String(user?.email || '');
-  const name = String(user?.name || '').trim() || email.split('@')[0] || 'Profil';
-  const initials = name.split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join('').toUpperCase();
-  return `<div class="profile-footer">
-    <button id="profile-trigger" type="button" aria-expanded="false" aria-controls="profile-links" aria-label="Menu profil ${esc(name)}" title="${esc(name)}">
-      <span class="profile-initials" aria-hidden="true">${esc(initials)}</span>
-      <span class="profile-copy"><strong>${esc(name)}</strong><small>${esc(email)}</small></span>
-      ${icon('down')}
-    </button>
-    <nav id="profile-links" aria-label="Menu profil" hidden>
-      <a href="/dashboard/settings">${icon('user')}Profil dan preferensi</a>
-      ${main ? '' : `<a href="/docs">${icon('idea')}Panduan</a>`}
-      <hr>
-      <a href="/auth/logout">${icon('logout')}Keluar</a>
-    </nav>
-  </div>`;
-}
-
 function settingsMenu(active, user) {
   const enterprise = enterprisePages.has(active);
   const groups = enterprise ? enterpriseSections : sections;
-  return `${nav('/dashboard/workspaces','coffee','Workspace')}
+  return `${enterprise ? nav('/dashboard/workspaces','coffee','Workspace') : ''}
     <a href="/dashboard" class="nav back-dashboard" aria-label="Kembali ke dashboard" title="Kembali ke dashboard">
       ${icon('left')}<span>Kembali ke dashboard</span>
     </a>
-    </div>
     <div class="side-menu">
       <nav class="settings-nav" aria-label="Pengaturan">
         ${groups.map(([label, items]) => `<div role="group" aria-label="${label}">
@@ -69,33 +49,42 @@ function settingsMenu(active, user) {
           ${items.map(([key, glyph, text]) => nav('/dashboard/' + key, glyph, text, key === active)).join('')}
         </div>`).join('')}
       </nav>
-    </div>
-    ${profileFooter(user)}`;
+      <div class="foot">${enterprise ? nav('/docs','idea','Panduan') + nav('/dashboard/settings','user',esc(user?.name || user?.email || 'Profil')) : ''}
+        ${nav('/auth/logout', 'logout', 'Keluar')}</div>
+    </div>`;
 }
 
-function dashboardMenu(active, user) {
-  const routes = [
-    ['overview','dash','Dasbor'], ['queue','list','Antrean'], ['calendar','calendar','Kalender'],
-    ['ideas','idea','Papan ide'], ['links','link','Tautan'], ['inbox','mail','Kotak masuk'],
-    ['stats','chart','Statistik'], ['accounts','user','Akun sosial'], ['settings','gear','Pengaturan']
-  ];
-  return `${nav('/dashboard/workspaces','coffee','Workspace')}
-    <a class="primary" href="/dashboard/compose"${active === 'compose' ? ' aria-current="page"' : ''}>${icon('plus')}<span>Buat post</span></a>
-    </div>
-    <div class="side-menu"><nav class="settings-nav" aria-label="Menu utama">
-      ${routes.map(([key,glyph,label]) => nav(key === 'overview' ? '/dashboard' : '/dashboard/' + key,glyph,label,key === active)).join('')}
-    </nav></div>
-    ${nav('/docs','idea','Panduan')}
-    ${profileFooter(user, true)}`;
+function dashboardMenu(total) {
+  return `<a class="primary" href="#buat-post" aria-label="Buat post">${icon('plus')}<span>Buat post</span></a>
+    <div class="side-menu">
+      <nav>
+        <div class="group">Ruang kerja</div>
+        ${nav('#dasbor','dash','Dasbor')}
+        ${nav('#post-terakhir','list','Antrean')}
+        ${nav('#kalender','calendar','Kalender')}
+        ${nav('#ide','idea','Papan ide')}
+        ${nav('#media','photo','Pustaka media')}
+        ${nav('#tautan','link','Tautan singkat')}
+        <div class="group">Aktivitas</div>
+        ${nav('/dashboard/accounts','user','Akun sosial')}
+        ${nav('#linimasa','feed','Linimasa')}
+        ${nav('#aktivitas','chart','Statistik')}
+      </nav>
+      <div class="foot">
+        ${nav('#akun','link','Koneksi akun')}
+        ${nav('/dashboard/settings','gear','Pengaturan')}
+        ${nav('#panduan','user','Panduan & akses')}
+      </div>
+      <div class="side-info">${Number(total)} akun terhubung</div>
+    </div>`;
 }
 
 function sidebar(total, active, user) {
-  const home = active.startsWith('main-') || active === 'overview';
-  return `<aside id="side" class="settings-side" aria-label="${home ? 'Navigasi utama' : 'Navigasi pengaturan'}">
+  const home = active === 'overview';
+  return `<aside id="side" aria-label="${home ? 'Navigasi utama' : 'Navigasi pengaturan'}">
     <button id="nav-close" type="button" aria-label="Tutup menu">${icon('x')}</button>
-    <div class="settings-top">
     <a href="/dashboard" class="brand" aria-label="BeresKonten"><img src="/bereskonten-app.png" alt=""><b>Beres<span>Konten</span></b></a>
-    ${home ? dashboardMenu(active.replace(/^main-/, ''), user) : settingsMenu(active, user)}
+    ${home ? dashboardMenu(total) : settingsMenu(active, user)}
   </aside>`;
 }
 
@@ -189,7 +178,7 @@ export function appFrame({ user, total, active = 'overview', counts = {} }) {
   const name = user?.name || user?.email || 'Profil';
   return `<a class="skip" href="#konten">Lewati ke konten utama</a>
 <button id="shade" aria-label="Tutup navigasi" hidden></button>
-${sidebar(total, active, user)}
+${sidebar(total, active)}
 <main id="konten" tabindex="-1">
   <header>
     <button class="ico" id="toggle" aria-controls="side" aria-label="Buka atau tutup navigasi">${icon('panel')}</button>
@@ -208,48 +197,7 @@ export const shellClient = String.raw`
   const mobile = matchMedia('(max-width:1050px)');
   const side = $('side');
   const toggle = $('toggle');
-  const profileButton = $('profile-trigger');
-  const profileLinks = $('profile-links');
-  function closeProfile(restore = false) {
-    if (!profileLinks || profileLinks.hidden) return;
-    profileLinks.hidden = true;
-    profileButton.setAttribute('aria-expanded', 'false');
-    if (restore) profileButton.focus();
-  }
-  if (profileButton) {
-    const footer = profileButton.parentElement;
-    const links = [...profileLinks.querySelectorAll('a')];
-    function openProfile(index) {
-      profileLinks.hidden = false;
-      profileButton.setAttribute('aria-expanded', 'true');
-      links[index].focus({preventScroll:true});
-    }
-    profileButton.onclick = () => profileLinks.hidden ? openProfile(0) : closeProfile(true);
-    footer.addEventListener('keydown', event => {
-      const index = links.indexOf(event.target);
-      if (event.key === 'Escape' && !profileLinks.hidden) {
-        event.preventDefault();
-        event.stopPropagation();
-        closeProfile(true);
-        return;
-      }
-      if (event.altKey || event.ctrlKey || event.metaKey) return;
-      const positions = {
-        ArrowDown: (index + 1) % links.length,
-        ArrowUp: index <= 0 ? links.length - 1 : index - 1,
-        Home: 0, End: links.length - 1
-      };
-      if (Object.hasOwn(positions, event.key)) {
-        event.preventDefault();
-        openProfile(positions[event.key]);
-      }
-    });
-    const dismiss = event => { if (!footer.contains(event.target)) closeProfile(); };
-    document.addEventListener('pointerdown', dismiss);
-    document.addEventListener('focusin', dismiss);
-  }
   function menu(open) {
-    closeProfile();
     const drawer = mobile.matches;
     const modal = drawer && open;
     const hadFocus = side.contains(document.activeElement);
@@ -333,40 +281,6 @@ const socialStyles = `
 .social #view .connect-trigger{background:#A3164F;color:white;border:none;border-radius:8px;padding:8px 16px;min-height:var(--control);line-height:var(--line-body);font-weight:500}
 .social .connect-trigger:hover{filter:brightness(.9)}
 .social #view .empty p{color:var(--mut);font-size:var(--type-note);margin:0 0 16px}
-.social #view .remote-connect{margin-top:16px;padding-top:16px;border-top:1px solid var(--border);display:grid;gap:8px;min-width:0}
-.social #view .remote-connect [hidden]{display:none!important}
-.social #view .remote-connect h3{font-size:var(--type-body);line-height:var(--line-body);font-weight:600}
-.social #view .remote-connect p{font-size:var(--type-note);line-height:var(--line-body);color:var(--mut);overflow-wrap:anywhere}
-.social #view .remote-connect p:empty{display:none}
-.social #view .remote-connect button{padding:8px 12px;border-radius:8px;color:var(--bk-action);border:1px solid currentColor;white-space:normal}
-.social #view .remote-connect button.primary{background:var(--bk-action);color:white;border-color:transparent}
-.social #view .remote-connect button:disabled{color:var(--mut);background:#F6F7FA;border-color:var(--border);cursor:not-allowed}
-.social #view .remote-connect button:enabled:hover{box-shadow:inset 0 0 0 1px currentColor}
-.social #view #remote-open{margin-top:4px}
-.social #view :is(#remote-form .options-stack,#remote-result){display:grid;gap:8px;min-width:0;grid-template-columns:minmax(0,1fr)}
-.social #view #remote-panel{padding-top:8px}
-.social #view .remote-connect label{min-height:0;font-weight:500}
-.social #view .remote-connect :is(input,select){width:100%;min-width:0;padding:8px;border-radius:6px}
-.social #view .remote-copy{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
-.social #view #remote-error{color:#873510;padding:12px;border-radius:8px}
-@media(max-width:360px){.social #view .remote-copy{grid-template-columns:minmax(0,1fr)}}
-.social #view #remote-panel{padding:0}
-#remote-panel summary{display:flex;align-items:center;gap:8px;min-height:44px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;color:var(--bk-action);font-weight:500;cursor:pointer;list-style:none}
-#remote-panel summary::-webkit-details-marker{display:none}
-#remote-panel summary svg:last-child{margin-left:auto}
-#remote-panel[open] summary svg:last-child{transform:rotate(180deg)}
-.social #view #remote-panel> :not(summary){margin-top:16px}
-.social #view #remote-panel :is(label,legend){display:grid;gap:4px;min-width:0}
-.social #view #remote-panel fieldset{border:0;padding:0;margin:0;min-width:0}
-.social #view #remote-panel .choices{display:flex;flex-wrap:wrap;gap:8px}
-.social #view #remote-panel label.choice{display:flex;align-items:center;min-height:44px}
-.social #view #remote-panel input[type=radio]{width:20px;height:20px;min-height:0;padding:0;margin:0 4px 0 0}
-#remote-panel .account-list{padding:0;list-style:none}
-#remote-panel li{display:grid;gap:4px;padding:12px 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
-#remote-panel li span{font-size:var(--type-note);color:var(--mut)}
-#remote-panel .actions button{width:100%}
-#remote-result{padding:12px;background:#f6f7fa;border-radius:8px}
-
 html:has(#connect-dialog[open]){overflow:hidden}
 #connect-dialog{position:fixed;inset:0;margin:auto;width:min(480px,calc(100% - 32px));max-height:90dvh;overflow-y:auto;overscroll-behavior:contain;border-radius:12px;color:var(--navy);background:white}
 #connect-dialog::backdrop{background:rgba(10,20,40,.56)}
@@ -396,6 +310,28 @@ html:has(#connect-dialog[open]){overflow:hidden}
  .social #view #connect-dialog .connect-row{gap:8px}
  .social #view .connect-trigger{padding-inline:12px}
 }
+.social #view .connect-link-card{background:white;border:1px solid var(--border);border-radius:8px;padding:24px;max-width:100%;box-sizing:border-box}
+.social #view .connect-link-card h2{display:flex;align-items:center;gap:8px}
+.social #view .connect-link-card h2 svg{width:20px;height:20px;color:#A3164F}
+.social #view .connect-link-card>p{color:var(--mut);font-size:var(--type-note);line-height:var(--line-body);max-width:72ch}
+.social #view .connect-link-form{margin-top:20px}
+.social #view .connect-link-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:end}
+.social #view .connect-link-grid label{display:grid;gap:8px;min-width:0;font-weight:500}
+.social #view .connect-link-grid :is(input,select){width:100%;min-width:0;box-sizing:border-box;min-height:44px;padding:8px 12px;border:1px solid var(--border);border-radius:6px;background:white;color:var(--navy);font:inherit}
+.social #view .connect-link-grid fieldset{border:0;padding:0;margin:0;min-width:0}
+.social #view .connect-link-grid legend{font-weight:500;margin-bottom:8px;padding:0}
+.social #view .connect-link-grid .choices{display:flex;flex-wrap:wrap;gap:8px}
+.social #view .connect-link-grid label.choice{display:flex;align-items:center;gap:8px;min-height:44px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;background:white;cursor:pointer}
+.social #view .connect-link-grid label.choice:has(input:checked){border-color:#A3164F;background:#fdf2f6}
+.social #view .connect-link-grid .choice input{width:18px;height:18px;min-height:0;padding:0;accent-color:#A3164F}
+.social #view .connect-link-grid .actions{grid-column:1/-1;display:flex;justify-content:flex-end}
+.social #view .connect-link-grid .primary{background:#A3164F;color:white;border:0;border-radius:8px;padding:10px 18px;min-height:44px;font:inherit;font-weight:600;cursor:pointer}
+.social #view .connect-link-card h3{margin-top:24px}
+.social #view .connect-link-card .account-list{list-style:none;padding:0;margin:8px 0 0}
+.social #view .connect-link-card .account-list li{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 0;border-top:1px solid var(--border)}
+.social #view .connect-link-card .account-list span{color:var(--mut);font-size:var(--type-note)}
+.social #view .connect-link-card .account-list form{margin-left:auto}
+@media(max-width:720px){.social #view .connect-link-card{padding:16px}.social #view .connect-link-grid{grid-template-columns:minmax(0,1fr)}.social #view .connect-link-grid .primary{width:100%}}
 .social .empty{padding:32px;text-align:center}
 .social #view .feedback,.social #social-busy{padding:12px 16px;background:#e5f6ed;border-radius:8px;overflow-wrap:anywhere}
 .social #view [role=alert]{background:#fff3ed;color:#873510}
@@ -407,49 +343,14 @@ html:has(#connect-dialog[open]){overflow:hidden}
 @media(max-width:420px){.social #view .plan span{width:100%}.social #view .plan{row-gap:4px}}
 `;
 
-const settingsSidebarStyles = `
-/* Keep the two fixed regions outside the only scrolling flex child. */
-#side.settings-side{position:fixed;top:0;bottom:auto;height:100vh;height:100dvh;box-sizing:border-box;display:flex;flex-direction:column;overflow:visible;padding-bottom:max(8px,env(safe-area-inset-bottom))}
-#side.settings-side>.settings-top,#side.settings-side>.profile-footer{flex:none;background:var(--navy)}
-#side.settings-side .settings-top{padding-bottom:12px}
-#side.settings-side .settings-top .brand{height:64px;min-height:64px}
-#side.settings-side .side-menu{flex:1 1 0;min-height:0;overflow:hidden auto;overscroll-behavior:contain;scroll-padding:4px}
-#side.settings-side .settings-nav{padding-bottom:8px}
-#side.settings-side .settings-nav [role=group]{border:0;margin:0}
-#side.settings-side .settings-nav [role=group]+[role=group]{margin-top:16px;border:0}
-#side.settings-side .settings-nav .group{margin:0 8px 4px}
-#side.settings-side .nav,#side.settings-side .settings-nav .nav{margin:0;min-height:var(--control);line-height:var(--line-body);padding:4px 8px;gap:8px;align-items:center;box-sizing:border-box}
-#side.settings-side .back-dashboard{margin-top:4px}
-#side.settings-side .profile-footer{position:relative;border-top:1px solid #ffffff30;padding-top:8px}
-#profile-trigger{display:flex;align-items:center;gap:8px;padding:8px;width:100%;background:transparent;color:white;border:none;text-align:left;border-radius:8px}
-#profile-trigger:hover,#profile-trigger[aria-expanded=true]{background:#304361}
-.profile-initials{flex:none;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:#E8EDFA;color:#14213D;font-size:var(--type-note);font-weight:600}
-.profile-copy{min-width:0;flex:1}
-.profile-copy>*{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-.profile-copy strong{font-size:var(--type-body);font-weight:600}
-.profile-copy small{font-size:var(--type-badge);line-height:var(--line-badge);color:#cbd5e7}
-#profile-trigger svg{transform:rotate(180deg);width:16px;height:16px}
-.slim #profile-trigger :is(.profile-copy,svg){display:none}
-#side #profile-links{position:absolute;bottom:100%;left:0;z-index:2;width:min(252px,calc(100vw - 32px));padding:6px;background:white;color:#14213D;border:1px solid #E2E6ED;border-radius:8px;box-shadow:0 6px 24px #101a3424;max-height:calc(100dvh - 108px);overflow:auto}
-#profile-links[hidden]{display:none}
-#side #profile-links a{display:flex;align-items:center;min-height:var(--control);padding:4px 8px;gap:8px;color:inherit;text-decoration:none;line-height:var(--line-body);font-weight:500}
-#side #profile-links a:hover,#side #profile-links a:focus-visible{background:#F1F4FA;outline-color:#245bcc!important}
-#side #profile-links hr{margin:4px 8px;border:0;border-top:1px solid #E2E6ED}
-@media(max-width:1050px){
-  #side.settings-side .settings-top .brand{padding-right:40px}
-  #side.settings-side #nav-close{top:10px}
-  #side.settings-side #profile-links{width:100%}
-}
-`;
-
-export function shellPage({ title, active, user, body, pageStyles = "" }) {
+export function shellPage({ title, active, user, body }) {
   const social = active === 'accounts';
-  const enterprise = active.startsWith('main-') || enterprisePages.has(active);
+  const enterprise = enterprisePages.has(active);
   const category = sections.find(([, items]) => items.some(([key]) => key === active))?.[0] || 'Other apps';
   return `<!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · BeresKonten</title><link rel="icon" href="/favicon.ico">
-<style>${shellBase}\n${accountStyles}${enterprise ? settingsFrameStyles : ''}${social ? socialStyles : ''}${dashboardType}${settingsSidebarStyles}${pageStyles}</style></head>
+<style>${shellBase}\n${accountStyles}${enterprise ? settingsFrameStyles : ''}${social ? socialStyles : ''}${dashboardType}</style></head>
 <body class="account-page${enterprise ? ' settings-frame' : ''}${social ? ' social' : ''}">
 ${enterprise ? `<a class="skip" href="#konten">Lewati ke konten utama</a>
 <button id="shade" aria-label="Tutup navigasi" hidden></button>
@@ -473,19 +374,7 @@ ${sidebar(undefined, active, user)}
     busy.hidden = false;
   }
   $('view').addEventListener('submit', event => {
-    if (event.defaultPrevented) return;
-    if (dialog.contains(event.target)) {
-      const form = event.target;
-      if (form.dataset.sending) { event.preventDefault(); return; }
-      form.dataset.sending = '1';
-      const submit = form.querySelector('button[type=submit]');
-      submit.dataset.original = submit.textContent;
-      submit.textContent = form.id === 'remote-form' ? 'Membuat tautan…' : 'Mencabut…';
-      submit.disabled = true;
-      try { sessionStorage.setItem('bk.remoteSubmit', String(Date.now())); } catch {}
-      return;
-    }
-    pending('Memutuskan koneksi…');
+    if (!event.defaultPrevented) pending('Memutuskan koneksi…');
   });
   const dialog = $('connect-dialog');
   const triggers = [...document.querySelectorAll('.connect-trigger')];
@@ -542,8 +431,7 @@ ${sidebar(undefined, active, user)}
   });
   dialog.addEventListener('keydown', event => {
     if (event.key !== 'Tab') return;
-    const stops = [...dialog.querySelectorAll('button,a[href],summary,input:not([type=hidden]),select')]
-      .filter(item => !item.disabled && item.getClientRects().length && (item.type !== 'radio' || item.checked));
+    const stops = [...dialog.querySelectorAll('button,a[href]')];
     const first = stops[0], last = stops[stops.length-1];
     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
@@ -553,44 +441,8 @@ ${sidebar(undefined, active, user)}
     if (!link || dialog.contains(link) || event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     pending('Memuat…');
   });
-  const remote = $('remote-panel');
-  remote.addEventListener('toggle', () => {
-    if (remote.open && dialog.open && !$('remote-result')) remote.scrollIntoView({block:'start'});
-  });
   window.addEventListener('pageshow', () => {
     busy.hidden = true;
-    dialog.querySelectorAll('form[data-sending]').forEach(form => {
-      delete form.dataset.sending;
-      const submit = form.querySelector('button[type=submit]');
-      submit.textContent = submit.dataset.original;
-      submit.disabled = false;
-    });
-    let attempted = false;
-    try {
-      attempted = Date.now() - Number(sessionStorage.getItem('bk.remoteSubmit')) < 120000;
-      sessionStorage.removeItem('bk.remoteSubmit');
-    } catch {}
-    const result = $('connect-link');
-    const query = new URLSearchParams(location.search);
-    const revoked = query.get('ok') === 'link-revoked';
-    if (result || revoked || (attempted && query.has('error'))) {
-      remote.open = true;
-      openConnect(triggers[0]);
-      const target = result || remote.querySelector('summary');
-      if (!result) {
-        const feedback = document.querySelector('#view > .feedback');
-        if (feedback) {
-          const notice = feedback.cloneNode(true);
-          notice.classList.add('remote-notice');
-          remote.querySelector('.remote-notice')?.remove();
-          remote.querySelector('summary').after(notice);
-        }
-      }
-      target.focus({preventScroll:true});
-      if (result) result.select();
-      remote.scrollIntoView({block:'start'});
-      return;
-    }
     const from = history.state?.bkConnectFrom;
     const params = new URLSearchParams(location.search);
     const oauthError = params.has('error_description') || params.get('error') === 'access_denied';

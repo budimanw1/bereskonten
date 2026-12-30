@@ -1,4 +1,3 @@
-import { GOOGLE_G } from './auth-css.js';
 // Presentation only. Keep action, method, input names and option values aligned with the existing forms.
 import { escapeUI as esc } from './ui-system.js';
 import { icon, platformIcon } from './dashboard-icons.js';
@@ -20,21 +19,15 @@ const select = (name, title, options, current) =>
 
 export function settingsView(user, values, saved) {
   const v = values || {};
-  const times = v.posting_times || [];
-  const workspace = `<input type="hidden" name="workspace_id" value="${esc(v.workspace_id || 'main')}">`;
-  const zone = (key,label,value) => `<label>${label}<input name="${key}" list="profile-zones" required value="${esc(value || 'Asia/Jakarta')}"></label>`;
-  const slot = ({id,time,label},i) => `<div class="posting-slot">
-    <input type="text" name="posting_label" aria-label="Label jam tayang ${i+1}" maxlength="40" placeholder="Label (opsional)" value="${esc(label)}">
-    <input type="time" required name="posting_time" value="${esc(time)}" aria-label="Jam tayang ${i+1}">
-    <button type="submit" form="delete-slot-${i}" aria-label="Hapus jam tayang ${esc(time)}" title="Hapus jam tayang">${icon('x')}</button></div>`;
+  const times = [['morning','Pagi','06:30'],['midday','Siang','12:00'],['afternoon','Sore','16:00'],['evening','Malam','19:30']];
   const notices = ['Post gagal','Akun perlu hubung ulang','Rekap mingguan','Post outlier','Mulai','Pengumuman BeresKonten'];
-  const firstVisit = !Object.keys(v).some(key => key.startsWith('notif_'));
-  return `${v.error ? note(esc(v.error)) : ''}${saved ? '<p class="notice" role="status">Pengaturan tersimpan.</p>' : ''}
+  const firstVisit = Object.keys(v).length === 0;
+  return `${saved ? '<p class="notice" role="status">Pengaturan tersimpan.</p>' : ''}
     <nav class="tabs" aria-label="Bagian pengaturan">
-      <a href="#profil">Profil</a><a href="#keamanan">Keamanan</a><a href="#mode">Mode</a><a href="#jam-posting">Posting times</a>
-      <a href="#preferensi">Preferensi</a><a href="#notifikasi">Notifikasi</a><a href="#hapus-akun">Hapus akun</a>
+      <a href="#profil">Profil</a><a href="#preferensi">Preferensi</a><a href="#jam-posting">Jadwal</a>
+      <a href="#notifikasi">Notifikasi</a><a href="#keamanan">Keamanan</a><a href="#hapus-akun">Hapus akun</a>
     </nav>
-    <form class="profile-form" method="post" action="/dashboard/settings">
+    <form method="post">
     ${block('user', 'Profil', `
       <div class="lineup">
         <div><strong>${esc(user?.name || user?.email)}</strong><p>${esc(user?.email)} · ${user?.email_verified_at ? 'Email terverifikasi' : 'Verifikasi email belum tercatat'}</p></div>
@@ -44,67 +37,26 @@ export function settingsView(user, values, saved) {
         <label>Nama<input autocomplete="name" name="name" value="${esc(v.name ?? user?.name)}"></label>
         <label>Email<input autocomplete="email" name="email" inputmode="email" value="${esc(v.email ?? user?.email)}"></label>
       </div>
-      <datalist id="profile-zones"><option value="Asia/Jakarta"><option value="Asia/Makassar"><option value="Asia/Jayapura"><option value="UTC"></datalist>
-      ${zone('timezone','Zona waktu pribadi',v.timezone)}
       <p>Perubahan email profil tidak mengganti alamat yang dipakai untuk masuk.</p>`,'profil')}
-      <div class="actions"><button class="primary" type="submit">Simpan profil</button></div>
-    </form>
-    ${block('gear','Keamanan',`
-      <div class="security-line"><div class="security-method">${icon('key')}<div><strong>Kata sandi</strong>
-        <p>${v.has_password ? 'Kata sandi sudah diatur.' : 'Akun ini belum memiliki kata sandi.'}</p></div></div>
-        ${v.has_password ? '<a href="/forgot-password">Lupa kata sandi?</a>' : ''}
-      </div>
-      ${v.has_password ? `<details class="password-edit">
-        <summary>Ganti kata sandi</summary>
-        <form method="post" action="/dashboard/settings/password">
-          <label>Kata sandi saat ini<input type="password" autocomplete="current-password" name="current_password" required></label>
-          <div class="sets">
-            <label>Kata sandi baru<input type="password" autocomplete="new-password" name="new_password" required minlength="8"><small>Minimal 8 karakter.</small></label>
-            <label>Konfirmasi kata sandi baru<input type="password" autocomplete="new-password" name="confirm_password" required minlength="8"></label>
-          </div>
-          <div class="actions"><button type="submit" class="primary">Simpan kata sandi</button></div>
-        </form></details>` : ''}
-      <div class="security-line">
-        <div class="security-method">${GOOGLE_G}<div><strong>Google</strong>
-        <p>${v.google_connected ? esc(v.google_email || 'Google terhubung') : 'Hubungkan akun Google agar bisa masuk dengan Google.'}</p></div></div>
-        ${v.google_connected ? '<strong>Terhubung</strong>' : '<a href="/auth/google/connect">Hubungkan Google</a>'}
-      </div>`,'keamanan')}
-    <form method="post" action="/dashboard/settings" class="profile-form">
-    ${block('panel','Mode',`
-      <div class="mode-options" role="radiogroup" aria-label="Mode">
-        ${[['creator','Creator &amp; Business','Untuk membuat konten, mengatur kalender, dan mengelola akun sosial.'],['developer','Developer','Untuk bekerja dengan API, MCP, dan integrasi aplikasi.']].map(([key,title,description]) =>
-          `<label class="mode-card"><input type="radio" name="mode" value="${key}"${(v.mode || 'creator') === key ? ' checked' : ''}><span><strong>${title}</strong><small>${description}</small></span></label>`).join('')}
-      </div><div class="actions"><button class="primary" type="submit">Simpan mode</button></div>`,'mode')}
-    </form>
-    ${block('clock','Posting times',`
-      <p>Atur hingga 12 jam tayang per workspace. Simpan perubahan sebelum menambah atau menghapus jam.</p>
-      <form method="post" action="/dashboard/settings">
-        ${workspace}
-        ${zone('workspace_timezone','Zona waktu workspace',v.workspace_timezone)}
-        ${times.length ? `<div class="posting-list">${times.map(slot).join('')}</div>` : '<p id="posting-empty">Belum ada jam tayang. Tambahkan jam pertama di bawah.</p>'}
-        <div class="posting-actions"><small>${times.length} dari 12 jam tayang</small><button class="primary" type="submit">Simpan</button></div>
-      </form>
-      ${times.map(({id,time},i)=>`<form hidden id="delete-slot-${i}" method="post" action="/dashboard/settings/posting-times/delete" data-confirm="Hapus jam tayang ${esc(time)}?">
-        ${workspace}<input type="hidden" name="${id ? 'id' : 'time'}" value="${esc(id || time)}"></form>`).join('')}
-      ${times.length < 12 ? `<form method="post" action="/dashboard/settings/posting-times/add" class="add-slot">
-        ${workspace}
-        <label>Label (opsional)<input name="label" maxlength="40" placeholder="Misalnya, Pagi"></label>
-        <label>Jam tayang<input type="time" name="time" required></label>
-        <button type="submit">${icon('plus')}Tambah jam</button>
-      </form>` : '<p>Batas 12 jam tercapai. Hapus satu jam untuk menambah jadwal lain.</p>'}`,'jam-posting')}
-    <form method="post" action="/dashboard/settings" class="profile-form">
     ${block('gear','Preferensi',`
+      ${choices('Mode',radios('mode',[['creator','Creator & Bisnis'],['developer','Developer']],v.mode))}
       ${choices('Bahasa',radios('lang',[['id','Bahasa Indonesia'],['en','English']],v.lang))}
       <div class="sets">
         ${select('theme','Tema',['Ikuti mode','Terang','Gelap','Sistem'],v.theme)}
         ${select('accent','Warna aksen',['Pink','Navy','Ungu','Oranye','Monokrom'],v.accent)}
-      </div>
-      ${select('media_delete','Hapus media setelah terbit',['Langsung','1 hari','7 hari','30 hari'],v.media_delete ?? '30 hari')}`,'preferensi')}
+      </div>`,'preferensi')}
+    ${block('clock','Jadwal & media',`
+      <p>Jam posting dalam Waktu Indonesia Barat (WIB).</p>
+      <div class="sets times">${times.map(([k,l,t]) => `<label>${l}<input type="time" name="${k}" value="${esc(v[k] ?? t)}"></label>`).join('')}</div>
+      ${select('media_delete','Hapus media setelah terbit',['Langsung','1 hari','7 hari','30 hari'],v.media_delete ?? '30 hari')}`,'jam-posting')}
     ${block('bell','Notifikasi',`
       ${choices('Pilih pemberitahuan yang ingin diterima', notices.map(n =>
         `<label class="choice"><input type="checkbox" name="notif_${n}"${firstVisit || v['notif_' + n] ? ' checked' : ''}>${n}</label>`).join(''))}
       <div class="actions"><button class="primary" type="submit">Simpan pengaturan</button></div>`,'notifikasi')}
     </form>
+    ${block('gear','Keamanan',`<p>Metode masuk saat ini · ${esc(user?.provider || 'Akun BeresKonten')}</p>
+      ${note('Perubahan kata sandi dan penautan Google belum tersedia dari halaman ini.')}
+      <div class="row wrap">${unavailable('Ganti kata sandi')}${unavailable('Hubungkan Google')}</div>`,'keamanan')}
     ${block('alert','Hapus akun',`<p>Penghapusan akun bersifat permanen dan mencakup post, media, akun terhubung, serta API key.</p>
       <p>Penghapusan mandiri belum tersedia. <a href="/docs/bantuan">Buka bantuan</a></p>${unavailable('Hapus akun')}`,'hapus-akun','danger')}`;
 }
@@ -239,7 +191,7 @@ function connectLinkBlock(connect = {}) {
   return block('link', 'Sambungkan lewat tautan', `
     <p>Akunnya masuk di HP/komputer lain, atau punya klien? Buat tautan sambung dan kirim ke perangkat itu. Akun tersambung ke workspace kamu tanpa login BeresKonten di sana.</p>
     ${connect.created_url ? `<div class="lineup align-end"><label>Tautan sambung (hanya ditampilkan sekali)<input id="connect-link" value="${esc(connect.created_url)}" readonly></label>${copy('connect-link', 'Salin tautan')}</div>${feedback('connect-link')}` : ''}
-    <form method="post" action="/dashboard/accounts/connect-link"><div class="options-stack">
+    <form class="connect-link-form" method="post" action="/dashboard/accounts/connect-link"><div class="connect-link-grid">
       <label>Platform<select name="platform">
         <option value="instagram">Instagram (Business atau Creator)</option>
         <option value="facebook">Facebook (Fanspage)</option>
@@ -261,7 +213,7 @@ function connectLinkBlock(connect = {}) {
       ${choices('Pemakaian', radios('usage', [['single', 'Sekali pakai'], ['reusable', 'Bisa dipakai ulang']], 'single'))}
       <div class="actions"><button class="primary" type="submit">Buat tautan sambung</button></div>
     </div></form>
-    ${rows ? `<h3>Tautan aktif</h3>${rows}` : ''}`);
+    ${rows ? `<h3>Tautan aktif</h3>${rows}` : ''}`, '', 'connect-link-card');
 }
 
 export function workspacesView(workspaces = [], notice = '') {
