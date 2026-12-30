@@ -103,27 +103,47 @@ export function billingView(user) {
 }
 
 export function accountsView(data = {}, notice = '') {
-  const items = [['instagram','Instagram Business atau Creator','meta'],['facebook','Facebook Fanspage','meta'],
-    ['threads','Threads','threads'],['tiktok','TikTok','tiktok'],['youtube','YouTube','youtube']];
+  const platforms = [
+    ['instagram', 'Instagram', 'Business atau Creator', 'meta'],
+    ['facebook', 'Facebook', 'Fanspage', 'meta'],
+    ['threads', 'Threads', 'Profil Threads', 'threads'],
+    ['tiktok', 'TikTok', 'Akun TikTok', 'tiktok'],
+    ['youtube', 'YouTube', 'Channel YouTube', 'youtube'],
+  ];
   const accounts = data.data || [];
   const s = data.summary || {};
-  const platformLabel = p => ({ facebook: 'Facebook Fanspage', instagram: 'Instagram', threads: 'Threads', tiktok: 'TikTok', youtube: 'YouTube' }[p] || p);
-  const rows = accounts.length ? `<ul class="account-list">${accounts.map(a =>
-    `<li><strong class="with">${platformIcon(a.platform)}${esc(a.name)}${a.username ? ` <span>${esc(a.username)}</span>` : ''}</strong>
-    <span>${esc(platformLabel(a.platform))} · tersambung sejak ${esc(String(a.connected_since || '').slice(0, 10))} · ${esc(a.status_label || a.status)}</span>
-    <form method="post" action="/dashboard/accounts/disconnect"><input type="hidden" name="id" value="${esc(a.id)}">
-    <button type="submit" aria-label="Putuskan ${esc(a.name)}">Putuskan</button></form></li>`).join('')}</ul>`
-    : '<p>Belum ada akun terhubung.</p>';
-  return `${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ''}` +
-    block('link','Akun terhubung',`
-    <p>${esc(s.active_accounts ?? accounts.length)} dari ${esc(s.account_limit ?? 50)} akun aktif · Paket ${esc(s.plan_label || 'Pro Trial')}. <a href="/dashboard/billing">Ganti paket</a></p>
-    ${rows}`) +
-    block('plus','Hubungkan akun sosial',`
-    <p>Instagram dan Fanspage menggunakan koneksi Meta. Pilih platform untuk melanjutkan proses otorisasi.</p>
-    <ul class="account-list">${items.map(([iconKey,name,provider]) =>
-      `<li><strong class="with">${platformIcon(iconKey)}${name}</strong>
-      <a href="/auth/${provider}/start" aria-label="Hubungkan ${name}">Hubungkan</a></li>`).join('')}</ul>`)
-    + block('idea','Platform lain','<p>Koneksi langsung LinkedIn, X, Telegram, Discord, dan Pinterest belum tersedia dari halaman ini.</p>');
+  const ready = s.active_accounts != null;
+  const dateLabel = value => {
+    const d = new Date(value);
+    if (!value || isNaN(d.getTime())) return '—';
+    return d.getUTCDate() + ' ' + 'Jan Feb Mar Apr Mei Jun Jul Agu Sep Okt Nov Des'.split(' ')[d.getUTCMonth()] + ' ' + d.getUTCFullYear();
+  };
+  const rows = accounts.map(a => `<tr>
+    <td><strong>${esc(a.name)}</strong>${a.username ? `<small>${esc(a.username)}</small>` : ''}</td>
+    <td><span class="network-label">${platformIcon(a.platform)}${esc(platforms.find(p => p[0] === a.platform)?.[1] || a.platform)}</span></td>
+    <td>${dateLabel(a.connected_since)}</td>
+    <td><span class="state${a.status === 'active' ? ' active' : ''}">${esc(a.status_label || a.status)}</span></td>
+    <td><form method="post" action="/dashboard/accounts/disconnect" data-confirm="Putuskan koneksi ${esc(a.name)} dari BeresKonten?">
+      <input type="hidden" name="id" value="${esc(a.id)}">
+      <button type="submit" aria-label="Putuskan ${esc(a.name)}">Putuskan</button>
+    </form></td></tr>`).join('');
+  const success = notice === 'Akun berhasil diputuskan.';
+  return `<p class="plan">${ready ? `<span>${esc(s.active_accounts)}${s.account_limit != null ? ' dari ' + esc(s.account_limit) : ''} akun aktif</span>` : ''}
+    ${s.plan_label ? `<span>Paket ${esc(s.plan_label)}</span>` : ''}<a href="/dashboard/billing">Ganti paket</a></p>
+    ${notice ? `<p class="feedback" role="${success ? 'status' : 'alert'}">${esc(notice)}</p>` : ''}
+    <p id="social-busy" role="status" hidden>Memuat…</p>
+    <section><h2 id="linked">Akun terhubung</h2>
+    ${!ready ? `<div class="surface empty" role="alert">Daftar akun gagal dimuat. <a href="/dashboard/accounts">Coba lagi</a></div>` :
+      !rows ? `<div class="surface empty"><strong>Belum ada akun terhubung</strong><p>Pilih platform di bawah untuk menghubungkan akun pertama.</p></div>` :
+      `<div class="surface scroll" role="region" tabindex="0" aria-labelledby="linked"><table aria-labelledby="linked">
+      <thead><tr>${['Akun','Platform','Tersambung','Status','Aksi'].map(label => `<th scope="col">${label}</th>`).join('')}</tr></thead>
+      <tbody>${rows}</tbody></table></div>`}
+    </section>
+    <section><h2>Hubungkan akun baru</h2><div class="platforms">
+    ${platforms.map(([key, name, type, provider]) => `<article class="surface">
+      <div class="network-label">${platformIcon(key)}<h3>${name}</h3></div><p>${type}</p>
+      <a href="/auth/${provider}/start" aria-label="Hubungkan ${name}">Hubungkan</a>
+    </article>`).join('')}</div></section>`;
 }
 
 export function workspacesView(workspaces = [], notice = '') {
