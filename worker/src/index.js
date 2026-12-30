@@ -873,6 +873,16 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         const number = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10) || 1);
         const pagesCount = Math.max(1, Math.ceil(counts.total / perPage));
         const { results: posts } = await env.DB.prepare(`SELECT * FROM posts WHERE user_id = ? OR workspace_id IN (${ph}) ORDER BY created_at DESC LIMIT ? OFFSET ?`).bind(...scope, perPage, (number - 1) * perPage).all().catch(() => ({ results: [] }));
+        const destById = new Map(destinations.map(d => [d.id, d]));
+        const postIds = posts.map(p => p.id);
+        const deliveries = postIds.length ? (await env.DB.prepare(`SELECT d.post_id, d.destination_id, d.status, dest.name, dest.username, dest.platform FROM deliveries d LEFT JOIN destinations dest ON dest.id = d.destination_id WHERE d.post_id IN (${postIds.map(() => '?').join(',')})`).bind(...postIds).all().catch(() => ({ results: [] }))).results : [];
+        for (const p of posts) {
+          const rows = deliveries.filter(d => d.post_id === p.id);
+          let ids = [];
+          try { ids = JSON.parse(p.destination_ids || '[]'); } catch {}
+          p.targets = rows.length ? rows.map(d => ({ name: d.name || d.username || 'Akun terputus', username: d.username, platform: d.platform || '—', status: d.status }))
+            : ids.map(id => destById.get(id)).filter(Boolean).map(d => ({ name: d.name || d.username || d.id, username: d.username, platform: d.platform, status: p.status }));
+        }
         const { results: actRows } = await env.DB.prepare(`SELECT substr(created_at,1,10) AS day, COUNT(*) AS n FROM posts WHERE created_at >= date('now','-29 days') AND (user_id = ? OR workspace_id IN (${ph})) GROUP BY day`).bind(...scope).all().catch(() => ({ results: [] }));
         const actMap = Object.fromEntries(actRows.map((r) => [r.day, r.n]));
         const activity = [];

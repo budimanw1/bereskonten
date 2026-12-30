@@ -29,7 +29,7 @@ function compose({destinations}) {
 }
 
 function queue({posts,number=1,pages=1,counts}) {
-  return card('Semua post · '+counts.total,posts.length ? table(['Konten','Jadwal (WIB)','Status'],posts.map(p=>[esc(p.text||'—'),time(p.scheduled_at),esc(statuses[p.status]||p.status)]))+
+  return card('Semua post · '+counts.total,posts.length ? table(['Konten','Akun','Platform','Jadwal (WIB)','Status'],posts.map(p=>{const t=p.targets||[];return [esc(p.text||'—'),t.map(x=>esc(x.name+(x.username&&x.name!==x.username?' ('+x.username+')':''))).join('<br>')||'—',t.map(x=>esc(x.platform)).join('<br>')||'—',time(p.scheduled_at),esc(statuses[p.status]||p.status)]}))+
     `<nav class="db-row" aria-label="Halaman antrean">${number>1?action('?page='+(number-1),'Sebelumnya'):''}<span>Halaman ${number} dari ${pages}</span>${number<pages?action('?page='+(number+1),'Berikutnya'):''}</nav>` : empty('Belum ada post.')+action('/dashboard/compose','Buat post'));
 }
 
