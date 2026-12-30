@@ -1517,6 +1517,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
     }
     if (path === '/auth/logout') { await destroySession(env, request); const h = new Headers({ location: '/login' }); h.append('set-cookie', 'bk_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax'); h.append('set-cookie', 'bk_tiktok_conn=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax'); return new Response(null, { status: 302, headers: h }); }
       const brandAsset = brandAssetResponse(path); if (brandAsset) return brandAsset;
+      if (path === '/googlef9f24a794e08daa6.html') return new Response('google-site-verification: googlef9f24a794e08daa6.html\n', { headers: { 'content-type': 'text/html; charset=utf-8' } });
       if (path === '/health') return json({ ok: true, service: 'bereskonten', version: '0.1.0' });
       const accountSecurity = await handleAccountSecurity(request, env, url, path).catch((e) => fail(500, 'account_security_failed', e.message));
       if (accountSecurity) return accountSecurity;
