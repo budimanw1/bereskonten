@@ -310,12 +310,12 @@ html:has(#connect-dialog[open]){overflow:hidden}
  .social #view #connect-dialog .connect-row{gap:8px}
  .social #view .connect-trigger{padding-inline:12px}
 }
-.social #view .connect-link-card{background:white;border:1px solid var(--border);border-radius:8px;padding:24px;max-width:100%;box-sizing:border-box}
+.social #view .connect-link-card{margin-top:20px;padding-top:20px;border-top:1px solid var(--border);max-width:100%;box-sizing:border-box}
 .social #view .connect-link-card h2{display:flex;align-items:center;gap:8px}
 .social #view .connect-link-card h2 svg{width:20px;height:20px;color:#A3164F}
 .social #view .connect-link-card>p{color:var(--mut);font-size:var(--type-note);line-height:var(--line-body);max-width:72ch}
 .social #view .connect-link-form{margin-top:20px}
-.social #view .connect-link-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:end}
+.social #view .connect-link-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:end}
 .social #view .connect-link-grid label{display:grid;gap:8px;min-width:0;font-weight:500}
 .social #view .connect-link-grid :is(input,select){width:100%;min-width:0;box-sizing:border-box;min-height:44px;padding:8px 12px;border:1px solid var(--border);border-radius:6px;background:white;color:var(--navy);font:inherit}
 .social #view .connect-link-grid fieldset{border:0;padding:0;margin:0;min-width:0}
@@ -324,14 +324,14 @@ html:has(#connect-dialog[open]){overflow:hidden}
 .social #view .connect-link-grid label.choice{display:flex;align-items:center;gap:8px;min-height:44px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;background:white;cursor:pointer}
 .social #view .connect-link-grid label.choice:has(input:checked){border-color:#A3164F;background:#fdf2f6}
 .social #view .connect-link-grid .choice input{width:18px;height:18px;min-height:0;padding:0;accent-color:#A3164F}
-.social #view .connect-link-grid .actions{grid-column:1/-1;display:flex;justify-content:flex-end}
+.social #view .connect-link-grid .actions{display:flex}.social #view .connect-link-grid .primary{width:100%}
 .social #view .connect-link-grid .primary{background:#A3164F;color:white;border:0;border-radius:8px;padding:10px 18px;min-height:44px;font:inherit;font-weight:600;cursor:pointer}
 .social #view .connect-link-card h3{margin-top:24px}
 .social #view .connect-link-card .account-list{list-style:none;padding:0;margin:8px 0 0}
 .social #view .connect-link-card .account-list li{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 0;border-top:1px solid var(--border)}
 .social #view .connect-link-card .account-list span{color:var(--mut);font-size:var(--type-note)}
 .social #view .connect-link-card .account-list form{margin-left:auto}
-@media(max-width:720px){.social #view .connect-link-card{padding:16px}.social #view .connect-link-grid{grid-template-columns:minmax(0,1fr)}.social #view .connect-link-grid .primary{width:100%}}
+
 .social .empty{padding:32px;text-align:center}
 .social #view .feedback,.social #social-busy{padding:12px 16px;background:#e5f6ed;border-radius:8px;overflow-wrap:anywhere}
 .social #view [role=alert]{background:#fff3ed;color:#873510}
@@ -377,6 +377,7 @@ ${sidebar(undefined, active, user)}
     if (!event.defaultPrevented) pending('Memutuskan koneksi…');
   });
   const dialog = $('connect-dialog');
+  if ($('connect-link') && !dialog.open) dialog.showModal();
   const triggers = [...document.querySelectorAll('.connect-trigger')];
   const errorBox = $('connect-error');
   let opener = triggers[0];

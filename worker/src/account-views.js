@@ -172,8 +172,9 @@ export function accountsView(data = {}, notice = '', connect = {}) {
           </a>`).join('')}
         </div>
         <p id="connect-note">Instagram dan Facebook memakai koneksi Meta.</p>
+        ${connectLinkBlock(connect)}
       </div>
-    </dialog>` + connectLinkBlock(connect);
+    </dialog>`;
 }
 
 // Backend connect with a link: form buat tautan sambung untuk dikirim ke
