@@ -1,3 +1,5 @@
+import { queue } from './dashboard-queue.js';
+import { queueStyles } from './dashboard-queue-styles.js';
 import { overview } from './dashboard-overview.js';
 import { overviewStyles } from './dashboard-overview-styles.js';
 import { shellPage } from './shell.js';
@@ -23,14 +25,6 @@ function compose({destinations}) {
     ${field('media_url','URL media (opsional)','url','placeholder="https://"')}
     ${field('scheduled_at','Jadwal tayang (WIB) · Kosongkan untuk tayang sekarang','datetime-local','step="60"')}
     <div><button>Jadwalkan</button></div></form>`;
-}
-
-function queue({posts,number=1,pages=1,queueView='scheduled',queueCounts={scheduled:0,history:0}}) {
-  const tab = (view,label) => `<a class="db-action${queueView===view?' db-switch-on':''}" href="?view=${view}"${queueView===view?' aria-current="page"':''}>${label} · ${queueCounts[view]}</a>`;
-  const switcher = `<nav class="db-row" aria-label="Jenis antrean">${tab('scheduled','Terjadwal')}${tab('history','Riwayat')}</nav>`;
-  const title = (queueView==='history'?'Riwayat':'Terjadwal')+' · '+queueCounts[queueView];
-  return card(title,switcher+(posts.length ? table(['Konten','Akun','Platform','Jadwal (WIB)','Status'],posts.map(p=>{const t=p.targets||[];return [esc(p.text||'—'),t.map(x=>esc(x.name+(x.username&&x.name!==x.username?' ('+x.username+')':''))).join('<br>')||'—',t.map(x=>esc(x.platform)).join('<br>')||'—',time(p.scheduled_at||p.published_at),esc(statuses[p.status]||p.status)]}))+
-    `<nav class="db-row" aria-label="Halaman antrean">${number>1?action('?view='+queueView+'&page='+(number-1),'Sebelumnya'):''}<span>Halaman ${number} dari ${pages}</span>${number<pages?action('?view='+queueView+'&page='+(number+1),'Berikutnya'):''}</nav>` : empty(queueView==='history'?'Belum ada riwayat post.':'Belum ada post terjadwal.')+action('/dashboard/compose','Buat post')));
 }
 
 function ideas({board}) {
@@ -83,6 +77,12 @@ const panels = {overview,compose,queue,ideas,calendar,links,inbox,
 export function dashboardHomeHtml(model) {
   const {user,error,ok} = model;
   const page = panels[model.page] ? model.page : 'overview';
+  if (page === 'queue') {
+    return shellPage({
+      title: titles.queue, active: 'main-queue', user, scheduled: model.counts?.scheduled,
+      pageStyles: queueStyles, body: queue(model, statuses, time)
+    });
+  }
   if (page === 'overview') {
     const message = error ? `<p role="alert">${esc(error)}</p>` :
       ok ? '<p role="status">Konten terjadwal.</p>' : '';
