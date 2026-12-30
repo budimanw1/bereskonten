@@ -46,7 +46,12 @@ export async function planForUser(env, userId) {
 }
 
 function accountStatus(dest, conn) {
-  const expiresAt = conn?.expires_at || null;
+  let expiresAt = conn?.expires_at || null;
+  // Sebagian koneksi lama menyimpan epoch milidetik sebagai teks.
+  if (expiresAt && /^\d+(\.\d+)?$/.test(String(expiresAt))) {
+    const ms = Number(expiresAt);
+    expiresAt = new Date(ms > 1e12 ? ms : ms * 1000).toISOString();
+  }
   const expired = !!(expiresAt && new Date(expiresAt).getTime() <= Date.now());
   if (expired && !conn?.refresh_token) {
     return { status: 'needs_reauth', status_label: 'Perlu hubung ulang', token_expires_at: expiresAt, token_expired: true };
