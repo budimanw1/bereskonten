@@ -169,6 +169,32 @@ export function accountsView(data = {}, notice = '') {
           </a>`).join('')}
         </div>
         <p id="connect-note">Instagram dan Facebook memakai koneksi Meta.</p>
+        <div class="remote-connect">
+          <h3>Akun sudah login di HP atau komputer lain?</h3>
+          <p>Kirim tautan sambung ke perangkat itu atau ke klien. Penerima cukup memberi izin di platform yang dipilih, tanpa perlu login ke BeresKonten.</p>
+          <button type="button" id="remote-open" aria-controls="remote-panel" aria-expanded="false" ${full ? 'disabled' : ''}>${icon('link')} Buat tautan sambung</button>
+          <div id="remote-panel" hidden>
+            <form id="remote-form">
+              <label for="remote-platform">Pilih platform</label>
+              <select id="remote-platform" name="platform" required>
+                <option value="">Pilih platform…</option>
+                <option value="meta">Instagram / Facebook (Meta)</option>
+                <option value="threads">Threads</option>
+                <option value="tiktok">TikTok</option>
+                <option value="youtube">YouTube</option>
+              </select>
+              <button type="submit" id="remote-create" class="primary" disabled>Buat tautan</button>
+            </form>
+            <p id="remote-message" role="status"></p>
+            <p id="remote-error" role="alert" hidden></p>
+            <div id="remote-result" hidden>
+              <label for="remote-url">Tautan sambung</label>
+              <div class="remote-copy"><input type="text" id="remote-url" readonly autocomplete="off" spellcheck="false">${copy('remote-url','Salin')}</div>
+              ${feedback('remote-url')}
+              <p>Bagikan hanya kepada pemilik akun yang dituju.</p>
+            </div>
+          </div>
+        </div>
       </div>
     </dialog>`;
 }
