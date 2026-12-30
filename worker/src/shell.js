@@ -1,3 +1,4 @@
+import { socialStyles } from './social-accounts-styles.js';
 import { shellTheme } from './shell-theme.generated.js';
 import { connectButton } from './account-views.js';
 import { dashboardType } from './dashboard-type.js';
@@ -344,115 +345,7 @@ body.settings-frame{--navy:#14213D;--mut:#4A5568;--border:#E2E6ED;--bk-action:#A
 @media(max-width:1050px){.settings-frame #toggle{display:inline-flex;width:44px;background:white;border:1px solid var(--border);border-radius:8px;color:var(--navy)}}
 .settings-frame #view .settings-title h1{margin:0;color:inherit;letter-spacing:normal}
 `;
-const socialStyles = `
-.social #view h1,.social #view h2,.social #view h3,.social #view p{margin:0;color:inherit;letter-spacing:normal}
-.social #view h2{font-size:var(--type-section);margin-bottom:16px}
-.social #view h3{font-size:var(--type-section)}
-.social #view .plan{flex-wrap:nowrap;gap:8px;color:var(--mut);font-size:var(--type-note);white-space:nowrap;overflow:hidden}
-.social #view .plan span{overflow:hidden;text-overflow:ellipsis}
-.social #view .plan a{flex:none}
-.social-list{list-style:none;margin:0;padding:0;overflow:visible}
-.social-account{position:relative;display:flex;align-items:center;gap:14px;padding:16px;min-width:0}
-.social-account+.social-account{border-top:1px solid var(--border)}
-.social-avatar{position:relative;flex:none;width:52px;height:52px;border-radius:50%;background:#14213D;color:white;display:grid;place-items:center;font-weight:700;font-size:20px}
-.social-avatar>img{width:100%;height:100%;object-fit:cover;border-radius:50%}
-.social-platform{position:absolute;right:-4px;bottom:-4px;width:24px;height:24px;border-radius:50%;background:white;border:2px solid white;display:grid;place-items:center}
-.social-platform svg{width:20px;height:20px}
-.social-main{flex:1;min-width:0;display:grid;gap:2px}
-.social-main strong,.social-main small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.social-main small{color:var(--mut);font-size:var(--type-note)}
-.social-menu{flex:none;position:relative}
-.social-menu summary{list-style:none;cursor:pointer;width:44px;height:44px;display:grid;place-items:center;border-radius:8px;font-weight:700;color:var(--mut)}
-.social-menu summary::-webkit-details-marker{display:none}
-.social-menu summary:hover{background:#F6F7FA}
-.social-menu form{position:absolute;right:0;top:48px;z-index:5;background:white;border:1px solid var(--border);border-radius:8px;box-shadow:0 8px 24px rgba(20,33,61,.14);padding:6px}
-.social-menu button{background:none;border:0;color:#B42318;padding:10px 14px;min-height:44px;white-space:nowrap;cursor:pointer;border-radius:6px}
-.social-menu button:hover{background:#FFF1F0}
-@media(max-width:420px){.social-account{gap:10px;padding:14px 12px}.social-avatar{width:46px;height:46px}.social-account .state{padding-inline:6px}}
-.social #view a{display:inline-flex;align-items:center;color:#A3164F;font-weight:600;text-decoration:underline;text-underline-offset:3px}
-.social #view section{margin-top:32px}
-.social .surface{background:white;border:1px solid var(--border);border-radius:8px}
-.social .scroll{overflow-x:auto}
-.social #view table{display:table;min-width:744px;overflow:visible;color:var(--navy);font-size:var(--type-body)}
-.social #view thead{display:table-header-group;position:static;clip-path:none;width:auto;height:auto;overflow:visible}
-.social #view tbody{display:table-row-group}
-.social #view tr{display:table-row;border:none}
-.social #view :is(td,th){display:table-cell;text-align:left;vertical-align:middle;padding:8px 16px;border:0;white-space:nowrap;color:inherit;font-size:inherit}
-.social #view th{padding-block:12px;color:var(--mut);background:#f9fafc;text-transform:none;letter-spacing:normal}
-.social #view td{border-top:1px solid var(--border)}
-.social #view :is(td,th):last-child{text-align:right}
-.social #view td small{display:block;color:var(--mut);font-size:var(--type-note)}
-.social #view form{display:block;margin:0}
-.social #view td button{background:none;color:var(--mut);border:0;padding:0 4px;font-size:var(--type-body)}
-.social #view td button:hover{text-decoration:underline;background:#F6F7FA}
-.social .state{display:inline-block;font-size:var(--type-badge);font-weight:600;padding:4px 8px;color:#814408;background:#fff2da;border-radius:6px}
-.social .state.active{color:#14643d;background:#e5f6ed}
-.social #view .connect-trigger{background:#A3164F;color:white;border:none;border-radius:8px;padding:8px 16px;min-height:var(--control);line-height:var(--line-body);font-weight:500}
-.social .connect-trigger:hover{filter:brightness(.9)}
-.social #view .empty p{color:var(--mut);font-size:var(--type-note);margin:0 0 16px}
-html:has(#connect-dialog[open],#connect-link-dialog[open]){overflow:hidden}
-#connect-dialog,#connect-link-dialog{position:fixed;inset:0;margin:auto;width:min(480px,calc(100% - 32px));max-height:90dvh;overflow-y:auto;overscroll-behavior:contain;border-radius:12px;color:var(--navy);background:white}
-#connect-dialog::backdrop,#connect-link-dialog::backdrop{background:rgba(10,20,40,.56)}
-.connect-inner{padding:20px 24px 24px}
-.connect-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
-.social #view #connect-title,.social #view #connect-link-title{margin:0;font-size:var(--type-section)}
-#connect-close,#connect-link-close{width:44px;min-height:44px}
-#connect-close:hover,#connect-link-close:hover{background:#F6F7FA}
-.social #view #connect-dialog .connect-row{font:inherit;background:none;border:0;cursor:pointer;display:flex;width:100%;align-items:center;gap:12px;padding:12px 8px;min-height:64px;text-decoration:none;color:var(--navy);border-radius:8px;text-align:left}
-.connect-row[href]:hover,button.connect-row:hover,#connect-dialog .connect-row:focus-visible{background:#F6F7FA}
-.connect-row>svg:first-child{width:24px;height:24px}
-.connect-row>span:first-of-type{flex:1;min-width:0;overflow-wrap:anywhere}
-.connect-row strong,.connect-row small{display:block}
-.connect-row strong{font-weight:600}
-.connect-row small,.connect-row>svg:last-child,.connect-progress{color:var(--mut)}
-.connect-row[aria-disabled=true]{cursor:not-allowed;background:#f6f7fa}
-.connect-row[aria-disabled=true] svg{filter:grayscale(1)}
-.connect-row[aria-busy=true]{cursor:progress}
-.connect-progress:empty,.connect-progress:not(:empty)+svg{display:none}
-.connect-progress{font-size:var(--type-note);max-width:40%;overflow-wrap:anywhere}
-.social #view #connect-note{margin-top:16px;font-size:var(--type-note);line-height:var(--line-body);color:var(--mut)}
-.social #view #connect-error,.social #view .quota{padding:12px;margin-bottom:12px;border-radius:8px;overflow-wrap:anywhere}
-.social #view .quota{background:#f6f7fa}
-@media(max-width:639.98px){
- #connect-dialog,#connect-link-dialog{inset:auto 0 0;width:100%;max-width:none;max-height:90dvh;margin:0;border-radius:16px 16px 0 0}
- .connect-inner{padding:12px 16px calc(20px + env(safe-area-inset-bottom))}
- .social #view #connect-dialog .connect-row{gap:8px}
- .social #view .connect-trigger{padding-inline:12px}
-}
-.social #view .connect-link-card{max-width:100%;box-sizing:border-box}
-.social #view .connect-link-row{margin-top:12px;border-top:1px solid var(--border);border-radius:0 0 8px 8px}
-.social #view .connect-link-row>svg:first-child{color:#A3164F}
-.social #view .connect-link-card h2{display:flex;align-items:center;gap:8px}
-.social #view .connect-link-card h2 svg{width:20px;height:20px;color:#A3164F}
-.social #view .connect-link-card>p{color:var(--mut);font-size:var(--type-note);line-height:var(--line-body);max-width:72ch}
-.social #view .connect-link-form{margin-top:20px}
-.social #view .connect-link-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:end}
-.social #view .connect-link-grid label{display:grid;gap:8px;min-width:0;font-weight:500}
-.social #view .connect-link-grid :is(input,select){width:100%;min-width:0;box-sizing:border-box;min-height:44px;padding:8px 12px;border:1px solid var(--border);border-radius:6px;background:white;color:var(--navy);font:inherit}
-.social #view .connect-link-grid fieldset{border:0;padding:0;margin:0;min-width:0}
-.social #view .connect-link-grid legend{font-weight:500;margin-bottom:8px;padding:0}
-.social #view .connect-link-grid .choices{display:flex;flex-wrap:wrap;gap:8px}
-.social #view .connect-link-grid label.choice{display:flex;align-items:center;gap:8px;min-height:44px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;background:white;cursor:pointer}
-.social #view .connect-link-grid label.choice:has(input:checked){border-color:#A3164F;background:#fdf2f6}
-.social #view .connect-link-grid .choice input{width:18px;height:18px;min-height:0;padding:0;accent-color:#A3164F}
-.social #view .connect-link-grid .actions{display:flex}.social #view .connect-link-grid .primary{width:100%}
-.social #view .connect-link-grid .primary{background:#A3164F;color:white;border:0;border-radius:8px;padding:10px 18px;min-height:44px;font:inherit;font-weight:600;cursor:pointer}
-.social #view .connect-link-card h3{margin-top:24px}
-.social #view .connect-link-card .account-list{list-style:none;padding:0;margin:8px 0 0}
-.social #view .connect-link-card .account-list li{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 0;border-top:1px solid var(--border)}
-.social #view .connect-link-card .account-list span{color:var(--mut);font-size:var(--type-note)}
-.social #view .connect-link-card .account-list form{margin-left:auto}
 
-.social .empty{padding:32px;text-align:center}
-.social #view .feedback,.social #social-busy{padding:12px 16px;background:#e5f6ed;border-radius:8px;overflow-wrap:anywhere}
-.social #view [role=alert]{background:#fff3ed;color:#873510}
-.social #view #social-busy{background:white;color:var(--mut)}
-@media(max-width:1050px){
-
- .social #view .plan{margin-top:8px}
-}
-
-`;
 
 function shellTopbar(active, user, title) {
   const main = active.startsWith('main-');
@@ -498,6 +391,14 @@ ${sidebar(scheduled, active, user)}
   ${shellClient}
   ${accountClient}
   ${social ? `
+  for (const link of document.querySelectorAll('[data-account-page]')) {
+    const url = new URL(link.href);
+    const filters = new URLSearchParams(location.search);
+    for (const key of ['platform','limit','search','status']) {
+      if (filters.has(key)) url.searchParams.set(key, filters.get(key));
+    }
+    link.href = url.href;
+  }
   const busy = $('social-busy');
   function pending(text) {
     busy.textContent = text;
@@ -506,14 +407,25 @@ ${sidebar(scheduled, active, user)}
   $('view').addEventListener('submit', event => {
     if (event.defaultPrevented) return;
     const action = event.target.getAttribute('action') || '';
-    pending(action.endsWith('/connect-link') ? 'Membuat tautan sambung…' :
-      action.endsWith('/connect-link/revoke') ? 'Mencabut tautan…' : 'Memutuskan koneksi…');
+    if (event.target.closest('#connect-link-dialog')) {
+      if (linkDialog.querySelector('form[aria-busy=true]')) { event.preventDefault(); return; }
+      event.target.setAttribute('aria-busy','true');
+      const status = $('link-busy');
+      status.textContent = action.endsWith('/revoke') ? 'Mencabut tautan…' : 'Membuat tautan sambung…';
+      status.hidden = false;
+      status.scrollIntoView({block:'nearest'});
+      return;
+    }
+    pending('Memutuskan koneksi…');
   });
   const dialog = $('connect-dialog');
   const linkDialog = $('connect-link-dialog');
   const linkOpen = $('connect-link-open');
   // Tautan hasil buat tampil sekali: langsung buka modal tautan, bukan modal platform.
-  if ($('connect-link') && linkDialog && !linkDialog.open) linkDialog.showModal();
+  if ($('connect-link') && !linkDialog.open) {
+    linkDialog.showModal();
+    $('connect-link').focus();
+  }
   const triggers = [...document.querySelectorAll('.connect-trigger')];
   const errorBox = $('connect-error');
   let opener = triggers[0];
@@ -541,12 +453,14 @@ ${sidebar(scheduled, active, user)}
   $('connect-close').onclick = () => dialog.close();
   if (linkDialog && linkOpen) {
     linkOpen.addEventListener('click', () => {
-      if (!linkDialog.open) linkDialog.showModal();
+      if (connecting || linkDialog.open) return;
+      linkDialog.showModal();
+      linkDialog.scrollTop = 0;
       $('connect-link-close').focus({preventScroll:true});
     });
     $('connect-link-close').onclick = () => linkDialog.close();
     linkDialog.addEventListener('close', () => {
-      if (dialog.open) linkOpen.focus({preventScroll:true});
+      (dialog.open ? linkOpen : opener).focus({preventScroll:true});
     });
     linkDialog.addEventListener('click', event => {
       if (event.target !== linkDialog) return;
@@ -555,7 +469,7 @@ ${sidebar(scheduled, active, user)}
     });
     linkDialog.addEventListener('keydown', event => {
       if (event.key !== 'Tab') return;
-      const stops = [...linkDialog.querySelectorAll('button,a[href],input,select,textarea')].filter(el => !el.disabled);
+      const stops = [...linkDialog.querySelectorAll('button,a[href],input:not([type=hidden]),select,textarea')].filter(el => !el.disabled);
       const first = stops[0], last = stops[stops.length-1];
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
@@ -602,6 +516,8 @@ ${sidebar(scheduled, active, user)}
   });
   window.addEventListener('pageshow', () => {
     busy.hidden = true;
+    $('link-busy').hidden = true;
+    linkDialog.querySelectorAll('form[aria-busy]').forEach(form => form.removeAttribute('aria-busy'));
     const from = history.state?.bkConnectFrom;
     const params = new URLSearchParams(location.search);
     const oauthError = params.has('error_description') || params.get('error') === 'access_denied';
