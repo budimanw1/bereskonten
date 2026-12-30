@@ -183,6 +183,9 @@ button,.google{display:flex;align-items:center;justify-content:center;gap:10px;f
 form{display:grid;gap:16px}
 label{display:block;font-size:.875rem;font-weight:500;margin-bottom:6px}
 input{display:block;padding:8px 12px;min-width:0;font-size:1rem}
+.password-label{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:0 8px;margin-bottom:6px}
+.password-label label{margin:0}
+.password-label a{font-size:.8125rem}
 .password-control{position:relative}
 .password-control input{padding-right:52px}
 .password-control button{position:absolute;right:1px;top:1px;width:46px;min-height:46px;padding:0;border:none;background:transparent;color:#4a5568}
@@ -246,7 +249,7 @@ export function authEntry({ signup = false, name = '', email = '', message = '',
     <form method="post" action="${signup ? '/register' : '/login'}">
       ${signup ? `<div><label for="f-name">Nama</label><input id="f-name" name="name" required maxlength="80" autocomplete="name" value="${name}" ${attrs('name')}>${error('name')}</div>` : ''}
       <div><label for="f-email">Email</label><input id="f-email" name="email" type="email" required autocomplete="email" value="${email}" ${attrs('email')}>${error('email')}</div>
-      <div><label for="f-password">Kata sandi</label>
+      <div><div class="password-label"><label for="f-password">Kata sandi</label>${signup ? '' : '<a href="/forgot-password">Lupa kata sandi?</a>'}</div>
         <div class="password-control"><input id="f-password" name="password" type="password" required ${signup ? 'minlength="8" autocomplete="new-password"' : 'autocomplete="current-password"'} ${attrs('password')}>${passwordButton}</div>
         ${signup ? '<p class="hint" id="password-hint">Minimal 8 karakter.</p>' : ''}
         ${error('password')}${passwordHelp}

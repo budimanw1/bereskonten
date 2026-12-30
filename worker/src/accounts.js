@@ -1,6 +1,6 @@
 // Backend akun sosial terhubung: daftar asli dari destinations+connections,
 // status token, batas akun per paket, dan putuskan akun. UI di account-views.
-import { ensureWorkspaceSchema } from './workspaces.js';
+import { ensureWorkspaceSchema, ensureMainWorkspace } from './workspaces.js';
 import { accessibleWorkspaces } from './workspace-members.js';
 
 export const PLAN_ACCOUNT_LIMITS = { free: 2, starter: 10, basic: 25, pro: 50, agency: 200 };
@@ -26,6 +26,65 @@ export async function ensureAccountSchema(env) {
     ['users', 'plan', 'TEXT'],
   ]) {
     try { await env.DB.prepare(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`).run(); } catch (e) {}
+  }
+  await claimLegacyRows(env).catch(() => {});
+}
+
+// Baris legacy = destination/connection pra-launch tanpa pemilik
+// (user_id dan workspace_id sama-sama kosong). Hanya user paling awal
+// (pemilik asli pra-launch) yang boleh melihat/memutusnya.
+export const isLegacyRow = (row) => !!row && !row.user_id && !row.workspace_id;
+
+// Id user paling awal terdaftar, atau null bila tabel users belum ada/kosong.
+export async function legacyOwnerId(env) {
+  const row = await env.DB.prepare(
+    `SELECT id FROM users
+      ORDER BY (created_at IS NULL OR created_at = ''), created_at ASC, rowid ASC LIMIT 1`
+  ).first().catch(() => null);
+  return row?.id || null;
+}
+
+// Boleh diakses user ini? Miliknya langsung, di workspace yang bisa dia
+// akses, atau legacy dan dia user paling awal. Berlaku untuk destination,
+// connection, dan post (sama-sama punya user_id/workspace_id).
+export function canAccessDestination(row, userId, workspaceIds = [], legacyOwner = null) {
+  if (!row || !userId) return false;
+  if (row.user_id && row.user_id === userId) return true;
+  if (row.workspace_id && workspaceIds.includes(row.workspace_id)) return true;
+  return isLegacyRow(row) && !!legacyOwner && userId === legacyOwner;
+}
+
+// Klaim baris legacy ke user paling awal + workspace default-nya, idempoten
+// (UPDATE hanya menyentuh baris yang masih legacy). Aman: bila sudah ada
+// user kedua, hanya baris legacy yang dibuat sebelum user kedua terdaftar
+// yang diklaim; sisanya tetap legacy dan hanya terlihat user paling awal.
+async function claimLegacyRows(env) {
+  const legacyWhere = "(user_id IS NULL OR user_id = '') AND (workspace_id IS NULL OR workspace_id = '')";
+  const has = await env.DB.prepare(
+    `SELECT EXISTS(SELECT 1 FROM destinations WHERE ${legacyWhere}) AS d,
+            EXISTS(SELECT 1 FROM connections WHERE ${legacyWhere}) AS c`
+  ).first().catch(() => null);
+  if (!has || (!has.d && !has.c)) return;
+  const { results: users } = await env.DB.prepare(
+    `SELECT id, created_at FROM users
+      ORDER BY (created_at IS NULL OR created_at = ''), created_at ASC, rowid ASC LIMIT 2`
+  ).all().catch(() => ({ results: [] }));
+  if (!users?.length) return;
+  const [earliest, second] = users;
+  if (second && !second.created_at) return; // urutan pendaftaran tak bisa dipastikan
+  const workspace = await ensureMainWorkspace(env, earliest.id).catch(() => null);
+  if (!workspace?.id) return; // coba lagi di ensure berikutnya, jangan klaim separuh
+  for (const table of ['destinations', 'connections']) {
+    if (second) {
+      await env.DB.prepare(
+        `UPDATE ${table} SET user_id = ?, workspace_id = ?
+          WHERE ${legacyWhere} AND created_at IS NOT NULL AND created_at <> '' AND created_at < ?`
+      ).bind(earliest.id, workspace.id, second.created_at).run().catch(() => {});
+    } else {
+      await env.DB.prepare(
+        `UPDATE ${table} SET user_id = ?, workspace_id = ? WHERE ${legacyWhere}`
+      ).bind(earliest.id, workspace.id).run().catch(() => {});
+    }
   }
 }
 
@@ -60,27 +119,29 @@ function accountStatus(dest, conn) {
 }
 
 // Daftar akun posting milik user (langsung atau lewat workspace yang bisa
-// diakses). Destination lama tanpa pemilik (user_id/workspace_id kosong,
-// dari sebelum pengikatan user) tetap ditampilkan dengan legacy:true agar
-// akun yang sudah tersambung tidak hilang dari halaman; destination milik
-// user/workspace lain tidak pernah tampil.
+// diakses). Destination legacy tanpa pemilik hanya tampil untuk user paling
+// awal (legacy:true), bukan semua user; destination milik user/workspace
+// lain tidak pernah tampil.
 export async function listAccounts(env, user, { platform, page, limit, search, status } = {}) {
   await ensureAccountSchema(env);
   const userId = typeof user === 'string' ? user : user?.id;
   const workspaces = userId ? await accessibleWorkspaces(env, { id: userId }).catch(() => []) : [];
   const wsIds = workspaces.map((w) => w.id);
+  const legacyOwner = userId ? await legacyOwnerId(env) : null;
   const { results: dests } = await env.DB.prepare(
     'SELECT * FROM destinations ORDER BY platform, created_at').all().catch(() => ({ results: [] }));
-  const mine = (dests || []).filter((d) =>
-    (userId && d.user_id === userId) ||
-    (d.workspace_id && wsIds.includes(d.workspace_id)) ||
-    (!d.user_id && !d.workspace_id));
+  const mine = (dests || []).filter((d) => canAccessDestination(d, userId, wsIds, legacyOwner));
   const { results: conns } = await env.DB.prepare(
-    'SELECT id, platform, expires_at, refresh_token, created_at FROM connections ORDER BY created_at DESC')
+    'SELECT id, platform, expires_at, refresh_token, created_at, user_id, workspace_id FROM connections ORDER BY created_at DESC')
     .all().catch(() => ({ results: [] }));
-  const connById = new Map((conns || []).map((c) => [c.id, c]));
+  // Status token hanya dari koneksi yang boleh diakses user ini (atau yang
+  // memang dipakai destination-nya), bukan koneksi user lain.
+  const visibleConnIds = new Set(mine.map((d) => d.connection_id).filter(Boolean));
+  const scopedConns = (conns || []).filter((c) =>
+    visibleConnIds.has(c.id) || canAccessDestination(c, userId, wsIds, legacyOwner));
+  const connById = new Map(scopedConns.map((c) => [c.id, c]));
   const latestByPlatform = new Map();
-  for (const c of conns || []) if (!latestByPlatform.has(c.platform)) latestByPlatform.set(c.platform, c);
+  for (const c of scopedConns) if (!latestByPlatform.has(c.platform)) latestByPlatform.set(c.platform, c);
 
   let accounts = mine.map((d) => {
     let metadata = null;
@@ -162,21 +223,33 @@ export async function disconnectAccount(env, user, accountId) {
   await ensureAccountSchema(env);
   if (!accountId) throw err('id akun wajib diisi', 'invalid_id', 400);
   const userId = typeof user === 'string' ? user : user?.id;
+  const workspaces = userId ? await accessibleWorkspaces(env, { id: userId }).catch(() => []) : [];
+  const wsIds = workspaces.map((w) => w.id);
+  const legacyOwner = userId ? await legacyOwnerId(env) : null;
   const dest = await env.DB.prepare('SELECT * FROM destinations WHERE id = ?').bind(accountId).first().catch(() => null);
   if (!dest) {
-    // Id koneksi lama: putuskan koneksinya langsung bila milik user/legacy.
-    const conn = await env.DB.prepare('SELECT id, user_id FROM connections WHERE id = ?').bind(accountId).first().catch(() => null);
+    // Id koneksi lama: putuskan hanya bila koneksinya milik user ini,
+    // di workspace yang bisa dia akses, atau legacy milik user paling awal.
+    const conn = await env.DB.prepare('SELECT id, user_id, workspace_id FROM connections WHERE id = ?').bind(accountId).first().catch(() => null);
     if (!conn) throw err('Akun tidak ditemukan', 'not_found', 404);
-    if (conn.user_id && conn.user_id !== userId) throw err('Akun ini milik user lain', 'forbidden', 403);
-    await env.DB.prepare('DELETE FROM destinations WHERE connection_id = ?').bind(accountId).run().catch(() => {});
-    await env.DB.prepare('DELETE FROM connections WHERE id = ?').bind(accountId).run();
-    return { ok: true, disconnected: accountId, kind: 'connection' };
+    if (!canAccessDestination(conn, userId, wsIds, legacyOwner)) throw err('Akun ini milik user lain', 'forbidden', 403);
+    // Hanya destination yang bisa diakses user ini yang ikut terhapus;
+    // koneksi dipertahankan bila masih dipakai destination user lain.
+    const { results: linked } = await env.DB.prepare(
+      'SELECT id, user_id, workspace_id FROM destinations WHERE connection_id = ?'
+    ).bind(accountId).all().catch(() => ({ results: [] }));
+    const mineLinked = (linked || []).filter((d) => canAccessDestination(d, userId, wsIds, legacyOwner));
+    for (const d of mineLinked) {
+      await env.DB.prepare('DELETE FROM destinations WHERE id = ?').bind(d.id).run().catch(() => {});
+    }
+    let connectionRemoved = false;
+    if (mineLinked.length === (linked || []).length) {
+      await env.DB.prepare('DELETE FROM connections WHERE id = ?').bind(accountId).run();
+      connectionRemoved = true;
+    }
+    return { ok: true, disconnected: accountId, kind: 'connection', connection_removed: connectionRemoved };
   }
-  const workspaces = userId ? await accessibleWorkspaces(env, { id: userId }).catch(() => []) : [];
-  const owned = (userId && dest.user_id === userId) ||
-    (dest.workspace_id && workspaces.some((w) => w.id === dest.workspace_id)) ||
-    (!dest.user_id && !dest.workspace_id);
-  if (!owned) throw err('Akun ini milik user lain', 'forbidden', 403);
+  if (!canAccessDestination(dest, userId, wsIds, legacyOwner)) throw err('Akun ini milik user lain', 'forbidden', 403);
   await env.DB.prepare('DELETE FROM destinations WHERE id = ?').bind(dest.id).run();
   let connectionRemoved = false;
   if (dest.connection_id) {

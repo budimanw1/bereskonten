@@ -292,7 +292,7 @@ export async function handleOnboarding(request, env, url, path) {
   const firstName = esc((user.name || user.email || '').split(/[\s@]/)[0]);
   return html(authCard({
     title: `Selamat datang, ${firstName}`,
-    sub: 'Pilih cara kerja, hubungkan akun, lalu tentukan langkah pertama.',
+    sub: 'Tiga langkah singkat biar BeresKonten pas buat caramu kerja.',
     inner: `<form method="post" action="/welcome" id="wiz">
       <section data-step="1">
         <progress aria-label="Langkah 1 dari 3" value="1" max="3"></progress>
@@ -316,15 +316,11 @@ export async function handleOnboarding(request, env, url, path) {
         ${[['post','Tulis post pertamaku'],['kalender','Susun kalender konten'],['ai','Ngobrol dengan AI (Claude/ChatGPT) lewat MCP']].map(([v,t],i)=>`
         <label><input type="radio" name="start" value="${v}" ${i===0?'checked':''}><b>${t}</b></label>`).join('')}
         <button class="btn" type="submit">Mulai</button>
-        <button class="btn ghost" type="submit" name="start" value="dashboard">Lewati dan buka dasbor</button>
+        <button class="btn ghost" type="submit" name="start" value="dashboard">Lewati, ke dashboard</button>
         <button class="step-back" type="button" data-back>Kembali</button>
       </section>
     </form>
     <script>
-    // Submit only the selected shortcut when the user explicitly skips the last step.
-    document.getElementById('wiz').addEventListener('formdata', event => {
-      if (event.formData.getAll('start').includes('dashboard')) event.formData.set('start', 'dashboard');
-    });
     document.querySelectorAll('#wiz [data-next], #wiz [data-back]').forEach((b) => b.addEventListener('click', () => {
       const cur = b.closest('[data-step]'); const next = b.hasAttribute('data-back') ? cur.previousElementSibling : cur.nextElementSibling;
       if (next) { cur.hidden = true; next.hidden = false; next.querySelector('h2').focus(); }
@@ -332,3 +328,10 @@ export async function handleOnboarding(request, env, url, path) {
     </script>`,
   }));
 }
+
+// Reset kata sandi + hapus akun ada di account-security.js; di-re-export di
+// sini supaya integrator cukup import dari modul auth yang sudah dikenal.
+// Pemasangan di index.js (sebelum routing dashboard):
+//   const sec = await handleAccountSecurity(request, env, url, path);
+//   if (sec) return sec;
+export { handleAccountSecurity, ensureAccountSecuritySchema, forgotPasswordPage, resetPasswordPage } from './account-security.js';

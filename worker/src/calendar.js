@@ -1,7 +1,21 @@
 // Backend kalender & impor CSV BeresKonten.
 // Kalender: rentang bulan/minggu dari posts + deliveries.
 // Impor CSV: baris divalidasi satu-satu, laporan berhasil/gagal per baris.
+// Isolasi: bila ownerUserId diberikan, posts/destinations di-scope ke
+// pemilik itu + workspace yang bisa dia akses (legacy hanya user paling
+// awal). Tanpa ownerUserId perilaku lama dipertahankan untuk pemanggil
+// yang belum diperbarui.
+import { ensureAccountSchema, legacyOwnerId, canAccessDestination } from './accounts.js';
+import { accessibleWorkspaces } from './workspace-members.js';
+
 const nowIso = () => new Date().toISOString();
+
+const parseDestinationIds = (value) => {
+  try {
+    const parsed = JSON.parse(value || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch { return []; }
+};
 
 function fail(status, code, message) {
   const err = new Error(message);
@@ -92,14 +106,46 @@ export function calendarRange({ view = 'month', date, from, to, timezone = 'Asia
   };
 }
 
+// params.ownerUserId (alias owner_user_id/user_id) opsional: scope kalender
+// ke post milik user itu / workspace yang bisa dia akses. params.workspace_id
+// (alias workspaceId, 'main' = workspace default) opsional: persempit ke satu
+// workspace; workspace yang tidak bisa diakses ditolak 403.
 export async function calendarPosts(env, params = {}) {
   await ensurePostSchema(env);
   const range = calendarRange(params);
-  const { results: posts } = await env.DB.prepare(
+  const ownerUserId = params.ownerUserId || params.owner_user_id || params.user_id || null;
+  let accessibleWs = [];
+  let wsIds = [];
+  let legacyOwner = null;
+  if (ownerUserId) {
+    await ensureAccountSchema(env).catch(() => {});
+    accessibleWs = await accessibleWorkspaces(env, { id: ownerUserId }).catch(() => []);
+    wsIds = accessibleWs.map((w) => w.id);
+    legacyOwner = await legacyOwnerId(env);
+  }
+  const requestedWs = params.workspaceId || params.workspace_id || null;
+  if (ownerUserId && requestedWs && requestedWs !== 'main' && !wsIds.includes(requestedWs)) {
+    throw fail(403, 'not_workspace_member', 'Kamu bukan anggota workspace ini');
+  }
+  const requestedWsId = requestedWs === 'main'
+    ? (accessibleWs.find((w) => w.is_default)?.id || null)
+    : requestedWs;
+  const { results: allPosts } = await env.DB.prepare(
     `SELECT * FROM posts
       WHERE COALESCE(scheduled_at, created_at) >= ? AND COALESCE(scheduled_at, created_at) < ?
       ORDER BY COALESCE(scheduled_at, created_at)`
   ).bind(range.from, range.to).all();
+  let posts = allPosts || [];
+  if (ownerUserId) {
+    posts = posts.filter((p) => canAccessDestination(p, ownerUserId, wsIds, legacyOwner));
+    if (requestedWsId) {
+      const isDefaultWs = !!accessibleWs.find((w) => w.id === requestedWsId)?.is_default;
+      posts = posts.filter((p) => p.workspace_id === requestedWsId ||
+        (isDefaultWs && !p.workspace_id && p.user_id === ownerUserId));
+    }
+  } else if (requestedWsId) {
+    posts = posts.filter((p) => p.workspace_id === requestedWsId);
+  }
   const ids = posts.map((p) => p.id);
   let deliveries = [];
   if (ids.length) {
@@ -111,18 +157,42 @@ export async function calendarPosts(env, params = {}) {
     ).bind(...ids).all().catch(() => ({ results: [] }));
     deliveries = rows.results;
   }
+  // Destination milik orang lain tidak ikut tampil (id maupun namanya),
+  // walau post-nya sendiri milik user ini.
+  let destAccess = null;
+  if (ownerUserId) {
+    const destIds = new Set();
+    for (const p of posts) for (const id of parseDestinationIds(p.destination_ids)) destIds.add(id);
+    for (const d of deliveries) if (d.destination_id) destIds.add(d.destination_id);
+    destAccess = new Map();
+    if (destIds.size) {
+      const marks = [...destIds].map(() => '?').join(',');
+      const { results: destRows } = await env.DB.prepare(
+        `SELECT id, user_id, workspace_id FROM destinations WHERE id IN (${marks})`
+      ).bind(...destIds).all().catch(() => ({ results: [] }));
+      for (const row of destRows || []) {
+        destAccess.set(row.id, canAccessDestination(row, ownerUserId, wsIds, legacyOwner));
+      }
+    }
+  }
+  const destVisible = (id) => !destAccess || destAccess.get(id) === true;
   const events = posts.map((p) => {
     const at = p.scheduled_at || p.created_at;
     return {
       id: p.id, text: p.text, media_url: p.media_url || null, status: p.status,
       scheduled_at: p.scheduled_at || null, created_at: p.created_at,
       date: localDateStr(new Date(at), range.timezone),
-      destination_ids: JSON.parse(p.destination_ids || '[]'),
-      deliveries: deliveries.filter((d) => d.post_id === p.id).map((d) => ({
-        id: d.id, destination_id: d.destination_id, platform: d.platform || null,
-        destination_name: d.destination_name || null, username: d.username || null,
-        status: d.status, scheduled_at: d.scheduled_at,
-      })),
+      destination_ids: parseDestinationIds(p.destination_ids).filter(destVisible),
+      deliveries: deliveries.filter((d) => d.post_id === p.id).map((d) => {
+        const visible = destVisible(d.destination_id);
+        return {
+          id: d.id, destination_id: d.destination_id,
+          platform: visible ? (d.platform || null) : null,
+          destination_name: visible ? (d.destination_name || null) : null,
+          username: visible ? (d.username || null) : null,
+          status: d.status, scheduled_at: d.scheduled_at,
+        };
+      }),
     };
   });
   const days = {};
@@ -157,8 +227,26 @@ export function parseCsv(csv) {
   return rows;
 }
 
-export async function importPostsCsv(env, userId, input = {}) {
+// Pemilik impor = options.ownerUserId bila diberikan, selain itu userId.
+// Bila pemilik ada, destination milik orang lain ditolak per baris dan
+// input.workspace_id wajib workspace yang bisa dia akses ('main' = default).
+export async function importPostsCsv(env, userId, input = {}, options = {}) {
   await ensurePostSchema(env);
+  const ownerUserId = options.ownerUserId || options.owner_user_id || userId || null;
+  let wsIds = [];
+  let legacyOwner = null;
+  let workspaceId = (input && typeof input === 'object' && input.workspace_id) || null;
+  if (ownerUserId) {
+    await ensureAccountSchema(env).catch(() => {});
+    const accessibleWs = await accessibleWorkspaces(env, { id: ownerUserId }).catch(() => []);
+    wsIds = accessibleWs.map((w) => w.id);
+    legacyOwner = await legacyOwnerId(env);
+    if (workspaceId === 'main') {
+      workspaceId = accessibleWs.find((w) => w.is_default)?.id || null;
+    } else if (workspaceId && !wsIds.includes(workspaceId)) {
+      throw fail(403, 'not_workspace_member', 'Kamu bukan anggota workspace ini');
+    }
+  }
   const csv = typeof input === 'string' ? input : input.csv;
   if (!csv || typeof csv !== 'string') {
     throw fail(400, 'invalid_csv', 'Isi CSV wajib dikirim sebagai field csv atau body text/csv');
@@ -194,9 +282,14 @@ export async function importPostsCsv(env, userId, input = {}) {
       if (!destinationIds.length) throw new Error('destination_ids wajib berisi minimal satu tujuan');
       const mediaUrl = mediaCol >= 0 ? String(cells[mediaCol] || '').trim() || null : null;
       for (const id of destinationIds) {
-        const dest = await env.DB.prepare('SELECT id, platform FROM destinations WHERE id = ?').bind(id).first()
+        const dest = await env.DB.prepare(ownerUserId
+          ? 'SELECT id, platform, user_id, workspace_id FROM destinations WHERE id = ?'
+          : 'SELECT id, platform FROM destinations WHERE id = ?').bind(id).first()
           .catch(() => null);
         if (!dest) throw new Error(`Destination ${id} tidak ditemukan`);
+        if (ownerUserId && !canAccessDestination(dest, ownerUserId, wsIds, legacyOwner)) {
+          throw new Error(`Destination ${id} bukan milikmu`);
+        }
         if (dest.platform === 'instagram' && !mediaUrl) {
           throw new Error('Instagram butuh media_url foto/video publik');
         }
@@ -206,7 +299,7 @@ export async function importPostsCsv(env, userId, input = {}) {
       await env.DB.prepare(
         'INSERT INTO posts (id, text, media_url, destination_ids, caption_variants, expires_at, scheduled_at, status, user_id, workspace_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)'
       ).bind(postId, text, mediaUrl, JSON.stringify(destinationIds), '{}',
-        scheduled.toISOString(), 'scheduled', userId || null, input.workspace_id || null, ts, ts).run();
+        scheduled.toISOString(), 'scheduled', ownerUserId, workspaceId, ts, ts).run();
       for (const destinationId of destinationIds) {
         await env.DB.prepare(
           'INSERT INTO deliveries (id, post_id, destination_id, status, scheduled_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'

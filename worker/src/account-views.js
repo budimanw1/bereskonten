@@ -126,6 +126,7 @@ export function accountsView(data = {}, notice = '', connect = {}) {
     ['tiktok', 'TikTok', 'Akun TikTok', 'tiktok'],
     ['youtube', 'YouTube', 'Channel', 'youtube'],
     ['linkedin', 'LinkedIn', 'Profil atau Page', 'linkedin'],
+    ['pinterest', 'Pinterest', 'Akun bisnis / board', 'pinterest'],
   ];
   const accounts = data.data || [];
   const s = data.summary || {};
@@ -180,7 +181,7 @@ export function accountsView(data = {}, notice = '', connect = {}) {
 function connectLinkBlock(connect = {}) {
   const links = (connect.links || []).filter(l => l.status === 'pending');
   const workspaces = connect.workspaces || [];
-  const platformName = p => ({ meta: 'Facebook / Instagram (Meta)', threads: 'Threads', tiktok: 'TikTok', youtube: 'YouTube', linkedin: 'LinkedIn' }[p] || p);
+  const platformName = p => ({ meta: 'Facebook / Instagram (Meta)', threads: 'Threads', tiktok: 'TikTok', youtube: 'YouTube', linkedin: 'LinkedIn', pinterest: 'Pinterest' }[p] || p);
   const rows = links.length ? `<ul class="account-list">${links.map(l =>
     `<li><strong>${esc(l.label || platformName(l.platform))}</strong>
     <span>${esc(platformName(l.platform))}${l.workspace_name ? ' · ' + esc(l.workspace_name) : ''} · ${l.single_use ? 'sekali pakai' : 'bisa dipakai ulang'} · berlaku sampai ${esc(String(l.expires_at).slice(0, 10))}</span>
@@ -198,6 +199,7 @@ function connectLinkBlock(connect = {}) {
         <option value="tiktok">TikTok</option>
         <option value="youtube">YouTube (Channel)</option>
         <option value="linkedin">LinkedIn (Profil atau Page)</option>
+        <option value="pinterest">Pinterest (Akun bisnis / board)</option>
       </select></label>
       ${workspaces.length > 1 ? `<label>Workspace<select name="workspace_id">${workspaces.map(w =>
         `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('')}</select></label>` : ''}
