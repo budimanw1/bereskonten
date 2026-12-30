@@ -1,3 +1,4 @@
+import { connectButton } from './account-views.js';
 import { dashboardType } from './dashboard-type.js';
 // Dashboard and settings share a shell and drawer, with separate navigation.
 import { A11Y_CSS } from './a11y-css.js';
@@ -237,7 +238,7 @@ const socialStyles = `body.social{--navy:#14213D;--mut:#4A5568;--border:#E2E6ED;
 .social #side .back-dashboard{background:#233454;margin:4px 0}
 .social #side .foot{padding:0;margin-top:24px}
 .social #side .nav span{overflow-wrap:anywhere}
-.social #view{max-width:1008px;padding:40px 24px;margin:auto}
+.social #view{max-width:1344px;padding:40px 32px;margin:auto;box-sizing:border-box}
 .social .social-title,.social .plan,.social .network-label{display:flex;align-items:center;gap:12px}
 .social #toggle{display:none}
 .social #view h1,.social #view h2,.social #view h3,.social #view p{margin:0;color:inherit;letter-spacing:normal}
@@ -263,11 +264,42 @@ const socialStyles = `body.social{--navy:#14213D;--mut:#4A5568;--border:#E2E6ED;
 .social #view td button:hover{text-decoration:underline;background:#F6F7FA}
 .social .state{display:inline-block;font-size:var(--type-badge);font-weight:600;padding:4px 8px;color:#814408;background:#fff2da;border-radius:6px}
 .social .state.active{color:#14643d;background:#e5f6ed}
-.social .platforms{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,248px),1fr));gap:16px}
-.social .platforms article{padding:20px;display:flex;flex-direction:column}
-.social #view article p,.social #view .empty p{color:var(--mut);font-size:var(--type-note);margin-top:8px}
-.social #view article a{justify-content:center;margin-top:20px;border:1px solid currentColor;border-radius:6px;font-size:var(--type-body);text-decoration:none}
-.social #view article a:hover{background:#fff4f8}
+.social .social-title{flex-wrap:wrap}
+.social .social-title .connect-trigger{margin-left:auto}
+.social #view .connect-trigger{background:#A3164F;color:white;border:none;border-radius:8px;padding:8px 16px;min-height:var(--control);line-height:var(--line-body);font-weight:500}
+.social .connect-trigger:hover{filter:brightness(.9)}
+.social #view .empty p{color:var(--mut);font-size:var(--type-note);margin:0 0 16px}
+html:has(#connect-dialog[open]){overflow:hidden}
+#connect-dialog{position:fixed;inset:0;margin:auto;width:min(480px,calc(100% - 32px));max-height:90dvh;overflow-y:auto;overscroll-behavior:contain;border-radius:12px;color:var(--navy);background:white}
+#connect-dialog::backdrop{background:rgba(10,20,40,.56)}
+.connect-inner{padding:20px 24px 24px}
+.connect-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.social #view #connect-title{margin:0;font-size:var(--type-section)}
+#connect-close{width:44px;min-height:44px}
+#connect-close:hover{background:#F6F7FA}
+.social #view #connect-dialog .connect-row{display:flex;width:100%;align-items:center;gap:12px;padding:12px 8px;min-height:64px;text-decoration:none;color:var(--navy);border-radius:8px;text-align:left}
+.connect-row[href]:hover,#connect-dialog .connect-row:focus-visible{background:#F6F7FA}
+.connect-row>svg:first-child{width:24px;height:24px}
+.connect-row>span:first-of-type{flex:1;min-width:0;overflow-wrap:anywhere}
+.connect-row strong,.connect-row small{display:block}
+.connect-row strong{font-weight:600}
+.connect-row small,.connect-row>svg:last-child,.connect-progress{color:var(--mut)}
+.connect-row[aria-disabled=true]{cursor:not-allowed;background:#f6f7fa}
+.connect-row[aria-disabled=true] svg{filter:grayscale(1)}
+.connect-row[aria-busy=true]{cursor:progress}
+.connect-progress:empty,.connect-progress:not(:empty)+svg{display:none}
+.connect-progress{font-size:var(--type-note);max-width:40%;overflow-wrap:anywhere}
+.social #view #connect-note{margin-top:16px;font-size:var(--type-note);line-height:var(--line-body);color:var(--mut)}
+.social #view #connect-error,.social #view .quota{padding:12px;margin-bottom:12px;border-radius:8px;overflow-wrap:anywhere}
+.social #view .quota{background:#f6f7fa}
+@media(max-width:1050px){.social #view{padding:24px 32px}}
+@media(max-width:639.98px){
+ .social #view{padding:24px 16px}
+ #connect-dialog{inset:auto 0 0;width:100%;max-width:none;max-height:90dvh;margin:0;border-radius:16px 16px 0 0}
+ .connect-inner{padding:12px 16px calc(20px + env(safe-area-inset-bottom))}
+ .social #view #connect-dialog .connect-row{gap:8px}
+ .social #view .connect-trigger{padding-inline:12px}
+}
 .social .empty{padding:32px;text-align:center}
 .social #view .feedback,.social #social-busy{padding:12px 16px;background:#e5f6ed;border-radius:8px;overflow-wrap:anywhere}
 .social #view [role=alert]{background:#fff3ed;color:#873510}
@@ -276,7 +308,7 @@ const socialStyles = `body.social{--navy:#14213D;--mut:#4A5568;--border:#E2E6ED;
  .social #side #nav-close{min-width:44px;top:14px;right:4px}
  .social #side .brand{font-size:var(--type-section);padding:0 4px;gap:4px}
  .social #toggle{display:inline-flex;width:44px;background:white;border:1px solid var(--border);border-radius:8px;color:var(--navy)}
- .social #view{padding:24px 16px}
+
  .social #view .plan{margin-top:8px}
 }
 @media(max-width:420px){.social #view .plan span{width:100%}.social #view .plan{row-gap:4px}}`;
@@ -293,7 +325,7 @@ ${social ? `<a class="skip" href="#konten">Lewati ke konten utama</a>
 <button id="shade" aria-label="Tutup navigasi" hidden></button>
 ${sidebar(undefined, active, user)}
 <main id="konten" tabindex="-1"><div id="view">
-  <div class="social-title"><button type="button" id="toggle" aria-controls="side" aria-label="Buka navigasi">${icon('panel')}</button><h1>${esc(title)}</h1></div>
+  <div class="social-title"><button type="button" id="toggle" aria-controls="side" aria-label="Buka navigasi">${icon('panel')}</button><h1>${esc(title)}</h1>${connectButton}</div>
   ${body}` : `${appFrame({ user, active })}
 <div id="view">
   <div class="heading"><p class="crumb"><a href="/dashboard/settings">Pengaturan</a> / ${esc(category)}</p><h1>${active === 'settings' ? 'Profil dan preferensi' : esc(title)}</h1></div>
@@ -313,12 +345,85 @@ ${sidebar(undefined, active, user)}
   $('view').addEventListener('submit', event => {
     if (!event.defaultPrevented) pending('Memutuskan koneksi…');
   });
-  $('view').addEventListener('click', event => {
-    const link = event.target.closest('a');
-    if (!link || event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-    pending(link.pathname.startsWith('/auth/') ? 'Membuka halaman otorisasi…' : 'Memuat…');
+  const dialog = $('connect-dialog');
+  const triggers = [...document.querySelectorAll('.connect-trigger')];
+  const errorBox = $('connect-error');
+  let opener = triggers[0];
+  let connecting = null;
+  function displayError(message) {
+    errorBox.textContent = message;
+    errorBox.hidden = !message;
+    dialog.scrollTop = 0;
+  }
+  function openConnect(button, message = '') {
+    opener = button;
+    if (!dialog.open) dialog.showModal();
+    displayError(message);
+    $('connect-close').focus({preventScroll:true});
+  }
+  function resetConnect() {
+    if (connecting) {
+      connecting.removeAttribute('aria-busy');
+      connecting.querySelector('.connect-progress').textContent = '';
+    }
+    connecting = null;
+    dialog.querySelectorAll('a.connect-row[href]').forEach(row => row.removeAttribute('aria-disabled'));
+  }
+  triggers.forEach(button => button.addEventListener('click', () => openConnect(button)));
+  $('connect-close').onclick = () => dialog.close();
+  dialog.addEventListener('close', () => {
+    resetConnect();
+    opener.focus({preventScroll:true});
   });
-  window.addEventListener('pageshow', () => { busy.hidden = true; });
+  dialog.addEventListener('click', event => {
+    if (event.target === dialog) {
+      const box = dialog.getBoundingClientRect();
+      if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) dialog.close();
+      return;
+    }
+    const row = event.target.closest('.connect-row');
+    if (!row) return;
+    if (connecting || !row.hasAttribute('href')) { event.preventDefault(); return; }
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    if (!navigator.onLine) {
+      event.preventDefault();
+      displayError('Koneksi internet terputus. Periksa jaringan dan coba lagi.');
+      return;
+    }
+    errorBox.hidden = true;
+    connecting = row;
+    row.setAttribute('aria-busy','true');
+    row.querySelector('.connect-progress').textContent = 'Memuat…';
+    dialog.querySelectorAll('a.connect-row[href]').forEach(item => item.setAttribute('aria-disabled','true'));
+    // Preserve the original link navigation. Mark only this browser history entry.
+    try { history.replaceState({...history.state, bkConnectFrom:triggers.indexOf(opener)}, ''); } catch {}
+  });
+  dialog.addEventListener('keydown', event => {
+    if (event.key !== 'Tab') return;
+    const stops = [...dialog.querySelectorAll('button,a[href]')];
+    const first = stops[0], last = stops[stops.length-1];
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  });
+  $('view').addEventListener('click', event => {
+    const link = event.target.closest('a[href]');
+    if (!link || dialog.contains(link) || event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    pending('Memuat…');
+  });
+  window.addEventListener('pageshow', () => {
+    busy.hidden = true;
+    const from = history.state?.bkConnectFrom;
+    const params = new URLSearchParams(location.search);
+    const oauthError = params.has('error_description') || params.get('error') === 'access_denied';
+    if (!connecting && !Number.isInteger(from) && !oauthError) return;
+    if (Number.isInteger(from)) {
+      const state = {...history.state};
+      delete state.bkConnectFrom;
+      try { history.replaceState(state, ''); } catch {}
+    }
+    resetConnect();
+    openConnect(triggers[from] || opener, oauthError ? 'Otorisasi gagal atau dibatalkan. Silakan coba lagi.' : 'Koneksi belum terkonfirmasi. Periksa daftar akun sebelum mencoba lagi.');
+  });
   ` : ''}
 })();</script></body></html>`;
 }
