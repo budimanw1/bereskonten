@@ -113,6 +113,49 @@ export const accountStyles = `
   .settings-frame .account-content .account-list form{width:100%}
   .settings-frame .account-content .lineup>*{max-width:100%}
 }
+
+/* Profil dan preferensi */
+.settings-frame #view .profile-form{gap:var(--section-space)}
+.settings-frame #view .security-line{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding-block:16px;margin:0;border-top:1px solid var(--border)}
+.settings-frame #view .security-line:last-child{padding-bottom:0}
+.security-method{display:flex;align-items:center;gap:12px;min-width:0}
+.security-method>svg{width:20px;height:20px;flex:none}
+.security-method>div{min-width:0;overflow-wrap:anywhere}
+.settings-frame #view .security-line p{margin-top:4px}
+.settings-frame #view .security-line a{display:inline-flex;align-items:center;min-height:var(--control)}
+.settings-frame #view .mode-options{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr))}
+.settings-frame #view .mode-card{display:flex;align-items:flex-start;gap:12px;border:1px solid var(--border);border-radius:8px;padding:16px;cursor:pointer}
+.settings-frame #view .mode-card:has(:checked){border-color:var(--navy);background:#f6f7fa;box-shadow:inset 0 0 0 1px var(--navy)}
+.settings-frame #view .mode-card:focus-within{outline:3px solid #245bcc;outline-offset:2px}
+.settings-frame #view .mode-card input{width:18px;height:18px;min-height:0;flex:none;padding:0;margin:2px 0 0;accent-color:var(--navy)}
+.mode-card small{display:block;margin-top:4px}
+.settings-frame #view .posting-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:12px}
+.posting-slot{display:flex;align-items:center;gap:8px;min-width:0;background:#f6f7fa;border:1px solid var(--border);padding:8px;border-radius:8px}
+.settings-frame #view .posting-slot input{flex:1;min-width:0;background:white}
+.settings-frame #view .posting-slot button{flex:none;min-width:var(--control);padding:8px;background:white;color:var(--mut);border:1px solid var(--border)}
+.settings-frame #view .posting-slot button:hover{color:var(--bk-danger)}
+.settings-frame #view .posting-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px;justify-content:space-between}
+.settings-frame #view .posting-actions button:not(.primary){background:white;color:var(--bk-action);border:1px solid currentColor}
+.settings-frame #view #posting-empty{padding:16px;border:1px dashed #a9b5c6;text-align:center;border-radius:8px}
+.settings-frame #view #posting-empty[hidden]{display:none}
+@media(max-width:540px){
+  .settings-frame #view .posting-actions button{width:100%}
+  .security-line>*{width:100%}
+}
+
+.settings-frame #view .account-content form[hidden]{display:none}
+.settings-frame #view .add-slot{display:flex;align-items:end;gap:12px;flex-wrap:wrap;padding-top:16px;border-top:1px solid var(--border)}
+.add-slot label{flex:1 1 12rem}
+.settings-frame #view .add-slot button{background:white;border:1px solid currentColor;color:var(--bk-action)}
+.settings-frame #view .password-edit{margin:0 0 16px}
+.settings-frame #view .password-edit form{padding-top:12px}
+.settings-frame #view .posting-slot input[type=time]{flex:0 1 9rem}
+@media(max-width:540px){
+  .posting-slot{flex-wrap:wrap}
+  .settings-frame #view .posting-slot input[type=text]{flex:1 0 100%}
+  .settings-frame #view .posting-slot input[type=time]{flex:1}
+  .add-slot button{width:100%}
+}
 `;
 
 export const accountClient = String.raw`
