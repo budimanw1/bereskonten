@@ -376,6 +376,7 @@ async function sendToPlatform(env, destination, post, text) {
     const container = await graphCall(`https://graph.threads.net/v1.0/${externalId}/threads`, token,
       post.media_url ? { media_type: 'IMAGE', image_url: post.media_url, text } : { media_type: 'TEXT', text });
     // Container Threads butuh waktu proses; publish terlalu cepat ditolak error 24.
+    await new Promise(r => setTimeout(r, 30000));
     for (let i = 0; i < 12; i++) {
       const st = await graphGet(`https://graph.threads.net/v1.0/${container.id}?fields=status,error_message`, token).catch(() => null);
       if (!st || st.status === 'FINISHED') break;
@@ -1102,6 +1103,7 @@ async function handleRequest(request, env) {
           if (path === '/v1/threads/reply' && method === 'POST') {
             if (!body.post_id || !body.text) return fail(400, 'invalid', 'post_id dan text wajib diisi');
             const c = await graphCall(`https://graph.threads.net/v1.0/${userId}/threads`, token, { media_type: body.media_url ? 'IMAGE' : 'TEXT', ...(body.media_url ? { image_url: body.media_url } : {}), text: body.text, reply_to_id: body.post_id });
+            await new Promise(r => setTimeout(r, 30000));
             for (let i = 0; i < 12; i++) { const st = await graphGet(`https://graph.threads.net/v1.0/${c.id}?fields=status,error_message`, token).catch(() => null); if (!st || st.status === 'FINISHED') break; if (st.status === 'ERROR' || st.status === 'EXPIRED') return fail(400, 'platform_error', 'Container Threads gagal: ' + (st.error_message || st.status)); await new Promise(r => setTimeout(r, 5000)); }
             const pub = await graphCall(`https://graph.threads.net/v1.0/${userId}/threads_publish`, token, { creation_id: c.id });
             return json({ ok: true, id: String(pub.id), platform: 'threads' });
