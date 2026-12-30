@@ -16,6 +16,7 @@ import {
 import { termsPage, privacyPage } from './legal-pages.js';
 import { ensureWorkspaceSchema, listWorkspaces, createWorkspace, WORKSPACE_COLOURS } from './workspaces.js';
 import { listMembers, inviteMember, revokeInvite, removeMember, acceptInvite, accessibleWorkspaces } from './workspace-members.js';
+import { CONNECT_PLATFORMS, createConnectLink, listConnectLinks, revokeConnectLink, resolveConnectToken, startConnectAttempt, connectContext, completeConnectAttempt, failConnectAttempt, connectPage, CONNECT_COOKIE_CLEAR, ensureConnectLinkSchema } from './connect-links.js';
 const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'facebook', 'x', 'pinterest', 'linkedin', 'discord'];
 const MAX_RETRIES = 3;
 const RETRY_DELAYS_MS = [30_000, 120_000, 600_000];
@@ -25,7 +26,7 @@ const ENDPOINTS = [
   'GET /v1/posts', 'POST /v1/posts', 'GET /v1/posts/{id}', 'PATCH /v1/posts/{id}', 'DELETE /v1/posts/{id}',
   'POST /v1/posts/{id}/schedule', 'POST /v1/posts/{id}/publish-now', 'POST /v1/posts/{id}/cancel',
   'GET /v1/deliveries', 'POST /v1/deliveries/{id}/retry', 'POST /v1/deliveries/{id}/mark-done',
-  'GET /v1/insights/summary', 'GET /v1/workspaces', 'POST /v1/workspaces', 'GET /v1/workspaces/{id}/members', 'POST /v1/workspaces/{id}/invites',
+  'GET /v1/insights/summary', 'GET /v1/workspaces', 'POST /v1/workspaces', 'GET /v1/workspaces/{id}/members', 'POST /v1/workspaces/{id}/invites', 'GET /v1/connect-links', 'POST /v1/connect-links', 'DELETE /v1/connect-links/{id}',
 ];
 
 
@@ -169,14 +170,47 @@ async function graphGet(url, token) {
   if (!res.ok || body.error) throw platformError(`${body.error?.code || ''} ${body.error?.message || `HTTP ${res.status}`}`.trim(), res.status);
   return body;
 }
-async function metaConnectionToken(env) {
+async function metaConnectionToken(env, connectionId) {
+  if (connectionId) {
+    const conn = await env.DB.prepare("SELECT access_token FROM connections WHERE id = ? AND platform = 'meta'").bind(connectionId).first().catch(() => null);
+    if (conn?.access_token) return conn.access_token;
+  }
   if (env.META_ACCESS_TOKEN) return env.META_ACCESS_TOKEN;
   const conn = await env.DB.prepare("SELECT access_token FROM connections WHERE platform = 'meta' ORDER BY created_at DESC").first().catch(() => null);
   return conn?.access_token || null;
 }
-async function facebookPageToken(env, pageId) {
-  if (env.META_PAGE_ACCESS_TOKEN) return env.META_PAGE_ACCESS_TOKEN;
-  const token = await metaConnectionToken(env);
+// Simpan destination dengan pemilik/workspace/koneksi asalnya. Destination
+// milik user lain tidak pernah ditimpa: dibuat baris sendiri per workspace.
+async function upsertDestination(env, item, opts = {}) {
+  await ensureConnectLinkSchema(env).catch(() => {});
+  let existing = null;
+  if (opts.workspaceId) {
+    existing = await env.DB.prepare('SELECT * FROM destinations WHERE platform = ? AND chat_id = ? AND workspace_id = ?')
+      .bind(item.platform, item.chat_id, opts.workspaceId).first().catch(() => null);
+  }
+  if (!existing && !opts.workspaceId) {
+    const rows = await env.DB.prepare('SELECT * FROM destinations WHERE platform = ? AND chat_id = ? ORDER BY created_at')
+      .bind(item.platform, item.chat_id).all().catch(() => ({ results: [] }));
+    existing = (rows.results || []).find((r) => !r.user_id || r.user_id === opts.ownerUserId) || null;
+    if (existing && opts.workspaceId && existing.workspace_id && existing.workspace_id !== opts.workspaceId) existing = null;
+  }
+  const metadata = JSON.stringify(item.metadata || {});
+  if (existing) {
+    await env.DB.prepare(`UPDATE destinations SET name = ?, username = ?, metadata = ?, updated_at = ?,
+        user_id = COALESCE(?, user_id), workspace_id = COALESCE(?, workspace_id), connection_id = COALESCE(?, connection_id)
+      WHERE id = ?`)
+      .bind(item.name, item.username || null, metadata, now(), opts.ownerUserId || null, opts.workspaceId || null, opts.connectionId || null, existing.id).run();
+    return { id: existing.id, ...item, user_id: opts.ownerUserId || existing.user_id || null, workspace_id: opts.workspaceId || existing.workspace_id || null };
+  }
+  const id = crypto.randomUUID();
+  await env.DB.prepare(`INSERT INTO destinations (id, platform, name, chat_id, username, metadata, user_id, workspace_id, connection_id, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(id, item.platform, item.name, item.chat_id, item.username || null, metadata, opts.ownerUserId || null, opts.workspaceId || null, opts.connectionId || null, now(), now()).run();
+  return { id, ...item, user_id: opts.ownerUserId || null, workspace_id: opts.workspaceId || null };
+}
+async function facebookPageToken(env, pageId, connectionId) {
+  if (!connectionId && env.META_PAGE_ACCESS_TOKEN) return env.META_PAGE_ACCESS_TOKEN;
+  const token = await metaConnectionToken(env, connectionId);
   if (!token) { const err = new Error('Meta belum disambungkan, buka /auth/meta/start untuk otorisasi'); err.code = 'needs_reauth'; throw err; }
   try {
     const page = await graphGet(`https://graph.facebook.com/v21.0/${pageId}?fields=access_token,name`, token);
@@ -195,7 +229,7 @@ async function facebookContext(env, destinationId) {
     const err = new Error('Fanspage belum terhubung, hubungkan Meta dulu lalu sinkronkan akun');
     err.code = 'needs_reauth'; throw err;
   }
-  return { destination, pageId: destination.chat_id, token: await facebookPageToken(env, destination.chat_id), metaToken: await metaConnectionToken(env) };
+  return { destination, pageId: destination.chat_id, token: await facebookPageToken(env, destination.chat_id, destination.connection_id), metaToken: await metaConnectionToken(env, destination.connection_id) };
 }
 async function graphGetFallback(url, token, fallbackToken) {
   try { return await graphGet(url, token); }
@@ -204,8 +238,10 @@ async function graphGetFallback(url, token, fallbackToken) {
     return graphGet(url, fallbackToken);
   }
 }
-async function threadsConnection(env) {
-  const row = await env.DB.prepare("SELECT access_token, open_id FROM connections WHERE platform = 'threads' ORDER BY created_at DESC LIMIT 1").first().catch(() => null);
+async function threadsConnection(env, connectionId) {
+  const row = connectionId
+    ? await env.DB.prepare("SELECT access_token, open_id FROM connections WHERE id = ? AND platform = 'threads'").bind(connectionId).first().catch(() => null)
+    : await env.DB.prepare("SELECT access_token, open_id FROM connections WHERE platform = 'threads' ORDER BY created_at DESC LIMIT 1").first().catch(() => null);
   if (!row?.access_token) throw Object.assign(new Error('Threads belum terhubung. Buka /auth/threads/start dulu.'), { code: 'needs_reauth' });
   return row;
 }
@@ -221,13 +257,15 @@ async function threadsGet(path, token) {
 // /auth/youtube/callback terdaftar di OAuth client yang sama, YouTube Data
 // API v3 + YouTube Analytics API aktif, dan scope di bawah di consent screen.
 const YT_SCOPES = 'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.force-ssl https://www.googleapis.com/auth/yt-analytics.readonly';
-async function youtubeConnection(env) {
-  const row = await env.DB.prepare("SELECT * FROM connections WHERE platform = 'youtube' ORDER BY created_at DESC LIMIT 1").first().catch(() => null);
+async function youtubeConnection(env, connectionId) {
+  const row = connectionId
+    ? await env.DB.prepare("SELECT * FROM connections WHERE id = ? AND platform = 'youtube'").bind(connectionId).first().catch(() => null)
+    : await env.DB.prepare("SELECT * FROM connections WHERE platform = 'youtube' ORDER BY created_at DESC LIMIT 1").first().catch(() => null);
   if (!row?.access_token && !row?.refresh_token) throw Object.assign(new Error('YouTube belum terhubung. Buka /auth/youtube/start dulu.'), { code: 'needs_reauth' });
   return row;
 }
-async function youtubeToken(env) {
-  const row = await youtubeConnection(env);
+async function youtubeToken(env, connectionId) {
+  const row = await youtubeConnection(env, connectionId);
   const exp = Number(row.expires_at) || Date.parse(row.expires_at) || 0;
   if (row.access_token && exp > Date.now() + 60000) return row.access_token;
   if (!row.refresh_token) throw Object.assign(new Error('Token YouTube kedaluwarsa dan tidak ada refresh token, hubungkan ulang di /auth/youtube/start'), { code: 'needs_reauth' });
@@ -244,23 +282,20 @@ async function ytGet(path, token) {
   if (!res.ok || data.error) throw platformError(data.error?.message || ('YouTube API ' + res.status), res.status);
   return data;
 }
-async function syncYoutubeDestination(env) {
-  const token = await youtubeToken(env);
+async function syncYoutubeDestination(env, opts = {}) {
+  const token = opts.accessToken || await youtubeToken(env, opts.connectionId);
   const data = await ytGet('channels?part=snippet,statistics,contentDetails&mine=true', token);
   const ch = (data.items || [])[0];
   if (!ch) throw platformError('Akun Google ini tidak punya channel YouTube', 400);
   try { await env.DB.prepare('ALTER TABLE destinations ADD COLUMN metadata TEXT').run(); } catch (e) {}
   const metadata = JSON.stringify({ title: ch.snippet?.title || null, custom_url: ch.snippet?.customUrl || null, thumbnail_url: ch.snippet?.thumbnails?.default?.url || null, subscriber_count: ch.statistics?.subscriberCount ?? null, video_count: ch.statistics?.videoCount ?? null, view_count: ch.statistics?.viewCount ?? null, uploads_playlist: ch.contentDetails?.relatedPlaylists?.uploads || null });
   const name = ch.snippet?.title || 'YouTube';
-  const existing = await env.DB.prepare("SELECT id FROM destinations WHERE platform = 'youtube' AND chat_id = ?").bind(ch.id).first();
-  if (existing) { await env.DB.prepare('UPDATE destinations SET name = ?, username = ?, metadata = ?, updated_at = ? WHERE id = ?').bind(name, ch.snippet?.customUrl || null, metadata, now(), existing.id).run(); return [{ id: existing.id, platform: 'youtube', name, chat_id: ch.id, username: ch.snippet?.customUrl || null }]; }
-  const id = crypto.randomUUID();
-  await env.DB.prepare('INSERT INTO destinations (id, platform, name, chat_id, username, metadata, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(id, 'youtube', name, ch.id, ch.snippet?.customUrl || null, metadata, now(), now()).run();
-  return [{ id, platform: 'youtube', name, chat_id: ch.id, username: ch.snippet?.customUrl || null }];
+  const saved = await upsertDestination(env, { platform: 'youtube', name, chat_id: ch.id, username: ch.snippet?.customUrl || null, metadata: JSON.parse(metadata) }, opts);
+  return [saved];
 }
-async function youtubeUpload(env, post, text) {
+async function youtubeUpload(env, post, text, destination) {
   if (!post.media_url) throw platformError('YouTube butuh media_url video publik', 400);
-  const token = await youtubeToken(env);
+  const token = await youtubeToken(env, destination?.connection_id);
   const media = await fetch(post.media_url);
   if (!media.ok) throw platformError('Video media_url tidak bisa diambil: HTTP ' + media.status, 400);
   const bytes = await media.arrayBuffer();
@@ -277,6 +312,17 @@ async function youtubeUpload(env, post, text) {
   return { provider_message_id: String(data.id) };
 }
 
+// State OAuth untuk percobaan connect-link (?connect_attempt=<id> dari
+// /connect/<token>/start). Null bila alur biasa; 'invalid' bila percobaan
+// tidak dikenal/kedaluwarsa/platform tidak cocok.
+async function connectAttemptState(env, request, url, platform) {
+  const attemptId = url.searchParams.get('connect_attempt');
+  if (!attemptId) return null;
+  const probe = new URL(url); probe.searchParams.set('state', 'bkcl_' + attemptId);
+  const ctx = await connectContext(env, request, probe, platform);
+  return ctx && !ctx.invalid ? 'bkcl_' + attemptId : 'invalid';
+}
+const connectInvalidPage = () => new Response(connectPage({ error: 'Tautan sambung tidak valid, sudah dipakai, dicabut, atau kedaluwarsa. Minta tautan baru ke pengelola akunmu.' }), { status: 410, headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': CONNECT_COOKIE_CLEAR } });
 async function destinationByPlatform(env, platform, destinationId) {
   const d = destinationId
     ? await env.DB.prepare('SELECT * FROM destinations WHERE id = ? OR chat_id = ?').bind(destinationId, destinationId).first()
@@ -285,39 +331,32 @@ async function destinationByPlatform(env, platform, destinationId) {
   return d;
 }
 async function threadsContext(env, destinationId) {
-  const conn = await threadsConnection(env).catch(async (e) => {
+  let destination = null;
+  try { destination = await destinationByPlatform(env, 'threads', destinationId); } catch (e) { if (destinationId) throw e; }
+  const conn = await threadsConnection(env, destination?.connection_id).catch(async (e) => {
     if (env.THREADS_ACCESS_TOKEN) return { access_token: env.THREADS_ACCESS_TOKEN, open_id: null };
     throw e;
   });
-  let destination = null;
-  try { destination = await destinationByPlatform(env, 'threads', destinationId); } catch (e) { if (destinationId) throw e; }
-  return { destination, userId: destination?.chat_id || conn.open_id || 'me', token: env.THREADS_ACCESS_TOKEN || conn.access_token };
+  return { destination, userId: destination?.chat_id || conn.open_id || 'me', token: destination?.connection_id ? conn.access_token : (env.THREADS_ACCESS_TOKEN || conn.access_token) };
 }
 async function instagramContext(env, destinationId) {
   const destination = await destinationByPlatform(env, 'instagram', destinationId);
-  const token = env.INSTAGRAM_ACCESS_TOKEN || await metaConnectionToken(env);
+  const token = destination.connection_id ? await metaConnectionToken(env, destination.connection_id) : (env.INSTAGRAM_ACCESS_TOKEN || await metaConnectionToken(env));
   if (!token) throw Object.assign(new Error('Instagram belum disambungkan lewat Meta'), { code: 'needs_reauth' });
   return { destination, igId: destination.chat_id, token };
 }
 const igGet = (path, token) => graphGet('https://graph.facebook.com/v21.0/' + path, token);
 const thGet = (path, token) => graphGet('https://graph.threads.net/v1.0/' + path, token);
 
-async function syncThreadsDestination(env) {
-  const conn = await threadsConnection(env);
+async function syncThreadsDestination(env, opts = {}) {
+  const conn = opts.accessToken ? { access_token: opts.accessToken } : await threadsConnection(env, opts.connectionId);
   const me = await threadsGet('me?fields=id,username,name,threads_profile_picture_url,threads_biography', conn.access_token);
-  try { await env.DB.prepare('ALTER TABLE destinations ADD COLUMN metadata TEXT').run(); } catch (e) {}
-  const metadata = JSON.stringify({ name: me.name || null, biography: me.threads_biography || null, profile_picture_url: me.threads_profile_picture_url || null });
-  const existing = await env.DB.prepare("SELECT id FROM destinations WHERE platform = 'threads' AND chat_id = ?").bind(String(me.id)).first();
-  if (existing) {
-    await env.DB.prepare('UPDATE destinations SET name = ?, username = ?, metadata = ?, updated_at = ? WHERE id = ?').bind(me.username ? '@' + me.username : 'Threads', me.username || null, metadata, now(), existing.id).run();
-    return [{ id: existing.id, platform: 'threads', name: me.username ? '@' + me.username : 'Threads', chat_id: String(me.id), username: me.username || null }];
-  }
-  const id = crypto.randomUUID();
-  await env.DB.prepare('INSERT INTO destinations (id, platform, name, chat_id, username, metadata, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(id, 'threads', me.username ? '@' + me.username : 'Threads', String(me.id), me.username || null, metadata, now(), now()).run();
-  return [{ id, platform: 'threads', name: me.username ? '@' + me.username : 'Threads', chat_id: String(me.id), username: me.username || null }];
+  const metadata = { name: me.name || null, biography: me.threads_biography || null, profile_picture_url: me.threads_profile_picture_url || null };
+  const saved = await upsertDestination(env, { platform: 'threads', name: me.username ? '@' + me.username : 'Threads', chat_id: String(me.id), username: me.username || null, metadata }, opts);
+  return [saved];
 }
-async function syncMetaDestinations(env) {
-  const token = await metaConnectionToken(env);
+async function syncMetaDestinations(env, opts = {}) {
+  const token = opts.accessToken || await metaConnectionToken(env, opts.connectionId);
   if (!token) { const err = new Error('Meta belum disambungkan'); err.code = 'needs_reauth'; throw err; }
   const accounts = await graphGet('https://graph.facebook.com/v21.0/me/accounts?fields=id,name,username,about,category,link,website,followers_count,fan_count,picture{url},instagram_business_account{id,username,name,profile_picture_url,followers_count,media_count}&limit=100', token);
   const synced = [];
@@ -325,19 +364,7 @@ async function syncMetaDestinations(env) {
     const items = [{ platform: 'facebook', name: page.name || 'Fanspage', chat_id: String(page.id), username: page.username || null, metadata: { about: page.about || null, category: page.category || null, link: page.link || null, website: page.website || null, followers_count: page.followers_count ?? null, fan_count: page.fan_count ?? null, picture_url: page.picture?.data?.url || null } }];
     const ig = page.instagram_business_account;
     if (ig?.id) items.push({ platform: 'instagram', name: ig.username ? '@' + ig.username : (page.name || 'Instagram'), chat_id: String(ig.id), username: ig.username || null, metadata: { name: ig.name || null, profile_picture_url: ig.profile_picture_url || null, followers_count: ig.followers_count ?? null, media_count: ig.media_count ?? null } });
-    try { await env.DB.prepare('ALTER TABLE destinations ADD COLUMN metadata TEXT').run(); } catch (e) {}
-    for (const item of items) {
-      const existing = await env.DB.prepare('SELECT id FROM destinations WHERE platform = ? AND chat_id = ?').bind(item.platform, item.chat_id).first();
-      if (existing) {
-        await env.DB.prepare('UPDATE destinations SET name = ?, username = ?, metadata = ?, updated_at = ? WHERE id = ?').bind(item.name, item.username, JSON.stringify(item.metadata || {}), now(), existing.id).run();
-        synced.push({ id: existing.id, ...item });
-      } else {
-        const id = crypto.randomUUID();
-        await env.DB.prepare('INSERT INTO destinations (id, platform, name, chat_id, username, metadata, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-          .bind(id, item.platform, item.name, item.chat_id, item.username, JSON.stringify(item.metadata || {}), now(), now()).run();
-        synced.push({ id, ...item });
-      }
-    }
+    for (const item of items) synced.push(await upsertDestination(env, item, opts));
   }
   return synced;
 }
@@ -353,14 +380,14 @@ async function sendToPlatform(env, destination, post, text) {
   const externalId = destination.chat_id;
   if (destination.platform === 'facebook') {
     if (!externalId) throw platformError('chat_id Fanspage (Page ID) wajib diisi', 400);
-    const token = await facebookPageToken(env, externalId);
+    const token = await facebookPageToken(env, externalId, destination.connection_id);
     const result = post.media_url
       ? await graphCall(`https://graph.facebook.com/v21.0/${externalId}/photos`, token, { url: post.media_url, caption: text })
       : await graphCall(`https://graph.facebook.com/v21.0/${externalId}/feed`, token, { message: text });
     return { provider_message_id: String(result.post_id || result.id) };
   }
   if (destination.platform === 'instagram') {
-    const token = env.INSTAGRAM_ACCESS_TOKEN || await metaConnectionToken(env);
+    const token = destination.connection_id ? await metaConnectionToken(env, destination.connection_id) : (env.INSTAGRAM_ACCESS_TOKEN || await metaConnectionToken(env));
     if (!token) { const err = new Error('Instagram belum disambungkan lewat Meta'); err.code = 'needs_reauth'; throw err; }
     if (!externalId) throw platformError('chat_id Instagram (IG User ID) wajib diisi', 400);
     if (!post.media_url) throw platformError('Instagram butuh media_url (foto/video publik)', 400);
@@ -370,8 +397,10 @@ async function sendToPlatform(env, destination, post, text) {
     return { provider_message_id: String(published.id) };
   }
   if (destination.platform === 'threads') {
-    let token = env.THREADS_ACCESS_TOKEN;
-    if (!token) { const conn = await env.DB.prepare("SELECT access_token FROM connections WHERE platform = 'threads' ORDER BY created_at DESC LIMIT 1").first().catch(() => null); token = conn?.access_token; }
+    let token = destination.connection_id ? null : env.THREADS_ACCESS_TOKEN;
+    if (!token) { const conn = destination.connection_id
+      ? await env.DB.prepare("SELECT access_token FROM connections WHERE id = ? AND platform = 'threads'").bind(destination.connection_id).first().catch(() => null)
+      : await env.DB.prepare("SELECT access_token FROM connections WHERE platform = 'threads' ORDER BY created_at DESC LIMIT 1").first().catch(() => null); token = conn?.access_token; }
     if (!token) { const err = new Error('Threads belum disambungkan, buka /auth/threads/start'); err.code = 'needs_reauth'; throw err; }
     if (!externalId) throw platformError('chat_id Threads (Threads User ID) wajib diisi', 400);
     const container = await graphCall(`https://graph.threads.net/v1.0/${externalId}/threads`, token,
@@ -388,9 +417,11 @@ async function sendToPlatform(env, destination, post, text) {
     return { provider_message_id: String(published.id) };
   }
   if (destination.platform === 'tiktok') {
-    let token = env.TIKTOK_ACCESS_TOKEN;
+    let token = destination.connection_id ? null : env.TIKTOK_ACCESS_TOKEN;
     if (!token) {
-      const conn = await env.DB.prepare("SELECT access_token FROM connections WHERE platform = 'tiktok' ORDER BY updated_at DESC").first().catch(() => null);
+      const conn = destination.connection_id
+        ? await env.DB.prepare("SELECT access_token FROM connections WHERE id = ? AND platform = 'tiktok'").bind(destination.connection_id).first().catch(() => null)
+        : await env.DB.prepare("SELECT access_token FROM connections WHERE platform = 'tiktok' ORDER BY updated_at DESC").first().catch(() => null);
       token = conn?.access_token;
     }
     if (!token) {
@@ -414,7 +445,7 @@ async function sendToPlatform(env, destination, post, text) {
     if (result.error?.code && result.error.code !== 'ok') throw platformError(result.error.message || 'TikTok menolak posting', 400);
     return { provider_message_id: String(result.data?.publish_id || '') };
   }
-  if (destination.platform === 'youtube') return youtubeUpload(env, post, text);
+  if (destination.platform === 'youtube') return youtubeUpload(env, post, text, destination);
   if (destination.platform === 'telegram') {
     const result = post.media_url
       ? await telegramCall(env, 'sendPhoto', { chat_id: destination.chat_id, photo: post.media_url, caption: text.slice(0, 900) })
@@ -624,9 +655,28 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       if (path === '/privacy') return new Response(privacyPage(), { headers: { 'content-type': 'text/html; charset=utf-8' } });
       if (path === '/terms') return new Response(termsPage(), { headers: { 'content-type': 'text/html; charset=utf-8' } });
 
+      const connectMatch = path.match(/^\/connect\/([A-Za-z0-9]+)(\/start)?$/);
+      if (connectMatch && method === 'GET') {
+        const token = connectMatch[1];
+        if (!connectMatch[2]) {
+          const { link, error } = await resolveConnectToken(env, token);
+          if (error) return new Response(connectPage({ error }), { status: 410, headers: { 'content-type': 'text/html; charset=utf-8' } });
+          return new Response(connectPage({ link, token }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+        }
+        const { link, attempt, error } = await startConnectAttempt(env, token);
+        if (error) return new Response(connectPage({ error }), { status: 410, headers: { 'content-type': 'text/html; charset=utf-8' } });
+        const headers = new Headers({ location: CONNECT_PLATFORMS[link.platform].start + '?connect_attempt=' + attempt.id });
+        headers.append('set-cookie', `bk_connect=${attempt.id}; Path=/; Max-Age=1800; HttpOnly; Secure; SameSite=Lax`);
+        return new Response(null, { status: 302, headers });
+      }
+      if (path === '/connect' || path.startsWith('/connect/')) {
+        return new Response(connectPage({ error: 'Tautan sambung tidak valid. Minta tautan baru ke pengelola akunmu.' }), { status: 404, headers: { 'content-type': 'text/html; charset=utf-8' } });
+      }
       if (path === '/auth/tiktok/start') {
         if (!(env.TIKTOK_SANDBOX_CLIENT_KEY || env.TIKTOK_CLIENT_KEY)) return page('TikTok belum siap', '<p>TIKTOK_CLIENT_KEY belum diset di server.</p>');
-        const state = crypto.randomUUID();
+        const connectState = await connectAttemptState(env, request, url, 'tiktok');
+        if (connectState === 'invalid') return connectInvalidPage();
+        const state = connectState || crypto.randomUUID();
         const authUrl = 'https://www.tiktok.com/v2/auth/authorize/?' + new URLSearchParams({
           client_key: (env.TIKTOK_SANDBOX_CLIENT_KEY || env.TIKTOK_CLIENT_KEY),
           scope: 'user.info.basic,user.info.profile,user.info.stats,video.list,video.publish,video.upload',
@@ -637,6 +687,8 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         return Response.redirect(authUrl, 302);
       }
       if (path === '/auth/tiktok/callback') {
+        const connectCtx = await connectContext(env, request, url, 'tiktok');
+        if (connectCtx?.invalid) return connectInvalidPage();
         const code = url.searchParams.get('code');
         if (!code) return page('TikTok belum tersambung', '<p>Kode otorisasi tidak ditemukan. Coba lagi dari /auth/tiktok/start.</p>');
         if (!(env.TIKTOK_SANDBOX_CLIENT_KEY || env.TIKTOK_CLIENT_KEY) || !(env.TIKTOK_SANDBOX_CLIENT_SECRET || env.TIKTOK_CLIENT_SECRET)) return page('TikTok belum siap', '<p>Client key/secret TikTok belum diset di server.</p>');
@@ -653,23 +705,41 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         });
         const tokenBody = await tokenRes.json().catch(() => ({}));
         if (!tokenRes.ok || !tokenBody.access_token) {
+          await failConnectAttempt(env, connectCtx);
           return page('TikTok gagal tersambung', `<p>${tokenBody.error_description || tokenBody.message || 'Penukaran kode gagal.'}</p>`);
         }
         await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT NOT NULL, external_id TEXT, access_token TEXT NOT NULL, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)').run();
+        await ensureConnectLinkSchema(env).catch(() => {});
         const connId = crypto.randomUUID();
         await env.DB.prepare('INSERT INTO connections (id, platform, external_id, access_token, refresh_token, scope, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
           .bind(connId, 'tiktok', tokenBody.open_id || null, tokenBody.access_token, tokenBody.refresh_token || null, tokenBody.scope || null,
             tokenBody.expires_in ? new Date(Date.now() + tokenBody.expires_in * 1000).toISOString() : null, now(), now()).run();
         // PENTING: koneksi platform TIDAK boleh menimpa bk_session (sesi login
         // user Google/email). Cookie koneksi TikTok terpisah: bk_tiktok_conn.
-        const loginUser = await currentUser(env, request).catch(() => null);
-        try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch (e) {}
-        if (loginUser) await env.DB.prepare('UPDATE connections SET user_id = ? WHERE id = ?').bind(loginUser.id, connId).run().catch(() => {});
+        const loginUser = connectCtx ? null : await currentUser(env, request).catch(() => null);
+        await ensureConnectLinkSchema(env).catch(() => {});
+        const ownerUserId = connectCtx?.ownerUserId || loginUser?.id || null;
+        await env.DB.prepare('UPDATE connections SET user_id = ?, workspace_id = ?, connect_link_id = ? WHERE id = ?')
+          .bind(ownerUserId, connectCtx?.workspaceId || null, connectCtx?.linkId || null, connId).run().catch(() => {});
+        let synced = [];
         try {
           await env.DB.prepare('CREATE TABLE IF NOT EXISTS destinations (id TEXT PRIMARY KEY, platform TEXT, name TEXT, chat_id TEXT, username TEXT, created_at TEXT, updated_at TEXT)').run();
-          const existDest = await env.DB.prepare("SELECT id FROM destinations WHERE platform = 'tiktok'").first().catch(() => null);
-          if (!existDest) await env.DB.prepare('INSERT INTO destinations (id, platform, name, chat_id, username, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(crypto.randomUUID(), 'tiktok', 'TikTok', null, tokenBody.open_id || null, now(), now()).run();
+          let profile = {};
+          try {
+            const pr = await fetch('https://open.tiktokapis.com/v2/user/info/?fields=open_id,avatar_url,display_name,username,follower_count,video_count', { headers: { authorization: `Bearer ${tokenBody.access_token}` } });
+            profile = (await pr.json().catch(() => ({})))?.data?.user || {};
+          } catch (e) {}
+          const openId = tokenBody.open_id || profile.open_id || null;
+          synced = [await upsertDestination(env, {
+            platform: 'tiktok', name: profile.username ? '@' + profile.username : (profile.display_name || 'TikTok'),
+            chat_id: openId, username: profile.username || null,
+            metadata: { display_name: profile.display_name || null, avatar_url: profile.avatar_url || null, follower_count: profile.follower_count ?? null, video_count: profile.video_count ?? null },
+          }, { ownerUserId, workspaceId: connectCtx?.workspaceId || null, connectionId: connId })];
         } catch (e) {}
+        if (connectCtx) {
+          await completeConnectAttempt(env, connectCtx);
+          return new Response(connectPage({ link: { platform: 'tiktok' }, done: true, destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': CONNECT_COOKIE_CLEAR } });
+        }
         const connCookie = `bk_tiktok_conn=${connId}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000`;
         if (loginUser) return new Response(null, { status: 302, headers: { location: '/dashboard?ok=TikTok+tersambung', 'set-cookie': connCookie } });
         const res = page('TikTok tersambung', '<p>Akun TikTok berhasil disambungkan ke BeresKonten.</p><p><a href="/dashboard">Ke dashboard</a> · <a href="/demo">Lanjut buat konten demo</a></p>');
@@ -809,6 +879,9 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           { name: 'create_workspace', description: 'Buat workspace untuk pemilik API key', inputSchema: { type: 'object', properties: { name: { type: 'string' }, colour: { type: 'string' }, timezone: { type: 'string' } }, required: ['name'] } },
           { name: 'list_workspace_members', description: 'Daftar anggota dan undangan pending workspace (workspace_id opsional, kosong = workspace utama)', inputSchema: { type: 'object', properties: { workspace_id: { type: 'string' } } } },
           { name: 'invite_workspace_member', description: 'Undang anggota ke workspace lewat email (hanya pemilik). Mengembalikan tautan undangan 7 hari; email terkirim hanya bila pengirim email terkonfigurasi', inputSchema: { type: 'object', properties: { email: { type: 'string' }, role: { type: 'string', enum: ['admin','member'] }, workspace_id: { type: 'string' } }, required: ['email'] } },
+          { name: 'create_connect_link', description: 'Buat tautan Connect with a link per platform (meta/facebook/instagram, threads, tiktok, youtube) untuk workspace milik pemilik API key. Klien menyambungkan akunnya tanpa login BeresKonten; akun tersimpan milik workspace pembuat. single_use bawaan true, expires_hours bawaan 72', inputSchema: { type: 'object', properties: { platform: { type: 'string' }, workspace_id: { type: 'string' }, single_use: { type: 'boolean' }, reusable: { type: 'boolean' }, expires_hours: { type: 'number' }, expires_at: { type: 'string' }, label: { type: 'string' } }, required: ['platform'] } },
+          { name: 'list_connect_links', description: 'Daftar tautan sambung milik pemilik API key beserta status pending/used/revoked/expired', inputSchema: { type: 'object', properties: {} } },
+          { name: 'revoke_connect_link', description: 'Cabut tautan sambung milik pemilik API key', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'list_webhooks', description: 'Daftar webhook', inputSchema: { type: 'object', properties: {} } },
           { name: 'create_webhook', description: 'Buat webhook', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
           { name: 'cancel_scheduled', description: 'Batalkan post terjadwal', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
@@ -864,10 +937,11 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         if (rpc.method === 'tools/list') return reply({ tools });
         if (rpc.method === 'tools/call') {
           const name = rpc.params?.name; const args = rpc.params?.arguments || {};
-          const routes = { me: ['GET','/v1/me'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], sync_threads_account: ['POST','/v1/accounts/sync-threads'], sync_youtube_channel: ['POST','/v1/accounts/sync-youtube'], youtube_channel: ['GET','/v1/youtube/channel'], list_youtube_videos: ['GET','/v1/youtube/videos'], youtube_video_status: ['GET','/v1/youtube/video-status'], youtube_insights: ['GET','/v1/youtube/insights'], youtube_comments: ['GET','/v1/youtube/comments'], reply_youtube_comment: ['POST','/v1/youtube/reply'], youtube_quota: ['GET','/v1/youtube/quota'], threads_profile: ['GET','/v1/threads/profile'], list_threads_posts: ['GET','/v1/threads/posts'], threads_insights: ['GET','/v1/threads/insights'], threads_post_insights: ['GET','/v1/threads/post-insights'], threads_replies: ['GET','/v1/threads/replies'], reply_threads: ['POST','/v1/threads/reply'], threads_mentions: ['GET','/v1/threads/mentions'], threads_quota: ['GET','/v1/threads/quota'], instagram_profile: ['GET','/v1/instagram/profile'], list_instagram_media: ['GET','/v1/instagram/media'], instagram_insights: ['GET','/v1/instagram/insights'], instagram_media_insights: ['GET','/v1/instagram/media-insights'], instagram_comments: ['GET','/v1/instagram/comments'], reply_instagram_comment: ['POST','/v1/instagram/reply'], instagram_quota: ['GET','/v1/instagram/quota'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], list_feed: ['GET','/v1/feed'], list_mentions: ['GET','/v1/mentions'], list_workspaces: ['GET','/v1/workspaces'], create_workspace: ['POST','/v1/workspaces'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], insights_summary: ['GET','/v1/insights/summary'] };
+          const routes = { me: ['GET','/v1/me'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], sync_threads_account: ['POST','/v1/accounts/sync-threads'], sync_youtube_channel: ['POST','/v1/accounts/sync-youtube'], youtube_channel: ['GET','/v1/youtube/channel'], list_youtube_videos: ['GET','/v1/youtube/videos'], youtube_video_status: ['GET','/v1/youtube/video-status'], youtube_insights: ['GET','/v1/youtube/insights'], youtube_comments: ['GET','/v1/youtube/comments'], reply_youtube_comment: ['POST','/v1/youtube/reply'], youtube_quota: ['GET','/v1/youtube/quota'], threads_profile: ['GET','/v1/threads/profile'], list_threads_posts: ['GET','/v1/threads/posts'], threads_insights: ['GET','/v1/threads/insights'], threads_post_insights: ['GET','/v1/threads/post-insights'], threads_replies: ['GET','/v1/threads/replies'], reply_threads: ['POST','/v1/threads/reply'], threads_mentions: ['GET','/v1/threads/mentions'], threads_quota: ['GET','/v1/threads/quota'], instagram_profile: ['GET','/v1/instagram/profile'], list_instagram_media: ['GET','/v1/instagram/media'], instagram_insights: ['GET','/v1/instagram/insights'], instagram_media_insights: ['GET','/v1/instagram/media-insights'], instagram_comments: ['GET','/v1/instagram/comments'], reply_instagram_comment: ['POST','/v1/instagram/reply'], instagram_quota: ['GET','/v1/instagram/quota'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], list_feed: ['GET','/v1/feed'], list_mentions: ['GET','/v1/mentions'], list_workspaces: ['GET','/v1/workspaces'], create_workspace: ['POST','/v1/workspaces'], create_connect_link: ['POST','/v1/connect-links'], list_connect_links: ['GET','/v1/connect-links'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], insights_summary: ['GET','/v1/insights/summary'] };
           let route = routes[name];
           if (name === 'list_workspace_members') route = ['GET', `/v1/workspaces/${args.workspace_id || 'main'}/members`];
           if (name === 'invite_workspace_member') route = ['POST', `/v1/workspaces/${args.workspace_id || 'main'}/invites`];
+          if (name === 'revoke_connect_link') route = ['DELETE', `/v1/connect-links/${args.id}`];
           if (name === 'publish_post') route = ['POST', `/v1/posts/${args.id}/publish-now`]; if (name === 'schedule_post') route = ['POST', `/v1/posts/${args.id}/schedule`]; if (name === 'get_post_status') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'cancel_scheduled') route = ['POST', `/v1/posts/${args.id}/cancel`]; if (name === 'get_post') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'update_post') route = ['PATCH', `/v1/posts/${args.id}`]; if (name === 'retry_delivery') route = ['POST', `/v1/deliveries/${args.id}/retry`]; if (name === 'account_insights') route = ['GET', `/v1/accounts/${args.id}/insights`]; if (name === 'check_api_quota') route = ['GET', `/v1/accounts/${args.id}/quota`]; if (name === 'disconnect_account') route = ['DELETE', `/v1/accounts/${args.id}`]; if (name === 'delete_idea') route = ['DELETE', `/v1/ideas/${args.id}`]; if (name === 'delete_link') route = ['DELETE', `/v1/links/${args.id}`]; if (name === 'delete_webhook') route = ['DELETE', `/v1/webhooks/${args.id}`]; if (name === 'delete_post') route = ['DELETE', `/v1/posts/${args.id}`];
           if (!route) return json({ jsonrpc: '2.0', id: rpc.id ?? null, error: { code: -32602, message: 'tool tidak dikenal' } });
           const innerUrl = new URL(route[1], url.origin);
@@ -973,42 +1047,56 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
     const googleAuth = await handleGoogleAuth(request, env, url, path);
     if (googleAuth) return googleAuth;
     if (path === '/auth/meta/start') {
+      const connectState = await connectAttemptState(env, request, url, 'meta');
+      if (connectState === 'invalid') return connectInvalidPage();
       const appId = env.META_APP_ID || '1602644126258566';
       const redirect = 'https://' + (request.headers.get('x-forwarded-host') || url.host) + '/auth/meta/callback';
       const scope = 'public_profile';
-      return Response.redirect('https://www.facebook.com/v21.0/dialog/oauth?client_id=' + appId + '&redirect_uri=' + encodeURIComponent(redirect) + '&config_id=1535979755109242&response_type=code', 302);
+      return Response.redirect('https://www.facebook.com/v21.0/dialog/oauth?client_id=' + appId + '&redirect_uri=' + encodeURIComponent(redirect) + '&config_id=1535979755109242&response_type=code' + (connectState ? '&state=' + encodeURIComponent(connectState) : ''), 302);
     }
     if (path === '/auth/meta/callback') {
+      const connectCtx = await connectContext(env, request, url, 'meta');
+      if (connectCtx?.invalid) return connectInvalidPage();
       const code = url.searchParams.get('code');
-      if (!code) return new Response(metaCallbackPage({ ok: false, error: 'Kode tidak ada' }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      if (!code) { await failConnectAttempt(env, connectCtx); return new Response(metaCallbackPage({ ok: false, error: 'Kode tidak ada' }), { headers: { 'content-type': 'text/html; charset=utf-8' } }); }
       const redirect = 'https://' + (request.headers.get('x-forwarded-host') || url.host) + '/auth/meta/callback';
       const tokenUrl = 'https://graph.facebook.com/v21.0/oauth/access_token?client_id=' + (env.META_APP_ID || '1602644126258566') + '&redirect_uri=' + encodeURIComponent(redirect) + '&client_secret=' + (env.META_APP_SECRET || '') + '&code=' + code;
       const res = await fetch(tokenUrl); const data = await res.json();
-      if (!data.access_token) return new Response(metaCallbackPage({ ok: false, error: data }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      if (!data.access_token) { await failConnectAttempt(env, connectCtx); return new Response(metaCallbackPage({ ok: false, error: data }), { headers: { 'content-type': 'text/html; charset=utf-8' } }); }
       await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT, open_id TEXT, access_token TEXT, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT)').run();
-      try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN open_id TEXT').run(); } catch(e) {} try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN scope TEXT').run(); } catch(e) {} try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch(e) {} const metaConnId = crypto.randomUUID(); const metaUser = await currentUser(env, request).catch(() => null); await env.DB.prepare('INSERT INTO connections (id, platform, access_token, refresh_token, open_id, scope, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(metaConnId, 'meta', data.access_token, '', '', '', Date.now() + 5184000000, now(), now()).run();
-      if (metaUser) await env.DB.prepare('UPDATE connections SET user_id = ? WHERE id = ?').bind(metaUser.id, metaConnId).run().catch(() => {});
+      try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN open_id TEXT').run(); } catch(e) {} try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN scope TEXT').run(); } catch(e) {} try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch(e) {} const metaConnId = crypto.randomUUID(); const metaUser = connectCtx ? null : await currentUser(env, request).catch(() => null); await env.DB.prepare('INSERT INTO connections (id, platform, access_token, refresh_token, open_id, scope, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(metaConnId, 'meta', data.access_token, '', '', '', Date.now() + 5184000000, now(), now()).run();
+      await ensureConnectLinkSchema(env).catch(() => {});
+      await env.DB.prepare('UPDATE connections SET user_id = ?, workspace_id = ?, connect_link_id = ? WHERE id = ?')
+        .bind(connectCtx?.ownerUserId || metaUser?.id || null, connectCtx?.workspaceId || null, connectCtx?.linkId || null, metaConnId).run().catch(() => {});
       let synced = [];
-      try { synced = await syncMetaDestinations(env); } catch (e) {}
+      try { synced = await syncMetaDestinations(env, { accessToken: data.access_token, connectionId: metaConnId, ownerUserId: connectCtx?.ownerUserId || metaUser?.id || null, workspaceId: connectCtx?.workspaceId || null }); } catch (e) {}
+      if (connectCtx) {
+        await completeConnectAttempt(env, connectCtx);
+        return new Response(connectPage({ link: { platform: 'meta' }, done: true, destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': CONNECT_COOKIE_CLEAR } });
+      }
       return new Response(metaCallbackPage({ ok: true, destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
     }
     if (path === '/auth/threads/start') {
+      const connectState = await connectAttemptState(env, request, url, 'threads');
+      if (connectState === 'invalid') return connectInvalidPage();
       const redirect = 'https://' + (request.headers.get('x-forwarded-host') || url.host) + '/auth/threads/callback';
       const scope = 'threads_basic,threads_content_publish,threads_manage_replies,threads_read_replies,threads_manage_insights,threads_manage_mentions';
-      return Response.redirect('https://threads.net/oauth/authorize?client_id=' + (env.THREADS_APP_ID || '1014777031485905') + '&redirect_uri=' + encodeURIComponent(redirect) + '&scope=' + scope + '&response_type=code', 302);
+      return Response.redirect('https://threads.net/oauth/authorize?client_id=' + (env.THREADS_APP_ID || '1014777031485905') + '&redirect_uri=' + encodeURIComponent(redirect) + '&scope=' + scope + '&response_type=code' + (connectState ? '&state=' + encodeURIComponent(connectState) : ''), 302);
     }
     if (path === '/auth/threads/callback') {
-      const threadsFail = (error) => new Response(metaCallbackPage({ ok: false, platform: 'Threads', error }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      const connectCtx = await connectContext(env, request, url, 'threads');
+      if (connectCtx?.invalid) return connectInvalidPage();
+      const threadsFail = async (error) => { await failConnectAttempt(env, connectCtx); return new Response(metaCallbackPage({ ok: false, platform: 'Threads', error }), { headers: { 'content-type': 'text/html; charset=utf-8' } }); };
       const oauthError = url.searchParams.get('error_message') || url.searchParams.get('error_description') || url.searchParams.get('error');
-      if (oauthError) return threadsFail({ error_message: oauthError, error_type: url.searchParams.get('error_type') || '' });
+      if (oauthError) return await threadsFail({ error_message: oauthError, error_type: url.searchParams.get('error_type') || '' });
       const code = url.searchParams.get('code');
-      if (!code) return threadsFail('Kode Threads tidak ada. Coba hubungkan lagi.');
-      if (!env.THREADS_APP_SECRET) return threadsFail('Secret aplikasi Threads belum terpasang di server BeresKonten.');
+      if (!code) return await threadsFail('Kode Threads tidak ada. Coba hubungkan lagi.');
+      if (!env.THREADS_APP_SECRET) return await threadsFail('Secret aplikasi Threads belum terpasang di server BeresKonten.');
       const redirect = 'https://' + (request.headers.get('x-forwarded-host') || url.host) + '/auth/threads/callback';
       const form = new URLSearchParams({ client_id: env.THREADS_APP_ID || '1014777031485905', client_secret: env.THREADS_APP_SECRET, grant_type: 'authorization_code', redirect_uri: redirect, code });
       const res = await fetch('https://graph.threads.net/oauth/access_token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: form });
       const data = await res.json().catch(() => ({}));
-      if (!data.access_token) return threadsFail({ error_message: data.error_message || data.error?.message || 'Threads menolak penukaran kode login.', error_type: data.error_type || data.error?.type || '' });
+      if (!data.access_token) return await threadsFail({ error_message: data.error_message || data.error?.message || 'Threads menolak penukaran kode login.', error_type: data.error_type || data.error?.type || '' });
       let token = data.access_token, expires = Date.now() + 3600000;
       try {
         const long = await (await fetch('https://graph.threads.net/access_token?grant_type=th_exchange_token&client_secret=' + encodeURIComponent(env.THREADS_APP_SECRET || '') + '&access_token=' + encodeURIComponent(token))).json();
@@ -1016,40 +1104,59 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       } catch (e) {}
       await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT, open_id TEXT, access_token TEXT, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT)').run();
       try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN updated_at TEXT').run(); } catch(e) {}
-      try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch(e) {} const threadsConnId = crypto.randomUUID(); const threadsUser = await currentUser(env, request).catch(() => null); await env.DB.prepare('INSERT INTO connections (id, platform, access_token, refresh_token, open_id, scope, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(threadsConnId, 'threads', token, '', String(data.user_id || ''), 'threads_basic,threads_content_publish', expires, now(), now()).run();
-      if (threadsUser) await env.DB.prepare('UPDATE connections SET user_id = ? WHERE id = ?').bind(threadsUser.id, threadsConnId).run().catch(() => {});
+      try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch(e) {} const threadsConnId = crypto.randomUUID(); const threadsUser = connectCtx ? null : await currentUser(env, request).catch(() => null); await env.DB.prepare('INSERT INTO connections (id, platform, access_token, refresh_token, open_id, scope, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(threadsConnId, 'threads', token, '', String(data.user_id || ''), 'threads_basic,threads_content_publish', expires, now(), now()).run();
+      await ensureConnectLinkSchema(env).catch(() => {});
+      await env.DB.prepare('UPDATE connections SET user_id = ?, workspace_id = ?, connect_link_id = ? WHERE id = ?')
+        .bind(connectCtx?.ownerUserId || threadsUser?.id || null, connectCtx?.workspaceId || null, connectCtx?.linkId || null, threadsConnId).run().catch(() => {});
       let synced = [];
-      try { synced = await syncThreadsDestination(env); } catch (e) {}
+      try { synced = await syncThreadsDestination(env, { accessToken: token, connectionId: threadsConnId, ownerUserId: connectCtx?.ownerUserId || threadsUser?.id || null, workspaceId: connectCtx?.workspaceId || null }); } catch (e) {}
+      if (connectCtx) {
+        await completeConnectAttempt(env, connectCtx);
+        return new Response(connectPage({ link: { platform: 'threads' }, done: true, destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': CONNECT_COOKIE_CLEAR } });
+      }
       return new Response(metaCallbackPage({ ok: true, platform: 'Threads', destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
     }
 
     if (path === '/auth/youtube/start') {
-      const ytUser = await currentUser(env, request).catch(() => null);
-      if (!ytUser) return new Response(null, { status: 302, headers: { location: '/login' } });
+      const connectState = await connectAttemptState(env, request, url, 'youtube');
+      if (connectState === 'invalid') return connectInvalidPage();
+      const ytUser = connectState ? null : await currentUser(env, request).catch(() => null);
+      if (!connectState && !ytUser) return new Response(null, { status: 302, headers: { location: '/login' } });
       if (!env.GOOGLE_CLIENT_ID) return new Response(metaCallbackPage({ ok: false, platform: 'YouTube', error: { error_message: 'GOOGLE_CLIENT_ID belum dikonfigurasi di Worker.' } }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
       const redirect = 'https://' + (request.headers.get('x-forwarded-host') || url.host) + '/auth/youtube/callback';
-      const state = crypto.randomUUID();
+      const state = connectState || crypto.randomUUID();
       const auth = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=' + encodeURIComponent(env.GOOGLE_CLIENT_ID) + '&redirect_uri=' + encodeURIComponent(redirect) + '&response_type=code&scope=' + encodeURIComponent(YT_SCOPES) + '&access_type=offline&prompt=consent&state=' + state;
       return new Response(null, { status: 302, headers: { location: auth, 'set-cookie': 'bk_yt_state=' + state + '; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax' } });
     }
     if (path === '/auth/youtube/callback') {
-      const ytFail = (msg) => new Response(metaCallbackPage({ ok: false, platform: 'YouTube', error: { error_message: msg } }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      const connectCtx = await connectContext(env, request, url, 'youtube');
+      if (connectCtx?.invalid) return connectInvalidPage();
+      const ytFail = async (msg) => { await failConnectAttempt(env, connectCtx); return new Response(metaCallbackPage({ ok: false, platform: 'YouTube', error: { error_message: msg } }), { headers: { 'content-type': 'text/html; charset=utf-8' } }); };
       const cookieState = (request.headers.get('cookie') || '').match(/bk_yt_state=([^;]+)/)?.[1];
-      if (!url.searchParams.get('code')) return ytFail('Google tidak memberi kode otorisasi: ' + (url.searchParams.get('error') || 'dibatalkan'));
-      if (!cookieState || cookieState !== url.searchParams.get('state')) return ytFail('State OAuth tidak cocok, coba hubungkan ulang dari dashboard.');
-      if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return ytFail('GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET belum dikonfigurasi di Worker.');
+      if (!url.searchParams.get('code')) return await ytFail('Google tidak memberi kode otorisasi: ' + (url.searchParams.get('error') || 'dibatalkan'));
+      if (!cookieState || cookieState !== url.searchParams.get('state')) return await ytFail('State OAuth tidak cocok, coba hubungkan ulang dari dashboard.');
+      if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return await ytFail('GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET belum dikonfigurasi di Worker.');
       const redirect = 'https://' + (request.headers.get('x-forwarded-host') || url.host) + '/auth/youtube/callback';
       const res = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ code: url.searchParams.get('code'), client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: redirect, grant_type: 'authorization_code' }) });
       const data = await res.json().catch(() => ({}));
-      if (!data.access_token) return ytFail('Penukaran kode ditolak Google: ' + (data.error_description || data.error || res.status) + '. Pastikan redirect URI ' + redirect + ' terdaftar dan YouTube Data API v3 aktif.');
+      if (!data.access_token) return await ytFail('Penukaran kode ditolak Google: ' + (data.error_description || data.error || res.status) + '. Pastikan redirect URI ' + redirect + ' terdaftar dan YouTube Data API v3 aktif.');
       try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch (e) {}
       const connId = crypto.randomUUID();
-      const ytUser = await currentUser(env, request).catch(() => null);
+      const ytUser = connectCtx ? null : await currentUser(env, request).catch(() => null);
       await env.DB.prepare('INSERT INTO connections (id, platform, access_token, refresh_token, open_id, scope, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(connId, 'youtube', data.access_token, data.refresh_token || '', '', data.scope || YT_SCOPES, Date.now() + (data.expires_in || 3600) * 1000, now(), now()).run();
-      if (ytUser) await env.DB.prepare('UPDATE connections SET user_id = ? WHERE id = ?').bind(ytUser.id, connId).run().catch(() => {});
+      await ensureConnectLinkSchema(env).catch(() => {});
+      await env.DB.prepare('UPDATE connections SET user_id = ?, workspace_id = ?, connect_link_id = ? WHERE id = ?')
+        .bind(connectCtx?.ownerUserId || ytUser?.id || null, connectCtx?.workspaceId || null, connectCtx?.linkId || null, connId).run().catch(() => {});
       let synced = []; let syncError = null;
-      try { synced = await syncYoutubeDestination(env); } catch (e) { syncError = e.message; }
-      if (syncError) return ytFail('Token tersimpan tapi sinkron channel gagal: ' + syncError);
+      try { synced = await syncYoutubeDestination(env, { accessToken: data.access_token, connectionId: connId, ownerUserId: connectCtx?.ownerUserId || ytUser?.id || null, workspaceId: connectCtx?.workspaceId || null }); } catch (e) { syncError = e.message; }
+      if (syncError) return await ytFail('Token tersimpan tapi sinkron channel gagal: ' + syncError);
+      if (connectCtx) {
+        await completeConnectAttempt(env, connectCtx);
+        const headers = new Headers({ 'content-type': 'text/html; charset=utf-8' });
+        headers.append('set-cookie', CONNECT_COOKIE_CLEAR);
+        headers.append('set-cookie', 'bk_yt_state=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax');
+        return new Response(connectPage({ link: { platform: 'youtube' }, done: true, destinations: synced }), { headers });
+      }
       return new Response(metaCallbackPage({ ok: true, platform: 'YouTube', destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': 'bk_yt_state=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax' } });
     }
     if (path === '/auth/logout') { await destroySession(env, request); const h = new Headers({ location: '/login' }); h.append('set-cookie', 'bk_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax'); h.append('set-cookie', 'bk_tiktok_conn=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax'); return new Response(null, { status: 302, headers: h }); }
@@ -1083,11 +1190,11 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       }
 
       if (path === '/v1/accounts/sync-threads' && method === 'POST') {
-        try { return json({ data: await syncThreadsDestination(env) }); }
+        try { return json({ data: await syncThreadsDestination(env, { ownerUserId: apiUserId }) }); }
         catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message); }
       }
       if (path === '/v1/accounts/sync-meta' && method === 'POST') {
-        try { return json({ data: await syncMetaDestinations(env) }); }
+        try { return json({ data: await syncMetaDestinations(env, { ownerUserId: apiUserId }) }); }
         catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message); }
       }
       const delKey = path.match(/^\/v1\/api-keys\/by-name\/(.+)$/);
@@ -1098,7 +1205,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
 
 
       if (path === '/v1/accounts/sync-youtube' && method === 'POST') {
-        try { return json({ data: await syncYoutubeDestination(env) }); }
+        try { return json({ data: await syncYoutubeDestination(env, { ownerUserId: apiUserId }) }); }
         catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message); }
       }
       if (path.startsWith('/v1/youtube/')) {
@@ -1261,6 +1368,19 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           catch (err) { return fail(err.status || 400, err.code || 'invalid_workspace', err.message); }
         }
         return fail(405, 'method_not_allowed', 'Method tidak didukung untuk /v1/workspaces');
+      }
+      if (path === '/v1/connect-links' || path.startsWith('/v1/connect-links/')) {
+        if (!apiUserId) return fail(403, 'api_key_not_bound_to_user', 'API key ini belum terikat user. Buat API key baru dari dashboard agar tautan sambung terikat pemilik workspace');
+        const origin = 'https://' + (request.headers.get('x-forwarded-host') || url.host);
+        try {
+          if (path === '/v1/connect-links' && method === 'GET') return json({ data: await listConnectLinks(env, apiUserId) });
+          if (path === '/v1/connect-links' && method === 'POST') return json({ data: await createConnectLink(env, apiUserId, body, origin) }, 201);
+          const revokeMatch = path.match(/^\/v1\/connect-links\/([^/]+)(\/revoke)?$/);
+          if (revokeMatch && (method === 'DELETE' || (method === 'POST' && revokeMatch[2]))) {
+            return json({ data: await revokeConnectLink(env, apiUserId, decodeURIComponent(revokeMatch[1])) });
+          }
+        } catch (err) { return fail(err.status || 400, err.code || 'connect_link_failed', err.message); }
+        return fail(405, 'method_not_allowed', 'Method tidak didukung untuk /v1/connect-links');
       }
       const wsMembers = path.match(/^\/v1\/workspaces\/([^/]+)\/(members|invites)(?:\/([^/]+))?$/);
       if (wsMembers) {
