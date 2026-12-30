@@ -21,6 +21,7 @@ import { calendarPosts, importPostsCsv } from './calendar.js';
 import { listLinks, createLink, updateLink, deleteLink, linkStats, handleShortLink } from './links.js';
 import { listAutomations, createAutomation, updateAutomation, deleteAutomation, processComment, recordInboxEvent, verifyMetaSignature } from './automations.js';
 import { listAccounts, disconnectAccount, assertAccountLimit } from './accounts.js';
+import { linkedinConfigured, linkedinScopes, linkedinAuthUrl, linkedinExchangeCode, linkedinProfile, linkedinToken, syncLinkedinDestinations, linkedinPost, linkedinPosts, linkedinInsights } from './linkedin.js';
 import { CONNECT_PLATFORMS, createConnectLink, listConnectLinks, revokeConnectLink, resolveConnectToken, startConnectAttempt, connectContext, completeConnectAttempt, failConnectAttempt, connectPage, CONNECT_COOKIE_CLEAR, ensureConnectLinkSchema } from './connect-links.js';
 const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'facebook', 'x', 'pinterest', 'linkedin', 'discord'];
 const MAX_RETRIES = 3;
@@ -73,7 +74,7 @@ const DOC_PAGES = {
   'threads': ['Threads','Tulis utas teks, foto, atau video sekali, lalu jadwalkan dalam WIB seperti platform lain. Balasan dan percakapan publik nantinya bisa dipantau dari feed dan inbox. **Status: adapter backend siap, koneksi akun Threads belum live; menunggu aplikasi Meta.**'],
   'facebook': ['Fanspage','Terbitkan teks, link, foto, dan video ke Halaman Facebook yang kamu kelola, terjadwal atau sekarang. Pesan Messenger dan komentar Halaman nantinya masuk ke inbox yang sama. **Status: adapter backend siap, koneksi Fanspage belum live; menunggu aplikasi Meta dan izin halaman.**'],
   'youtube': ['YouTube','Upload video dan Shorts terjadwal dengan judul, deskripsi, dan pengaturan privasi dari dashboard. Komentar dan statistik channel akan tampil di BeresKonten. **Status: backend siap (OAuth, upload terjadwal, komentar, statistik); koneksi dibuka setelah konfigurasi Google selesai.**'],
-  'linkedin': ['LinkedIn','Posting teks, foto, video, dan link ke profil pribadi atau halaman perusahaan. Cocok untuk mode Bisnis yang mengelola brand dan tim. **Status: sedang dibangun, belum ada koneksi LinkedIn.**'],
+  'linkedin': ['LinkedIn','Posting teks, foto, video, dan link ke profil pribadi atau halaman perusahaan. Cocok untuk mode Bisnis yang mengelola brand dan tim. **Status: backend siap (OAuth, posting teks/gambar profil, Page bila Community Management API disetujui); menunggu app LinkedIn Developer terkonfigurasi.**'],
   'x': ['X','Posting teks, foto, dan video terjadwal ke akun X. Biaya per post mengikuti ketentuan platform X bila berlaku. **Status: sedang dibangun, belum ada koneksi X.**'],
   'telegram': ['Telegram','Kirim teks, foto, dan video terjadwal ke channel atau grup Telegram lewat bot. Cocok untuk promo affiliate dengan tanggal kedaluwarsa supaya promo basi tidak terkirim. **Status: adapter bot ada di backend, belum jadi fitur dashboard utama.**'],
   'discord': ['Discord','Posting teks, foto, dan video terjadwal ke channel server Discord lewat webhook. Berguna untuk komunitas yang butuh pengumuman rutin. **Status: sedang dibangun.**'],
@@ -478,6 +479,7 @@ async function sendToPlatform(env, destination, post, text) {
     return { provider_message_id: String(result.data?.publish_id || '') };
   }
   if (destination.platform === 'youtube') return youtubeUpload(env, post, text, destination);
+  if (destination.platform === 'linkedin') return linkedinPost(env, destination, post, text);
   if (destination.platform === 'telegram') {
     const result = post.media_url
       ? await telegramCall(env, 'sendPhoto', { chat_id: destination.chat_id, photo: post.media_url, caption: text.slice(0, 900) })
@@ -983,6 +985,10 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           { name: 'youtube_comments', description: 'Komentar video/channel YouTube', inputSchema: { type: 'object', properties: { video_id: { type: 'string' }, limit: { type: 'number' }, destination_id: { type: 'string' } } } },
           { name: 'reply_youtube_comment', description: 'Balas komentar YouTube (butuh scope youtube.force-ssl)', inputSchema: { type: 'object', properties: { comment_id: { type: 'string' }, text: { type: 'string' }, destination_id: { type: 'string' } }, required: ['comment_id','text'] } },
           { name: 'youtube_quota', description: 'Info kuota unit YouTube API', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
+          { name: 'sync_linkedin_account', description: 'Sinkronkan profil LinkedIn (dan Page bila Community Management API disetujui) jadi tujuan posting', inputSchema: { type: 'object', properties: {} } },
+          { name: 'linkedin_profile', description: 'Profil LinkedIn terhubung', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
+          { name: 'list_linkedin_posts', description: 'Daftar postingan LinkedIn tujuan (butuh r_member_social terbatas atau r_organization_social untuk Page)', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, limit: { type: 'number' } } } },
+          { name: 'linkedin_insights', description: 'Insights LinkedIn: statistik Page, atau ringkasan suka/komentar bila post_id diisi; profil pribadi tidak punya API analytics terbuka', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, post_id: { type: 'string' } } } },
           { name: 'insights_summary', description: 'Ringkasan statistik', inputSchema: { type: 'object', properties: {} } },
         ];
         const reply = (result) => json({ jsonrpc: '2.0', id: rpc.id ?? null, result });
@@ -991,7 +997,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         if (rpc.method === 'tools/list') return reply({ tools });
         if (rpc.method === 'tools/call') {
           const name = rpc.params?.name; const args = rpc.params?.arguments || {};
-          const routes = { me: ['GET','/v1/me'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], sync_threads_account: ['POST','/v1/accounts/sync-threads'], sync_youtube_channel: ['POST','/v1/accounts/sync-youtube'], youtube_channel: ['GET','/v1/youtube/channel'], list_youtube_videos: ['GET','/v1/youtube/videos'], youtube_video_status: ['GET','/v1/youtube/video-status'], youtube_insights: ['GET','/v1/youtube/insights'], youtube_comments: ['GET','/v1/youtube/comments'], reply_youtube_comment: ['POST','/v1/youtube/reply'], youtube_quota: ['GET','/v1/youtube/quota'], threads_profile: ['GET','/v1/threads/profile'], list_threads_posts: ['GET','/v1/threads/posts'], threads_insights: ['GET','/v1/threads/insights'], threads_post_insights: ['GET','/v1/threads/post-insights'], threads_replies: ['GET','/v1/threads/replies'], reply_threads: ['POST','/v1/threads/reply'], threads_mentions: ['GET','/v1/threads/mentions'], threads_quota: ['GET','/v1/threads/quota'], instagram_profile: ['GET','/v1/instagram/profile'], list_instagram_media: ['GET','/v1/instagram/media'], instagram_insights: ['GET','/v1/instagram/insights'], instagram_media_insights: ['GET','/v1/instagram/media-insights'], instagram_comments: ['GET','/v1/instagram/comments'], reply_instagram_comment: ['POST','/v1/instagram/reply'], instagram_quota: ['GET','/v1/instagram/quota'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], create_idea_column: ['POST','/v1/idea-columns'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], calendar_posts: ['GET','/v1/calendar'], import_posts_csv: ['POST','/v1/posts/import-csv'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], run_automations: ['POST','/v1/automations/run'], list_feed: ['GET','/v1/feed'], list_mentions: ['GET','/v1/mentions'], list_workspaces: ['GET','/v1/workspaces'], create_workspace: ['POST','/v1/workspaces'], create_connect_link: ['POST','/v1/connect-links'], list_connect_links: ['GET','/v1/connect-links'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], insights_summary: ['GET','/v1/insights/summary'] };
+          const routes = { me: ['GET','/v1/me'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], sync_threads_account: ['POST','/v1/accounts/sync-threads'], sync_youtube_channel: ['POST','/v1/accounts/sync-youtube'], sync_linkedin_account: ['POST','/v1/accounts/sync-linkedin'], linkedin_profile: ['GET','/v1/linkedin/profile'], list_linkedin_posts: ['GET','/v1/linkedin/posts'], linkedin_insights: ['GET','/v1/linkedin/insights'], youtube_channel: ['GET','/v1/youtube/channel'], list_youtube_videos: ['GET','/v1/youtube/videos'], youtube_video_status: ['GET','/v1/youtube/video-status'], youtube_insights: ['GET','/v1/youtube/insights'], youtube_comments: ['GET','/v1/youtube/comments'], reply_youtube_comment: ['POST','/v1/youtube/reply'], youtube_quota: ['GET','/v1/youtube/quota'], threads_profile: ['GET','/v1/threads/profile'], list_threads_posts: ['GET','/v1/threads/posts'], threads_insights: ['GET','/v1/threads/insights'], threads_post_insights: ['GET','/v1/threads/post-insights'], threads_replies: ['GET','/v1/threads/replies'], reply_threads: ['POST','/v1/threads/reply'], threads_mentions: ['GET','/v1/threads/mentions'], threads_quota: ['GET','/v1/threads/quota'], instagram_profile: ['GET','/v1/instagram/profile'], list_instagram_media: ['GET','/v1/instagram/media'], instagram_insights: ['GET','/v1/instagram/insights'], instagram_media_insights: ['GET','/v1/instagram/media-insights'], instagram_comments: ['GET','/v1/instagram/comments'], reply_instagram_comment: ['POST','/v1/instagram/reply'], instagram_quota: ['GET','/v1/instagram/quota'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], create_idea_column: ['POST','/v1/idea-columns'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], calendar_posts: ['GET','/v1/calendar'], import_posts_csv: ['POST','/v1/posts/import-csv'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], run_automations: ['POST','/v1/automations/run'], list_feed: ['GET','/v1/feed'], list_mentions: ['GET','/v1/mentions'], list_workspaces: ['GET','/v1/workspaces'], create_workspace: ['POST','/v1/workspaces'], create_connect_link: ['POST','/v1/connect-links'], list_connect_links: ['GET','/v1/connect-links'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], insights_summary: ['GET','/v1/insights/summary'] };
           let route = routes[name];
           if (name === 'list_workspace_members') route = ['GET', `/v1/workspaces/${args.workspace_id || 'main'}/members`];
           if (name === 'invite_workspace_member') route = ['POST', `/v1/workspaces/${args.workspace_id || 'main'}/invites`];
@@ -1277,6 +1283,54 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       return new Response(metaCallbackPage({ ok: true, platform: 'YouTube', destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': 'bk_yt_state=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax' } });
     }
 
+    if (path === '/auth/linkedin/start') {
+      const connectState = await connectAttemptState(env, request, url, 'linkedin');
+      if (connectState === 'invalid') return connectInvalidPage();
+      const liUser = connectState ? null : await currentUser(env, request).catch(() => null);
+      if (!connectState && !liUser) return new Response(null, { status: 302, headers: { location: '/login' } });
+      if (!linkedinConfigured(env)) return new Response(metaCallbackPage({ ok: false, platform: 'LinkedIn', error: { error_message: 'App LinkedIn Developer belum dikonfigurasi di BeresKonten (LINKEDIN_CLIENT_ID/LINKEDIN_CLIENT_SECRET belum terpasang). Buat app di LinkedIn Developer Portal, aktifkan Sign In with LinkedIn using OpenID Connect + Share on LinkedIn, daftarkan redirect URI https://bereskonten.pages.dev/auth/linkedin/callback, lalu pasang client id/secret sebagai secret Worker.' } }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      const redirect = 'https://' + (request.headers.get('x-forwarded-host') || url.host) + '/auth/linkedin/callback';
+      const state = connectState || crypto.randomUUID();
+      return new Response(null, { status: 302, headers: { location: linkedinAuthUrl(env, redirect, state), 'set-cookie': 'bk_li_state=' + state + '; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax' } });
+    }
+    if (path === '/auth/linkedin/callback') {
+      const connectCtx = await connectContext(env, request, url, 'linkedin');
+      if (connectCtx?.invalid) return connectInvalidPage();
+      const liFail = async (msg) => { await failConnectAttempt(env, connectCtx); return new Response(metaCallbackPage({ ok: false, platform: 'LinkedIn', error: { error_message: msg } }), { headers: { 'content-type': 'text/html; charset=utf-8' } }); };
+      const cookieState = (request.headers.get('cookie') || '').match(/bk_li_state=([^;]+)/)?.[1];
+      if (!url.searchParams.get('code')) return await liFail('LinkedIn tidak memberi kode otorisasi: ' + (url.searchParams.get('error_description') || url.searchParams.get('error') || 'dibatalkan'));
+      if (!cookieState || cookieState !== url.searchParams.get('state')) return await liFail('State OAuth tidak cocok, coba hubungkan ulang dari dashboard.');
+      if (!linkedinConfigured(env)) return await liFail('App LinkedIn Developer belum dikonfigurasi di BeresKonten.');
+      const redirect = 'https://' + (request.headers.get('x-forwarded-host') || url.host) + '/auth/linkedin/callback';
+      let data;
+      try { data = await linkedinExchangeCode(env, url.searchParams.get('code'), redirect); }
+      catch (e) { return await liFail(e.message); }
+      await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT, open_id TEXT, access_token TEXT, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT)').run();
+      try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN updated_at TEXT').run(); } catch(e) {}
+      try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch(e) {}
+      const connId = crypto.randomUUID();
+      const liUser = connectCtx ? null : await currentUser(env, request).catch(() => null);
+      await env.DB.prepare('INSERT INTO connections (id, platform, access_token, refresh_token, open_id, scope, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(connId, 'linkedin', data.access_token, data.refresh_token || '', '', data.scope || linkedinScopes(env), Date.now() + (data.expires_in || 5184000) * 1000, now(), now()).run();
+      await ensureConnectLinkSchema(env).catch(() => {});
+      await env.DB.prepare('UPDATE connections SET user_id = ?, workspace_id = ?, connect_link_id = ? WHERE id = ?')
+        .bind(connectCtx?.ownerUserId || liUser?.id || null, connectCtx?.workspaceId || null, connectCtx?.linkId || null, connId).run().catch(() => {});
+      let synced = []; let syncError = null;
+      try {
+        const out = await syncLinkedinDestinations(env, upsertDestination, { accessToken: data.access_token, connectionId: connId, scope: data.scope || linkedinScopes(env), ownerUserId: connectCtx?.ownerUserId || liUser?.id || null, workspaceId: connectCtx?.workspaceId || null });
+        synced = out.destinations;
+        if (out.profile?.sub) await env.DB.prepare('UPDATE connections SET open_id = ? WHERE id = ?').bind(String(out.profile.sub), connId).run().catch(() => {});
+      } catch (e) { syncError = e.message; }
+      if (syncError) return await liFail('Token tersimpan tapi sinkron profil LinkedIn gagal: ' + syncError);
+      const clearState = 'bk_li_state=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax';
+      if (connectCtx) {
+        await completeConnectAttempt(env, connectCtx);
+        const headers = new Headers({ 'content-type': 'text/html; charset=utf-8' });
+        headers.append('set-cookie', CONNECT_COOKIE_CLEAR);
+        headers.append('set-cookie', clearState);
+        return new Response(connectPage({ link: { platform: 'linkedin' }, done: true, destinations: synced }), { headers });
+      }
+      return new Response(metaCallbackPage({ ok: true, platform: 'LinkedIn', destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': clearState } });
+    }
     if (path === '/auth/logout') { await destroySession(env, request); const h = new Headers({ location: '/login' }); h.append('set-cookie', 'bk_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax'); h.append('set-cookie', 'bk_tiktok_conn=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax'); return new Response(null, { status: 302, headers: h }); }
       const brandAsset = brandAssetResponse(path); if (brandAsset) return brandAsset;
       if (path === '/health') return json({ ok: true, service: 'bereskonten', version: '0.1.0' });
@@ -1378,6 +1432,24 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message); }
       }
 
+      if (path === '/v1/accounts/sync-linkedin' && method === 'POST') {
+        try { const out = await syncLinkedinDestinations(env, upsertDestination, { ownerUserId: apiUserId }); return json({ data: out.destinations, organization_note: out.organization_note }); }
+        catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message); }
+      }
+      if (path.startsWith('/v1/linkedin/')) {
+        try {
+          const destId = url.searchParams.get('destination_id') || body.destination_id;
+          let destination = null;
+          try { destination = await destinationByPlatform(env, 'linkedin', destId); } catch (e) { if (destId || path !== '/v1/linkedin/profile') throw e; }
+          if (path === '/v1/linkedin/profile' && method === 'GET') {
+            const token = await linkedinToken(env, destination?.connection_id);
+            return json({ destination_id: destination?.id || null, platform: 'linkedin', profile: await linkedinProfile(env, token) });
+          }
+          if (path === '/v1/linkedin/posts' && method === 'GET') return json({ data: await linkedinPosts(env, destination, Math.min(Number(url.searchParams.get('limit')) || 25, 100)) });
+          if (path === '/v1/linkedin/insights' && method === 'GET') return json(await linkedinInsights(env, destination, url.searchParams.get('post_id')));
+          return fail(405, 'method_not_allowed', 'Method tidak didukung untuk ' + path);
+        } catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message); }
+      }
       if (path.startsWith('/v1/youtube/')) {
         try {
           const { token } = await youtubeContext(env, url.searchParams.get('destination_id') || body.destination_id || null, apiUserId);

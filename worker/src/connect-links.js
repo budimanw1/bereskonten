@@ -9,6 +9,7 @@ export const CONNECT_PLATFORMS = {
   threads: { label: 'Threads', start: '/auth/threads/start' },
   tiktok: { label: 'TikTok', start: '/auth/tiktok/start' },
   youtube: { label: 'YouTube', start: '/auth/youtube/start' },
+  linkedin: { label: 'LinkedIn', start: '/auth/linkedin/start' },
 };
 const ALIASES = { facebook: 'meta', instagram: 'meta', fb: 'meta', ig: 'meta' };
 
