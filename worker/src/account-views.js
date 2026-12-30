@@ -172,6 +172,18 @@ export function accountsView(data = {}, notice = '', connect = {}) {
           </a>`).join('')}
         </div>
         <p id="connect-note">Instagram dan Facebook memakai koneksi Meta.</p>
+        <button type="button" class="connect-row connect-link-row" id="connect-link-open"
+          aria-haspopup="dialog" aria-controls="connect-link-dialog">
+          ${icon('link')}<span><strong>Sambungkan lewat tautan</strong><small>Untuk HP/komputer lain atau klien</small></span>
+          ${icon('right')}
+        </button>
+      </div>
+    </dialog>
+    <dialog id="connect-link-dialog" aria-labelledby="connect-link-title">
+      <div class="connect-inner">
+        <div class="connect-heading"><h2 id="connect-link-title">Sambungkan lewat tautan</h2>
+          <button type="button" class="ico" id="connect-link-close" aria-label="Tutup">${icon('x')}</button>
+        </div>
         ${connectLinkBlock(connect)}
       </div>
     </dialog>`;
@@ -189,7 +201,7 @@ function connectLinkBlock(connect = {}) {
     <form method="post" action="/dashboard/accounts/connect-link/revoke" data-confirm="Cabut tautan sambung ini?">
       <input type="hidden" name="id" value="${esc(l.id)}">
       <button type="submit">Cabut</button></form></li>`).join('')}</ul>` : '';
-  return block('link', 'Sambungkan lewat tautan', `
+  return `<div class="connect-link-card">
     <p>Akunnya masuk di HP/komputer lain, atau punya klien? Buat tautan sambung dan kirim ke perangkat itu. Akun tersambung ke workspace kamu tanpa login BeresKonten di sana.</p>
     ${connect.created_url ? `<div class="lineup align-end"><label>Tautan sambung (hanya ditampilkan sekali)<input id="connect-link" value="${esc(connect.created_url)}" readonly></label>${copy('connect-link', 'Salin tautan')}</div>${feedback('connect-link')}` : ''}
     <form class="connect-link-form" method="post" action="/dashboard/accounts/connect-link"><div class="connect-link-grid">
@@ -214,7 +226,8 @@ function connectLinkBlock(connect = {}) {
       ${choices('Pemakaian', radios('usage', [['single', 'Sekali pakai'], ['reusable', 'Bisa dipakai ulang']], 'single'))}
       <div class="actions"><button class="primary" type="submit">Buat tautan sambung</button></div>
     </div></form>
-    ${rows ? `<h3>Tautan aktif</h3>${rows}` : ''}`, '', 'connect-link-card');
+    ${rows ? `<h3>Tautan aktif</h3>${rows}` : ''}
+  </div>`;
 }
 
 export function workspacesView(workspaces = [], notice = '') {

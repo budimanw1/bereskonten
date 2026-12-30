@@ -281,16 +281,16 @@ const socialStyles = `
 .social #view .connect-trigger{background:#A3164F;color:white;border:none;border-radius:8px;padding:8px 16px;min-height:var(--control);line-height:var(--line-body);font-weight:500}
 .social .connect-trigger:hover{filter:brightness(.9)}
 .social #view .empty p{color:var(--mut);font-size:var(--type-note);margin:0 0 16px}
-html:has(#connect-dialog[open]){overflow:hidden}
-#connect-dialog{position:fixed;inset:0;margin:auto;width:min(480px,calc(100% - 32px));max-height:90dvh;overflow-y:auto;overscroll-behavior:contain;border-radius:12px;color:var(--navy);background:white}
-#connect-dialog::backdrop{background:rgba(10,20,40,.56)}
+html:has(#connect-dialog[open],#connect-link-dialog[open]){overflow:hidden}
+#connect-dialog,#connect-link-dialog{position:fixed;inset:0;margin:auto;width:min(480px,calc(100% - 32px));max-height:90dvh;overflow-y:auto;overscroll-behavior:contain;border-radius:12px;color:var(--navy);background:white}
+#connect-dialog::backdrop,#connect-link-dialog::backdrop{background:rgba(10,20,40,.56)}
 .connect-inner{padding:20px 24px 24px}
 .connect-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
-.social #view #connect-title{margin:0;font-size:var(--type-section)}
-#connect-close{width:44px;min-height:44px}
-#connect-close:hover{background:#F6F7FA}
-.social #view #connect-dialog .connect-row{display:flex;width:100%;align-items:center;gap:12px;padding:12px 8px;min-height:64px;text-decoration:none;color:var(--navy);border-radius:8px;text-align:left}
-.connect-row[href]:hover,#connect-dialog .connect-row:focus-visible{background:#F6F7FA}
+.social #view #connect-title,.social #view #connect-link-title{margin:0;font-size:var(--type-section)}
+#connect-close,#connect-link-close{width:44px;min-height:44px}
+#connect-close:hover,#connect-link-close:hover{background:#F6F7FA}
+.social #view #connect-dialog .connect-row{font:inherit;background:none;border:0;cursor:pointer;display:flex;width:100%;align-items:center;gap:12px;padding:12px 8px;min-height:64px;text-decoration:none;color:var(--navy);border-radius:8px;text-align:left}
+.connect-row[href]:hover,button.connect-row:hover,#connect-dialog .connect-row:focus-visible{background:#F6F7FA}
 .connect-row>svg:first-child{width:24px;height:24px}
 .connect-row>span:first-of-type{flex:1;min-width:0;overflow-wrap:anywhere}
 .connect-row strong,.connect-row small{display:block}
@@ -305,12 +305,14 @@ html:has(#connect-dialog[open]){overflow:hidden}
 .social #view #connect-error,.social #view .quota{padding:12px;margin-bottom:12px;border-radius:8px;overflow-wrap:anywhere}
 .social #view .quota{background:#f6f7fa}
 @media(max-width:639.98px){
- #connect-dialog{inset:auto 0 0;width:100%;max-width:none;max-height:90dvh;margin:0;border-radius:16px 16px 0 0}
+ #connect-dialog,#connect-link-dialog{inset:auto 0 0;width:100%;max-width:none;max-height:90dvh;margin:0;border-radius:16px 16px 0 0}
  .connect-inner{padding:12px 16px calc(20px + env(safe-area-inset-bottom))}
  .social #view #connect-dialog .connect-row{gap:8px}
  .social #view .connect-trigger{padding-inline:12px}
 }
-.social #view .connect-link-card{margin-top:20px;padding-top:20px;border-top:1px solid var(--border);max-width:100%;box-sizing:border-box}
+.social #view .connect-link-card{max-width:100%;box-sizing:border-box}
+.social #view .connect-link-row{margin-top:12px;border-top:1px solid var(--border);border-radius:0 0 8px 8px}
+.social #view .connect-link-row>svg:first-child{color:#A3164F}
 .social #view .connect-link-card h2{display:flex;align-items:center;gap:8px}
 .social #view .connect-link-card h2 svg{width:20px;height:20px;color:#A3164F}
 .social #view .connect-link-card>p{color:var(--mut);font-size:var(--type-note);line-height:var(--line-body);max-width:72ch}
@@ -374,10 +376,16 @@ ${sidebar(undefined, active, user)}
     busy.hidden = false;
   }
   $('view').addEventListener('submit', event => {
-    if (!event.defaultPrevented) pending('Memutuskan koneksi…');
+    if (event.defaultPrevented) return;
+    const action = event.target.getAttribute('action') || '';
+    pending(action.endsWith('/connect-link') ? 'Membuat tautan sambung…' :
+      action.endsWith('/connect-link/revoke') ? 'Mencabut tautan…' : 'Memutuskan koneksi…');
   });
   const dialog = $('connect-dialog');
-  if ($('connect-link') && !dialog.open) dialog.showModal();
+  const linkDialog = $('connect-link-dialog');
+  const linkOpen = $('connect-link-open');
+  // Tautan hasil buat tampil sekali: langsung buka modal tautan, bukan modal platform.
+  if ($('connect-link') && linkDialog && !linkDialog.open) linkDialog.showModal();
   const triggers = [...document.querySelectorAll('.connect-trigger')];
   const errorBox = $('connect-error');
   let opener = triggers[0];
@@ -403,6 +411,28 @@ ${sidebar(undefined, active, user)}
   }
   triggers.forEach(button => button.addEventListener('click', () => openConnect(button)));
   $('connect-close').onclick = () => dialog.close();
+  if (linkDialog && linkOpen) {
+    linkOpen.addEventListener('click', () => {
+      if (!linkDialog.open) linkDialog.showModal();
+      $('connect-link-close').focus({preventScroll:true});
+    });
+    $('connect-link-close').onclick = () => linkDialog.close();
+    linkDialog.addEventListener('close', () => {
+      if (dialog.open) linkOpen.focus({preventScroll:true});
+    });
+    linkDialog.addEventListener('click', event => {
+      if (event.target !== linkDialog) return;
+      const box = linkDialog.getBoundingClientRect();
+      if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) linkDialog.close();
+    });
+    linkDialog.addEventListener('keydown', event => {
+      if (event.key !== 'Tab') return;
+      const stops = [...linkDialog.querySelectorAll('button,a[href],input,select,textarea')].filter(el => !el.disabled);
+      const first = stops[0], last = stops[stops.length-1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    });
+  }
   dialog.addEventListener('close', () => {
     resetConnect();
     opener.focus({preventScroll:true});
