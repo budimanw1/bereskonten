@@ -1,3 +1,5 @@
+import { inbox } from './dashboard-inbox.js';
+import { inboxStyles } from './dashboard-inbox-styles.js';
 import { calendar } from './dashboard-calendar.js';
 import { calendarStyles } from './dashboard-calendar-styles.js';
 import { queue } from './dashboard-queue.js';
@@ -48,19 +50,18 @@ function links({links,detail}) {
     card('Daftar tautan',links.data.length?table(['Tautan','Tujuan','Klik','Rincian'],links.data.map(l=>[action(l.short_url,esc(l.short_url)),esc(l.url),Number(l.clicks||0),action('?workspace_id='+encodeURIComponent(ws)+'&link='+encodeURIComponent(l.id),'Statistik')])):empty('Belum ada tautan.'));
 }
 
-function inbox({rules}) {
-  const ws = rules.workspace_id;
-  return card('Automasi komentar',empty('Kirim pesan otomatis saat komentar memuat kata kunci.')+
-    form('create',`<label>Platform<select name="platform"><option value="instagram">Instagram</option><option value="facebook">Facebook</option></select></label>${field('keyword','Kata kunci')}<label>Pesan balasan<textarea required name="reply" rows="2"></textarea></label>`,'Aktifkan',ws))+
-    card('Daftar automasi',rules.data.length?table(['Platform','Kata kunci','Balasan','Status','Aksi'],rules.data.map(a=>[esc(a.platform),esc(a.keyword),esc(a.reply),a.enabled?'Aktif':'Nonaktif',form('toggle',hidden('enabled',a.enabled?'0':'1'),a.enabled?'Nonaktifkan':'Aktifkan',ws,a.id)])):empty('Belum ada automasi.'));
-}
-
 const panels = {overview,compose,queue,ideas,calendar,links,inbox,
   stats: ({activity}) => card('Post dibuat dalam 30 hari terakhir',series(activity,'count','Post'))};
 
 export function dashboardHomeHtml(model) {
   const {user,error,ok} = model;
   const page = panels[model.page] ? model.page : 'overview';
+  if (page === 'inbox') {
+    return shellPage({
+      title: titles.inbox, active: 'main-inbox', user, scheduled: model.counts?.scheduled,
+      pageStyles: inboxStyles, body: inbox(model, time)
+    });
+  }
   if (page === 'calendar') {
     return shellPage({
       title: titles.calendar, active: 'main-calendar', user, scheduled: model.counts?.scheduled,
