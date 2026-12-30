@@ -1,3 +1,5 @@
+import { overview } from './dashboard-overview.js';
+import { overviewStyles } from './dashboard-overview-styles.js';
 import { shellPage } from './shell.js';
 import { escapeUI as esc } from './ui-system.js';
 import { pageStyles } from './dashboard-page-styles.js';
@@ -12,22 +14,6 @@ const field = (name,label,type='text',attrs='required') => `<label>${label}<inpu
 const form = (key,body,label,ws,id) => `<form method="post" class="db-row">${hidden('action',key)}${hidden('workspace_id',ws)}${hidden('id',id)}${body}<button>${label}</button></form>`;
 const time = value => value ? new Date(value).toLocaleString('id-ID',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Jakarta'}) : '—';
 const table = (heads,rows) => `<div class="db-scroll" tabindex="0" role="region" aria-label="Tabel ${heads[0]}"><table><thead><tr>${heads.map(h=>`<th scope="col">${h}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(v=>`<td>${v}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
-
-function overview({user,counts,destinations,posts=[],activity=[]}) {
-  const dev = user?.mode === 'developer';
-  const recent = posts.slice(0,5).map(p=>`<article><small>${time(p.scheduled_at||p.published_at||p.created_at)} · ${esc(statuses[p.status]||p.status)}</small><p>${esc(p.text||'—')}</p></article>`).join('') || empty('Belum ada aktivitas.');
-  const accounts = destinations.slice(0,6).map(d=>`<article><p><b>${esc(d.name||d.username||d.id)}</b></p><small>${esc(d.platform)}${d.username?' · '+esc(d.username):''}</small></article>`).join('') || empty('Belum ada akun tersambung.');
-  if (dev) return `<div class="db-two">
-    ${card('Kunci API',`<strong>${counts.apiKeys}</strong><p class="db-muted">Kunci API milikmu</p>${action('/dashboard/api-key','Kelola kunci API')}`)}
-    ${card('MCP Server',`<p>Hubungkan asisten AI untuk mengelola konten dari percakapan.</p><div class="db-row">${action('/dashboard/mcp','Hubungkan AI')}${action('/docs/mcp','Panduan MCP')}</div>`)}
-    ${card('Integrasi',`<p>${destinations.length} akun sosial terhubung</p><div class="db-row">${action('/dashboard/accounts','Kelola akun sosial')}${action('/docs/api','Dokumentasi API')}${action('/docs/api/webhook','Panduan webhook')}</div>`)}
-    ${card('Status publikasi',`<p>${counts.scheduled} terjadwal · ${counts.published} tayang · ${counts.failed} gagal</p>${action('/dashboard/queue','Lihat antrean')}`)}
-    </div>${card('Aktivitas konten terbaru',recent)}`;
-  return `<div class="db-grid db-stats">${['scheduled','published','draft','failed'].map(k=>card(statuses[k],`<strong>${counts[k]}</strong>`)).join('')}</div>
-    <div class="db-two">${card('Ringkasan konten',`<p>${counts.total} post · ${destinations.length} akun sosial</p><div class="db-row">${action('/dashboard/compose','Buat post')}${action('/dashboard/calendar','Kalender')}${action('/dashboard/queue','Lihat antrean')}</div>`)}
-    ${card('Post dibuat dalam 30 hari terakhir',activity.length?series(activity,'count','Post'):empty('Belum ada data performa.'))}</div>
-    <div class="db-two">${card('Jadwal & aktivitas terakhir',recent)}${card('Akun sosial',accounts+action('/dashboard/accounts','Kelola akun sosial'))}</div>`;
-}
 
 function compose({destinations}) {
   if (!destinations.length) return card('Akun tujuan',empty('Hubungkan akun sosial untuk mulai menjadwalkan konten.')+action('/dashboard/accounts','Hubungkan akun'));
@@ -97,6 +83,16 @@ const panels = {overview,compose,queue,ideas,calendar,links,inbox,
 export function dashboardHomeHtml(model) {
   const {user,error,ok} = model;
   const page = panels[model.page] ? model.page : 'overview';
+  if (page === 'overview') {
+    const message = error ? `<p role="alert">${esc(error)}</p>` :
+      ok ? '<p role="status">Konten terjadwal.</p>' : '';
+    return shellPage({
+      scheduled: model.counts?.scheduled,
+      title: user?.mode === 'developer' ? 'Dasbor developer' : titles.overview,
+      active: 'main-overview', user, pageStyles: overviewStyles,
+      body: `<div class="bk-ui bk-stack bk-overview">${message}${error ? '' : overview(model, statuses, time)}</div>`
+    });
+  }
   const notice = error ? `<p role="alert">${esc(error)}</p>${action('/dashboard/'+page,'Kembali')}` :
     ok && page !== 'calendar' ? `<p role="status">${page==='overview'?'Konten terjadwal.':'Perubahan tersimpan.'}</p>` : '';
   return shellPage({scheduled:model.counts?.scheduled,title:page==='overview' && user?.mode==='developer'?'Dasbor developer':titles[page],active:'main-'+page,user,pageStyles,
