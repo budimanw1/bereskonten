@@ -17,15 +17,15 @@ function overview({user,counts,destinations,posts=[],activity=[]}) {
   const dev = user?.mode === 'developer';
   const recent = posts.slice(0,5).map(p=>`<article><small>${time(p.scheduled_at||p.published_at||p.created_at)} · ${esc(statuses[p.status]||p.status)}</small><p>${esc(p.text||'—')}</p></article>`).join('') || empty('Belum ada aktivitas.');
   const accounts = destinations.slice(0,6).map(d=>`<article><p><b>${esc(d.name||d.username||d.id)}</b></p><small>${esc(d.platform)}${d.username?' · '+esc(d.username):''}</small></article>`).join('') || empty('Belum ada akun tersambung.');
-  if (dev) return `<div class="db-grid db-stats">
-    ${card('Kunci API',`<strong>${counts.apiKeys||0}</strong><p class="db-muted">Kunci aktif milikmu</p>${action('/dashboard/api-key','Kelola kunci')}`)}
-    ${card('MCP',`<strong>98</strong><p class="db-muted">Tools untuk asisten AI</p>${action('/dashboard/mcp','Hubungkan AI')}`)}
-    ${card('Webhook',`<p class="db-muted">Endpoint dan automasi integrasi</p>${action('/dashboard/integrations','Atur webhook')}`)}
-    ${card('Kuota akun',`<strong>${destinations.length}</strong><p class="db-muted">Akun sosial tersambung</p>${action('/dashboard/stats','Lihat statistik')}`)}
-    </div><div class="db-two">${card('Log aktivitas terakhir',recent+action('/dashboard/queue','Buka log antrean'))}${card('Akses cepat developer',`<div class="db-row">${action('/docs/api','Dokumentasi API')}${action('/docs/mcp','Dokumentasi MCP')}${action('/dashboard/settings','Ganti mode')}</div>`)}</div>`;
+  if (dev) return `<div class="db-two">
+    ${card('Kunci API',`<strong>${counts.apiKeys}</strong><p class="db-muted">Kunci API milikmu</p>${action('/dashboard/api-key','Kelola kunci API')}`)}
+    ${card('MCP Server',`<p>Hubungkan asisten AI untuk mengelola konten dari percakapan.</p><div class="db-row">${action('/dashboard/mcp','Hubungkan AI')}${action('/docs/mcp','Panduan MCP')}</div>`)}
+    ${card('Integrasi',`<p>${destinations.length} akun sosial terhubung</p><div class="db-row">${action('/dashboard/accounts','Kelola akun sosial')}${action('/docs/api','Dokumentasi API')}${action('/docs/api/webhook','Panduan webhook')}</div>`)}
+    ${card('Status publikasi',`<p>${counts.scheduled} terjadwal · ${counts.published} tayang · ${counts.failed} gagal</p>${action('/dashboard/queue','Lihat antrean')}`)}
+    </div>${card('Aktivitas konten terbaru',recent)}`;
   return `<div class="db-grid db-stats">${['scheduled','published','draft','failed'].map(k=>card(statuses[k],`<strong>${counts[k]}</strong>`)).join('')}</div>
     <div class="db-two">${card('Ringkasan konten',`<p>${counts.total} post · ${destinations.length} akun sosial</p><div class="db-row">${action('/dashboard/compose','Buat post')}${action('/dashboard/calendar','Kalender')}${action('/dashboard/queue','Lihat antrean')}</div>`)}
-    ${card('Performa 30 hari',activity.length?series(activity.slice(-14),'count','Post'):empty('Belum ada data performa.'))}</div>
+    ${card('Post dibuat dalam 30 hari terakhir',activity.length?series(activity,'count','Post'):empty('Belum ada data performa.'))}</div>
     <div class="db-two">${card('Jadwal & aktivitas terakhir',recent)}${card('Akun sosial',accounts+action('/dashboard/accounts','Kelola akun sosial'))}</div>`;
 }
 
@@ -99,6 +99,6 @@ export function dashboardHomeHtml(model) {
   const page = panels[model.page] ? model.page : 'overview';
   const notice = error ? `<p role="alert">${esc(error)}</p>${action('/dashboard/'+page,'Kembali')}` :
     ok && page !== 'calendar' ? `<p role="status">${page==='overview'?'Konten terjadwal.':'Perubahan tersimpan.'}</p>` : '';
-  return shellPage({title:titles[page],active:'main-'+page,user,pageStyles,
+  return shellPage({scheduled:model.counts?.scheduled,title:page==='overview' && user?.mode==='developer'?'Dasbor developer':titles[page],active:'main-'+page,user,pageStyles,
     body:`<div class="db">${notice}${error?'':panels[page](model)}</div>`});
 }
