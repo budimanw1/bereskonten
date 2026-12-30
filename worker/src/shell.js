@@ -28,14 +28,17 @@ function nav(href, glyph, text, current = false) {
   return `<a class="nav${current ? ' on' : ''}" href="${href}"${current ? ' aria-current="page"' : ''} title="${text}" aria-label="${text}">${icon(glyph)}<span>${text}</span></a>`;
 }
 
-function settingsMenu(active, user) {
-  const social = active === 'accounts';
-  const groups = social ? [
+const enterpriseSections = [
     ['Akun saya', [['settings','user','Profil dan preferensi'],['billing','card','Langganan'],['affiliate','gift','Afiliasi']]],
     ['Workspace', [['accounts','link','Akun sosial'],['workspaces','dash','Daftar workspace'],['members','members','Anggota']]],
     ['Integrasi', [['mcp','spark','Hubungkan AI'],['api-key','key','Kunci API']]],
-  ] : sections;
-  return `${social ? nav('/dashboard/workspaces','coffee','Workspace') : ''}
+  ];
+const enterprisePages = new Set(enterpriseSections.flatMap(([, items]) => items.map(([key]) => key)));
+
+function settingsMenu(active, user) {
+  const enterprise = enterprisePages.has(active);
+  const groups = enterprise ? enterpriseSections : sections;
+  return `${enterprise ? nav('/dashboard/workspaces','coffee','Workspace') : ''}
     <a href="/dashboard" class="nav back-dashboard" aria-label="Kembali ke dashboard" title="Kembali ke dashboard">
       ${icon('left')}<span>Kembali ke dashboard</span>
     </a>
@@ -46,7 +49,7 @@ function settingsMenu(active, user) {
           ${items.map(([key, glyph, text]) => nav('/dashboard/' + key, glyph, text, key === active)).join('')}
         </div>`).join('')}
       </nav>
-      <div class="foot">${social ? nav('/docs','idea','Panduan') + nav('/dashboard/settings','user',esc(user?.name || user?.email || 'Profil')) : ''}
+      <div class="foot">${enterprise ? nav('/docs','idea','Panduan') + nav('/dashboard/settings','user',esc(user?.name || user?.email || 'Profil')) : ''}
         ${nav('/auth/logout', 'logout', 'Keluar')}</div>
     </div>`;
 }
@@ -225,24 +228,35 @@ export const shellClient = String.raw`
   if (current) current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 `;
 
-const socialStyles = `body.social{--navy:#14213D;--mut:#4A5568;--border:#E2E6ED;--bk-action:#A3164F;--bk-field:8px;color:var(--navy);background:#F6F7FA}
-.social :is(a,button):not(.skip){min-height:44px}
-.social :focus-visible{outline:3px solid #245bcc!important;outline-offset:2px!important}
-.social #side :focus-visible{outline-color:white!important;outline-offset:-3px!important}
-.social #side *{border:0;box-shadow:none}
-.social #side .nav{align-items:center;gap:8px;padding:8px;line-height:1.4;margin:0}
-.social #side .nav.on,.social #side .nav:hover{background:#304361;color:white;box-shadow:none}
-.social #side .nav.on svg,.social #side .brand span{color:white}
-.social #side .settings-nav .group{margin:16px 8px 4px;color:#bdc9db}
-.social #side .brand{height:72px;min-height:72px}
-.social #side .back-dashboard{background:#233454;margin:4px 0}
-.social #side .foot{padding:0;margin-top:24px}
-.social #side .nav span{overflow-wrap:anywhere}
-.social #view{max-width:1344px;padding:40px 32px;margin:auto;box-sizing:border-box}
-.social .social-title,.social .plan,.social .network-label{display:flex;align-items:center;gap:12px}
-.social #toggle{display:none}
+const settingsFrameStyles = `
+body.settings-frame{--navy:#14213D;--mut:#4A5568;--border:#E2E6ED;--bk-action:#A3164F;--bk-field:8px;color:var(--navy);background:#F6F7FA}
+.settings-frame :is(a,button):not(.skip){min-height:44px}
+.settings-frame :focus-visible{outline:3px solid #245bcc!important;outline-offset:2px!important}
+.settings-frame #side :focus-visible{outline-color:white!important;outline-offset:-3px!important}
+.settings-frame #side *{border:0;box-shadow:none}
+.settings-frame #side .nav{align-items:center;gap:8px;padding:8px;line-height:1.4;margin:0}
+.settings-frame #side .nav.on,.settings-frame #side .nav:hover{background:#304361;color:white;box-shadow:none}
+.settings-frame #side .nav.on svg,.settings-frame #side .brand span{color:white}
+.settings-frame #side .settings-nav .group{margin:16px 8px 4px;color:#bdc9db}
+.settings-frame #side .brand{height:72px;min-height:72px}
+.settings-frame #side .back-dashboard{background:#233454;margin:4px 0}
+.settings-frame #side .foot{padding:0;margin-top:24px}
+.settings-frame #side .nav span{overflow-wrap:anywhere}
+.settings-frame #view{max-width:1344px;padding:40px 32px;margin:auto;box-sizing:border-box}
+.settings-frame .settings-title,.settings-frame .plan,.settings-frame .network-label{display:flex;align-items:center;gap:12px}
+.settings-frame #toggle{display:none}
+.settings-frame #view h1{font-size:var(--type-page)}
+.settings-frame .settings-title{flex-wrap:wrap}
+.settings-frame .settings-title .connect-trigger{margin-left:auto}
+@media(max-width:1050px){.settings-frame #view{padding:24px 32px}}
+@media(max-width:639.98px){.settings-frame #view{padding:24px 16px}}
+@media(max-width:1050px){.settings-frame #side #nav-close{min-width:44px;top:14px;right:4px}}
+@media(max-width:1050px){.settings-frame #side .brand{font-size:var(--type-section);padding:0 4px;gap:4px}}
+@media(max-width:1050px){.settings-frame #toggle{display:inline-flex;width:44px;background:white;border:1px solid var(--border);border-radius:8px;color:var(--navy)}}
+.settings-frame #view .settings-title h1{margin:0;color:inherit;letter-spacing:normal}
+`;
+const socialStyles = `
 .social #view h1,.social #view h2,.social #view h3,.social #view p{margin:0;color:inherit;letter-spacing:normal}
-.social #view h1{font-size:var(--type-page)}
 .social #view h2{font-size:var(--type-section);margin-bottom:16px}
 .social #view h3{font-size:var(--type-section)}
 .social #view .plan{flex-wrap:wrap;gap:0 16px;color:var(--mut);font-size:var(--type-note)}
@@ -264,8 +278,6 @@ const socialStyles = `body.social{--navy:#14213D;--mut:#4A5568;--border:#E2E6ED;
 .social #view td button:hover{text-decoration:underline;background:#F6F7FA}
 .social .state{display:inline-block;font-size:var(--type-badge);font-weight:600;padding:4px 8px;color:#814408;background:#fff2da;border-radius:6px}
 .social .state.active{color:#14643d;background:#e5f6ed}
-.social .social-title{flex-wrap:wrap}
-.social .social-title .connect-trigger{margin-left:auto}
 .social #view .connect-trigger{background:#A3164F;color:white;border:none;border-radius:8px;padding:8px 16px;min-height:var(--control);line-height:var(--line-body);font-weight:500}
 .social .connect-trigger:hover{filter:brightness(.9)}
 .social #view .empty p{color:var(--mut);font-size:var(--type-note);margin:0 0 16px}
@@ -292,9 +304,7 @@ html:has(#connect-dialog[open]){overflow:hidden}
 .social #view #connect-note{margin-top:16px;font-size:var(--type-note);line-height:var(--line-body);color:var(--mut)}
 .social #view #connect-error,.social #view .quota{padding:12px;margin-bottom:12px;border-radius:8px;overflow-wrap:anywhere}
 .social #view .quota{background:#f6f7fa}
-@media(max-width:1050px){.social #view{padding:24px 32px}}
 @media(max-width:639.98px){
- .social #view{padding:24px 16px}
  #connect-dialog{inset:auto 0 0;width:100%;max-width:none;max-height:90dvh;margin:0;border-radius:16px 16px 0 0}
  .connect-inner{padding:12px 16px calc(20px + env(safe-area-inset-bottom))}
  .social #view #connect-dialog .connect-row{gap:8px}
@@ -305,28 +315,27 @@ html:has(#connect-dialog[open]){overflow:hidden}
 .social #view [role=alert]{background:#fff3ed;color:#873510}
 .social #view #social-busy{background:white;color:var(--mut)}
 @media(max-width:1050px){
- .social #side #nav-close{min-width:44px;top:14px;right:4px}
- .social #side .brand{font-size:var(--type-section);padding:0 4px;gap:4px}
- .social #toggle{display:inline-flex;width:44px;background:white;border:1px solid var(--border);border-radius:8px;color:var(--navy)}
 
  .social #view .plan{margin-top:8px}
 }
-@media(max-width:420px){.social #view .plan span{width:100%}.social #view .plan{row-gap:4px}}`;
+@media(max-width:420px){.social #view .plan span{width:100%}.social #view .plan{row-gap:4px}}
+`;
 
 export function shellPage({ title, active, user, body }) {
   const social = active === 'accounts';
+  const enterprise = enterprisePages.has(active);
   const category = sections.find(([, items]) => items.some(([key]) => key === active))?.[0] || 'Other apps';
   return `<!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · BeresKonten</title><link rel="icon" href="/favicon.ico">
-<style>${shellBase}\n${accountStyles}${social ? socialStyles : ''}${dashboardType}</style></head>
-<body class="account-page${social ? ' social' : ''}">
-${social ? `<a class="skip" href="#konten">Lewati ke konten utama</a>
+<style>${shellBase}\n${accountStyles}${enterprise ? settingsFrameStyles : ''}${social ? socialStyles : ''}${dashboardType}</style></head>
+<body class="account-page${enterprise ? ' settings-frame' : ''}${social ? ' social' : ''}">
+${enterprise ? `<a class="skip" href="#konten">Lewati ke konten utama</a>
 <button id="shade" aria-label="Tutup navigasi" hidden></button>
 ${sidebar(undefined, active, user)}
 <main id="konten" tabindex="-1"><div id="view">
-  <div class="social-title"><button type="button" id="toggle" aria-controls="side" aria-label="Buka navigasi">${icon('panel')}</button><h1>${esc(title)}</h1>${connectButton}</div>
-  ${body}` : `${appFrame({ user, active })}
+  <div class="settings-title"><button type="button" id="toggle" aria-controls="side" aria-label="Buka navigasi">${icon('panel')}</button><h1>${active === 'settings' ? 'Profil dan preferensi' : esc(title)}</h1>${social ? connectButton : ''}</div>
+  ${social ? body : '<div class="account-content">' + body + '</div>'}` : `${appFrame({ user, active })}
 <div id="view">
   <div class="heading"><p class="crumb"><a href="/dashboard/settings">Pengaturan</a> / ${esc(category)}</p><h1>${active === 'settings' ? 'Profil dan preferensi' : esc(title)}</h1></div>
   <div class="account-content">${body}</div>

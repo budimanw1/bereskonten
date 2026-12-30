@@ -66,6 +66,53 @@ export const accountStyles = `
  .account-content .lineup label,.account-content .choices label{flex-basis:100%}
  .account-content .lineup button,.account-content .primary{width:100%}
 }
+
+/* Settings content uses the same type scale, surfaces and spacing as Accounts. */
+.settings-frame .account-content{
+  --bk-page:#F6F7FA;--bk-line:#E2E6ED;--bk-muted:#4A5568;
+  --bk-ink:#14213D;--bk-navy:#14213D;--bk-radius:8px;--bk-shadow:none;
+  margin-top:var(--section-space);color:var(--navy);
+  font:400 var(--type-body)/var(--line-body) var(--bk-font);
+}
+.settings-frame .account-content :is(.block,.subtle,.key,.choice,button,input,select,textarea,.primary){border-radius:8px;box-shadow:none}
+.settings-frame .account-content .block{background:white;padding:var(--card-pad);min-width:0}
+.settings-frame .account-content .block:not(.danger){border:1px solid var(--border)}
+.settings-frame .account-content :is(h2,h3){margin:0;gap:8px;letter-spacing:normal;color:var(--navy)}
+.settings-frame .account-content .danger h2{color:var(--bk-danger)}
+.settings-frame .account-content h2 svg{background:transparent;padding:0;width:var(--menu-icon);height:var(--menu-icon);border-radius:0;color:inherit}
+.settings-frame .account-content :is(p,li,ol,ul){margin:0;line-height:var(--line-body);overflow-wrap:anywhere}
+.settings-frame .account-content :is(p,small,time,.workspace-name span,.account-list span:not(.with)){font-size:var(--type-note);font-weight:400;color:var(--mut);line-height:var(--line-body)}
+.settings-frame .account-content .block>*+*{margin-top:16px}
+.settings-frame .account-content :is(h2,h3)+p{margin-top:8px}
+.settings-frame .account-content .preview-msg{color:#754103}
+.settings-frame .account-content .notice{color:var(--bk-success)}
+.settings-frame .account-content .subtle{padding:16px;border:1px solid var(--border)}
+.settings-frame .account-content :is(form,.options-stack,.sets,.plans){gap:16px}
+.settings-frame .account-content .split{gap:var(--section-space)}
+.settings-frame .account-content :is(label,legend){font-size:var(--type-body);font-weight:500;line-height:var(--line-body);gap:8px}
+.settings-frame .account-content legend{margin-bottom:8px}
+.settings-frame .account-content :is(input,select,textarea){font-family:inherit;color:var(--navy)}
+.settings-frame .account-content :is(input:not([type=checkbox],[type=radio]),select,textarea){padding-block:8px;border-radius:6px}
+.settings-frame .account-content label.choice{padding:8px 12px;background:white;min-height:var(--control)}
+.settings-frame .account-content label.choice:has(input:checked){background:var(--bk-tint);border-color:var(--bk-action)}
+.settings-frame .account-content .account-list li{padding:12px 0;gap:12px}
+.settings-frame .account-content .account-list li:last-child{padding-bottom:0}
+.settings-frame .account-content :is(strong,legend){font-weight:600}
+.settings-frame .account-content :is(.row,.lineup,.actions,.with){flex-wrap:wrap;min-width:0;gap:12px}
+.settings-frame .account-content .tabs{gap:4px 20px;border-bottom:1px solid var(--border);padding-bottom:8px}
+.settings-frame .account-content :is(a:not(.primary),summary){color:var(--bk-action);text-underline-offset:3px;font-weight:500;overflow-wrap:anywhere}
+.settings-frame .account-content :is(.tabs a,.lineup a,.options-stack a,.row a){display:inline-flex;align-items:center;min-height:var(--control);max-width:100%}
+.settings-frame .account-content :is(button,.primary){padding:8px 16px;max-width:100%;font-family:inherit;white-space:normal}
+.settings-frame .account-content .primary:not(:disabled){background:var(--bk-action);color:white;text-decoration:none}
+.settings-frame .account-content .primary:not(:disabled):hover{background:var(--bk-hover)}
+.settings-frame .account-content .key{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--border);padding:16px}
+.settings-frame .account-content :is(pre,code){min-width:0;max-width:100%;overflow-wrap:anywhere}
+.settings-frame .account-content pre{overflow:auto}
+@media(max-width:639.98px){
+  .settings-frame .account-content .tabs{gap:4px 16px}
+  .settings-frame .account-content .account-list form{width:100%}
+  .settings-frame .account-content .lineup>*{max-width:100%}
+}
 `;
 
 export const accountClient = String.raw`
