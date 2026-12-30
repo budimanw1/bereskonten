@@ -64,7 +64,7 @@ function accountStatus(dest, conn) {
 // dari sebelum pengikatan user) tetap ditampilkan dengan legacy:true agar
 // akun yang sudah tersambung tidak hilang dari halaman; destination milik
 // user/workspace lain tidak pernah tampil.
-export async function listAccounts(env, user, { platform } = {}) {
+export async function listAccounts(env, user, { platform, page, limit, search, status } = {}) {
   await ensureAccountSchema(env);
   const userId = typeof user === 'string' ? user : user?.id;
   const workspaces = userId ? await accessibleWorkspaces(env, { id: userId }).catch(() => []) : [];
@@ -102,20 +102,45 @@ export async function listAccounts(env, user, { platform } = {}) {
       ...accountStatus(d, conn),
     };
   });
-  if (platform) accounts = accounts.filter((a) => a.platform === platform);
+  // Ringkasan paket selalu dari seluruh akun, bukan hasil filter/halaman.
   const plan = await planForUser(env, userId);
   const active = accounts.filter((a) => a.status === 'active').length;
+  const summary = {
+    active_accounts: active,
+    total_accounts: accounts.length,
+    account_limit: plan.account_limit,
+    plan: plan.plan,
+    plan_label: plan.plan_label,
+    trial_active: plan.trial_active,
+    limit_reached: active >= plan.account_limit,
+  };
+
+  const platformFilter = String(platform || '').trim().toLowerCase();
+  if (platformFilter) {
+    accounts = accounts.filter((a) => String(a.platform || '').toLowerCase() === platformFilter);
+  }
+  const statusFilter = String(status || '').trim().toLowerCase()
+    .replace('aktif', 'active').replace('perlu_hubung_ulang', 'needs_reauth');
+  if (statusFilter) accounts = accounts.filter((a) => a.status === statusFilter);
+  const needle = String(search || '').trim().toLowerCase().replace(/^@/, '');
+  if (needle) {
+    accounts = accounts.filter((a) =>
+      String(a.name || '').toLowerCase().includes(needle) ||
+      String(a.username || '').toLowerCase().replace(/^@/, '').includes(needle));
+  }
+
+  const pageNum = Math.max(1, Math.floor(Number(page)) || 1);
+  const limitNum = Math.min(100, Math.max(1, Math.floor(Number(limit)) || 20));
+  const total = accounts.length;
+  const totalPages = Math.max(1, Math.ceil(total / limitNum));
+  const start = (pageNum - 1) * limitNum;
   return {
-    data: accounts,
-    summary: {
-      active_accounts: active,
-      total_accounts: accounts.length,
-      account_limit: plan.account_limit,
-      plan: plan.plan,
-      plan_label: plan.plan_label,
-      trial_active: plan.trial_active,
-      limit_reached: active >= plan.account_limit,
-    },
+    data: accounts.slice(start, start + limitNum),
+    total,
+    page: pageNum,
+    limit: limitNum,
+    total_pages: totalPages,
+    summary,
   };
 }
 

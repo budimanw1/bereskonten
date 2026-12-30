@@ -875,7 +875,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         const rpc = await request.json().catch(() => ({}));
         const tools = [
           { name: 'me', description: 'Info akun BeresKonten', inputSchema: { type: 'object', properties: {} } },
-          { name: 'list_accounts', description: 'Daftar koneksi akun sosial, saring dengan platform', inputSchema: { type: 'object', properties: { platform: { type: 'string' } } } },
+          { name: 'list_accounts', description: 'Daftar akun sosial terhubung dengan pagination dan filter platform, pencarian nama/username, dan status (active/needs_reauth)', inputSchema: { type: 'object', properties: { platform: { type: 'string' }, page: { type: 'number' }, limit: { type: 'number' }, search: { type: 'string' }, status: { type: 'string', enum: ['active', 'needs_reauth'] } } } },
           { name: 'sync_meta_accounts', description: 'Sinkronkan Fanspage dan Instagram dari koneksi Meta jadi tujuan posting', inputSchema: { type: 'object', properties: {} } },
           { name: 'list_destinations', description: 'Daftar tujuan posting, saring dengan platform (threads/instagram/facebook/tiktok)', inputSchema: { type: 'object', properties: { platform: { type: 'string' } } } },
           { name: 'list_posts', description: 'Daftar post', inputSchema: { type: 'object', properties: {} } },
@@ -1028,7 +1028,13 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         }
       }
       if (path === '/dashboard/accounts') {
-        const data = await listAccounts(env, request.__bkUser).catch(() => ({ data: [], summary: {} }));
+        const data = await listAccounts(env, request.__bkUser, {
+          platform: url.searchParams.get('platform') || undefined,
+          page: url.searchParams.get('page') || undefined,
+          limit: url.searchParams.get('limit') || undefined,
+          search: url.searchParams.get('search') || undefined,
+          status: url.searchParams.get('status') || undefined,
+        }).catch(() => ({ data: [], total: 0, page: 1, limit: 20, total_pages: 1, summary: {} }));
         const notice = url.searchParams.get('ok') ? 'Akun berhasil diputuskan.' : (url.searchParams.get('error') || '');
         return new Response(shellPage({ title: 'Akun sosial', active: 'accounts', user: request.__bkUser, body: accountsView(data, notice) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
       }
@@ -1272,7 +1278,13 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       if (path === '/v1/me' && method === 'GET') return json({ name: 'BeresKonten', timezone: 'Asia/Jakarta', platforms: PLATFORMS });
 
       if (path === '/v1/accounts' && method === 'GET') {
-        return json(await listAccounts(env, apiUserId, { platform: url.searchParams.get('platform') || undefined }));
+        return json(await listAccounts(env, apiUserId, {
+          platform: url.searchParams.get('platform') || undefined,
+          page: url.searchParams.get('page') || undefined,
+          limit: url.searchParams.get('limit') || undefined,
+          search: url.searchParams.get('search') || undefined,
+          status: url.searchParams.get('status') || undefined,
+        }));
       }
 
       if (path === '/v1/accounts/sync-threads' && method === 'POST') {
