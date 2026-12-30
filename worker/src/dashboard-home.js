@@ -1,3 +1,5 @@
+import { calendar } from './dashboard-calendar.js';
+import { calendarStyles } from './dashboard-calendar-styles.js';
 import { queue } from './dashboard-queue.js';
 import { queueStyles } from './dashboard-queue-styles.js';
 import { overview } from './dashboard-overview.js';
@@ -53,30 +55,18 @@ function inbox({rules}) {
     card('Daftar automasi',rules.data.length?table(['Platform','Kata kunci','Balasan','Status','Aksi'],rules.data.map(a=>[esc(a.platform),esc(a.keyword),esc(a.reply),a.enabled?'Aktif':'Nonaktif',form('toggle',hidden('enabled',a.enabled?'0':'1'),a.enabled?'Nonaktifkan':'Aktifkan',ws,a.id)])):empty('Belum ada automasi.'));
 }
 
-function calendar({month,calendar,destinations,report}) {
-  const first = new Date(month+'-01T00:00:00Z');
-  const offset = n => new Date(Date.UTC(first.getUTCFullYear(),first.getUTCMonth()+n,1)).toISOString().slice(0,7);
-  const length = new Date(Date.parse(offset(1)+'-01')-86400000).getUTCDate();
-  const title = first.toLocaleDateString('id-ID',{month:'long',year:'numeric',timeZone:'UTC'});
-  const cells = Array.from({length},(_,i)=>{
-    const day = month+'-'+String(i+1).padStart(2,'0');
-    const events = calendar.days[day] || [];
-    return `<div class="db-day" ${i===0?'style="grid-column-start:'+((first.getUTCDay()+6)%7+1)+'"':''}><b>${i+1}</b>${events.map(e=>`<article><small>${time(e.scheduled_at||e.created_at)} · ${esc(statuses[e.status]||e.status)}</small><p>${esc(e.text)}</p></article>`).join('')}</div>`;
-  }).join('');
-  return card(title,`<div class="db-row">${action('?month='+offset(-1),'Bulan lalu')}${action('?month='+offset(1),'Bulan depan')}<span>${calendar.total} post · WIB</span></div>
-    <div class="db-scroll" tabindex="0" role="region" aria-label="Kalender bulanan"><div class="db-month">${['Sen','Sel','Rab','Kam','Jum','Sab','Min'].map(d=>'<b>'+d+'</b>').join('')}${cells}</div></div>`)+
-    card('Impor CSV',`${report?`<p role="status">${report.created} berhasil, ${report.failed} gagal. ${report.rows?'Periksa baris '+esc(report.rows):''}</p>`:''}
-    <p>Header CSV <code>text,scheduled_at,destination_ids,media_url</code>. URL media opsional. Pisahkan ID tujuan dengan titik koma.</p>
-    <details><summary>ID akun tujuan</summary>${destinations.map(d=>`<p>${esc(d.name||d.username)} · ${esc(d.platform)} · <code>${esc(d.id)}</code></p>`).join('')||empty('Belum ada akun.')}</details>
-    <form class="db-row" method="post" enctype="multipart/form-data">${hidden('action','import')}${field('csv','Berkas CSV','file','accept=".csv,text/csv" required')}<button>Impor jadwal</button></form>`);
-}
-
 const panels = {overview,compose,queue,ideas,calendar,links,inbox,
   stats: ({activity}) => card('Post dibuat dalam 30 hari terakhir',series(activity,'count','Post'))};
 
 export function dashboardHomeHtml(model) {
   const {user,error,ok} = model;
   const page = panels[model.page] ? model.page : 'overview';
+  if (page === 'calendar') {
+    return shellPage({
+      title: titles.calendar, active: 'main-calendar', user, scheduled: model.counts?.scheduled,
+      pageStyles: calendarStyles, body: calendar(model, statuses)
+    });
+  }
   if (page === 'queue') {
     return shellPage({
       title: titles.queue, active: 'main-queue', user, scheduled: model.counts?.scheduled,
