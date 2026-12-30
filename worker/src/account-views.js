@@ -117,7 +117,7 @@ function socialMark(key) {
 
 export const connectButton = '<button type="button" class="primary connect-trigger" aria-haspopup="dialog" aria-controls="connect-dialog">+ Hubungkan akun</button>';
 
-export function accountsView(data = {}, notice = '') {
+export function accountsView(data = {}, notice = '', connect = {}) {
   const platforms = [
     ['instagram', 'Instagram', 'Business atau Creator', 'meta'],
     ['facebook', 'Facebook', 'Fanspage', 'meta'],
@@ -170,7 +170,45 @@ export function accountsView(data = {}, notice = '') {
         </div>
         <p id="connect-note">Instagram dan Facebook memakai koneksi Meta.</p>
       </div>
-    </dialog>`;
+    </dialog>` + connectLinkBlock(connect);
+}
+
+// Backend connect with a link: form buat tautan sambung untuk dikirim ke
+// perangkat lain/klien, tautan hasil tampil sekali, daftar aktif + cabut.
+function connectLinkBlock(connect = {}) {
+  const links = (connect.links || []).filter(l => l.status === 'pending');
+  const workspaces = connect.workspaces || [];
+  const platformName = p => ({ meta: 'Facebook / Instagram (Meta)', threads: 'Threads', tiktok: 'TikTok', youtube: 'YouTube' }[p] || p);
+  const rows = links.length ? `<ul class="account-list">${links.map(l =>
+    `<li><strong>${esc(l.label || platformName(l.platform))}</strong>
+    <span>${esc(platformName(l.platform))}${l.workspace_name ? ' · ' + esc(l.workspace_name) : ''} · ${l.single_use ? 'sekali pakai' : 'bisa dipakai ulang'} · berlaku sampai ${esc(String(l.expires_at).slice(0, 10))}</span>
+    <form method="post" action="/dashboard/accounts/connect-link/revoke" data-confirm="Cabut tautan sambung ini?">
+      <input type="hidden" name="id" value="${esc(l.id)}">
+      <button type="submit">Cabut</button></form></li>`).join('')}</ul>` : '';
+  return block('link', 'Sambungkan lewat tautan', `
+    <p>Akunnya masuk di HP/komputer lain, atau punya klien? Buat tautan sambung dan kirim ke perangkat itu. Akun tersambung ke workspace kamu tanpa login BeresKonten di sana.</p>
+    ${connect.created_url ? `<div class="lineup align-end"><label>Tautan sambung (hanya ditampilkan sekali)<input id="connect-link" value="${esc(connect.created_url)}" readonly></label>${copy('connect-link', 'Salin tautan')}</div>${feedback('connect-link')}` : ''}
+    <form method="post" action="/dashboard/accounts/connect-link"><div class="options-stack">
+      <label>Platform<select name="platform">
+        <option value="instagram">Instagram (Business atau Creator)</option>
+        <option value="facebook">Facebook (Fanspage)</option>
+        <option value="threads">Threads</option>
+        <option value="tiktok">TikTok</option>
+        <option value="youtube">YouTube (Channel)</option>
+      </select></label>
+      ${workspaces.length > 1 ? `<label>Workspace<select name="workspace_id">${workspaces.map(w =>
+        `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('')}</select></label>` : ''}
+      <label>Label (opsional)<input name="label" maxlength="80" placeholder="Misalnya, untuk klien Lemari Muslim"></label>
+      <label>Berlaku selama<select name="expires_hours">
+        <option value="24">1 hari</option>
+        <option value="72" selected>3 hari</option>
+        <option value="168">7 hari</option>
+        <option value="720">30 hari</option>
+      </select></label>
+      ${choices('Pemakaian', radios('usage', [['single', 'Sekali pakai'], ['reusable', 'Bisa dipakai ulang']], 'single'))}
+      <div class="actions"><button class="primary" type="submit">Buat tautan sambung</button></div>
+    </div></form>
+    ${rows ? `<h3>Tautan aktif</h3>${rows}` : ''}`);
 }
 
 export function workspacesView(workspaces = [], notice = '') {

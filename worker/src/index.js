@@ -1027,6 +1027,38 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           return new Response(null, { status: 302, headers: { location: '/dashboard/accounts?error=' + encodeURIComponent(err.message) } });
         }
       }
+      if (path === '/dashboard/accounts/connect-link' && method === 'POST') {
+        const form = await request.formData();
+        const origin = 'https://' + (request.headers.get('x-forwarded-host') || url.host);
+        try {
+          // Otorisasi: createConnectLink hanya menerima workspace milik user ini.
+          const created = await createConnectLink(env, request.__bkUser.id, {
+            platform: form.get('platform'),
+            workspace_id: form.get('workspace_id') || undefined,
+            label: form.get('label') || undefined,
+            expires_hours: form.get('expires_hours') || undefined,
+            reusable: form.get('usage') === 'reusable',
+          }, origin);
+          const data = await listAccounts(env, request.__bkUser, {}).catch(() => ({ data: [], summary: {} }));
+          const connect = {
+            created_url: created.connect_url,
+            links: await listConnectLinks(env, request.__bkUser.id).catch(() => []),
+            workspaces: await listWorkspaces(env, request.__bkUser.id).catch(() => []),
+          };
+          return new Response(shellPage({ title: 'Akun sosial', active: 'accounts', user: request.__bkUser, body: accountsView(data, 'Tautan sambung berhasil dibuat. Salin sekarang, tautan hanya ditampilkan sekali.', connect) }), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+        } catch (err) {
+          return new Response(null, { status: 302, headers: { location: '/dashboard/accounts?error=' + encodeURIComponent(err.message) } });
+        }
+      }
+      if (path === '/dashboard/accounts/connect-link/revoke' && method === 'POST') {
+        const form = await request.formData();
+        try {
+          await revokeConnectLink(env, request.__bkUser.id, String(form.get('id') || ''));
+          return new Response(null, { status: 302, headers: { location: '/dashboard/accounts?ok=link-revoked' } });
+        } catch (err) {
+          return new Response(null, { status: 302, headers: { location: '/dashboard/accounts?error=' + encodeURIComponent(err.message) } });
+        }
+      }
       if (path === '/dashboard/accounts') {
         const data = await listAccounts(env, request.__bkUser, {
           platform: url.searchParams.get('platform') || undefined,
@@ -1035,8 +1067,13 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           search: url.searchParams.get('search') || undefined,
           status: url.searchParams.get('status') || undefined,
         }).catch(() => ({ data: [], total: 0, page: 1, limit: 20, total_pages: 1, summary: {} }));
-        const notice = url.searchParams.get('ok') ? 'Akun berhasil diputuskan.' : (url.searchParams.get('error') || '');
-        return new Response(shellPage({ title: 'Akun sosial', active: 'accounts', user: request.__bkUser, body: accountsView(data, notice) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+        const notice = url.searchParams.get('ok') === 'link-revoked' ? 'Tautan sambung berhasil dicabut.'
+          : url.searchParams.get('ok') ? 'Akun berhasil diputuskan.' : (url.searchParams.get('error') || '');
+        const connect = {
+          links: await listConnectLinks(env, request.__bkUser.id).catch(() => []),
+          workspaces: await listWorkspaces(env, request.__bkUser.id).catch(() => []),
+        };
+        return new Response(shellPage({ title: 'Akun sosial', active: 'accounts', user: request.__bkUser, body: accountsView(data, notice, connect) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
       }
       if (path === '/dashboard/workspaces') {
         if (method === 'POST') {
