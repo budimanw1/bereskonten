@@ -36,7 +36,8 @@ const enterpriseSections = [
 const enterprisePages = new Set(enterpriseSections.flatMap(([, items]) => items.map(([key]) => key)));
 
 function settingsMenu(active, user) {
-  const enterprise = enterprisePages.has(active);
+  const main = active.startsWith('main-');
+  const enterprise = enterprisePages.has(active) || main;
   const groups = enterprise ? enterpriseSections : sections;
   return `${enterprise ? nav('/dashboard/workspaces','coffee','Workspace') : ''}
     <a href="/dashboard" class="nav back-dashboard" aria-label="Kembali ke dashboard" title="Kembali ke dashboard">
@@ -79,12 +80,29 @@ function dashboardMenu(total) {
     </div>`;
 }
 
+function mainMenu(active, user) {
+  const page = active.replace('main-','');
+  const dev = user?.mode === 'developer';
+  const groups = dev ? [
+    ['Developer',[['overview','dash','Dasbor developer','/dashboard'],['api-key','key','Kunci API','/dashboard/api-key'],['mcp','spark','Hubungkan AI / MCP','/dashboard/mcp'],['integrations','link','Webhook & integrasi','/dashboard/integrations']]],
+    ['Operasional',[['queue','list','Log antrean','/dashboard/queue'],['stats','chart','Kuota & statistik','/dashboard/stats'],['accounts','user','Akun sosial','/dashboard/accounts']]],
+  ] : [
+    ['Konten',[['overview','dash','Dasbor','/dashboard'],['compose','plus','Buat post','/dashboard/compose'],['queue','list','Antrean','/dashboard/queue'],['calendar','calendar','Kalender','/dashboard/calendar'],['ideas','idea','Papan ide','/dashboard/ideas']]],
+    ['Aktivitas',[['inbox','feed','Kotak masuk','/dashboard/inbox'],['links','link','Tautan singkat','/dashboard/links'],['stats','chart','Statistik','/dashboard/stats'],['accounts','user','Akun sosial','/dashboard/accounts']]],
+  ];
+  return `<a class="primary" href="${dev?'/dashboard/api-key':'/dashboard/compose'}">${icon(dev?'key':'plus')}<span>${dev?'Kelola API':'Buat post'}</span></a>
+  <div class="side-menu"><nav class="settings-nav" aria-label="Navigasi ${dev?'developer':'creator'}">
+  <div class="group">Mode ${dev?'Developer':'Creator & Bisnis'}</div>
+  ${groups.map(([label,items])=>`<div role="group" aria-label="${label}"><div class="group">${label}</div>${items.map(([key,glyph,text,href])=>nav(href,glyph,text,key===page)).join('')}</div>`).join('')}
+  </nav><div class="foot">${nav('/docs','idea','Panduan')}${nav('/dashboard/settings','gear','Pengaturan')}${nav('/auth/logout','logout','Keluar')}</div></div>`;
+}
+
 function sidebar(total, active, user) {
-  const home = active === 'overview';
+  const home = active === 'overview' || active.startsWith('main-');
   return `<aside id="side" aria-label="${home ? 'Navigasi utama' : 'Navigasi pengaturan'}">
     <button id="nav-close" type="button" aria-label="Tutup menu">${icon('x')}</button>
     <a href="/dashboard" class="brand" aria-label="BeresKonten"><img src="/bereskonten-app.png" alt=""><b>Beres<span>Konten</span></b></a>
-    ${home ? dashboardMenu(total) : settingsMenu(active, user)}
+    ${home ? mainMenu(active.startsWith('main-')?active:'main-overview', user) : settingsMenu(active, user)}
   </aside>`;
 }
 
@@ -247,7 +265,7 @@ body.settings-frame{--navy:#14213D;--mut:#4A5568;--border:#E2E6ED;--bk-action:#A
 .settings-frame #toggle{display:none}
 .settings-frame #view h1{font-size:var(--type-page)}
 .settings-frame .settings-title{flex-wrap:wrap}
-.settings-frame .settings-title .connect-trigger{margin-left:auto}
+.settings-frame .settings-title .connect-trigger{margin-left:auto}.mode-badge{margin-left:auto;background:#EAF2FF;color:#14213D;border:1px solid #CBD1DE;border-radius:999px;padding:6px 12px;font-size:var(--type-note);font-weight:600}
 @media(max-width:1050px){.settings-frame #view{padding:24px 32px}}
 @media(max-width:639.98px){.settings-frame #view{padding:24px 16px}}
 @media(max-width:1050px){.settings-frame #side #nav-close{min-width:44px;top:14px;right:4px}}
@@ -365,20 +383,21 @@ html:has(#connect-dialog[open],#connect-link-dialog[open]){overflow:hidden}
 
 `;
 
-export function shellPage({ title, active, user, body }) {
+export function shellPage({ title, active, user, body, pageStyles = '' }) {
   const social = active === 'accounts';
-  const enterprise = enterprisePages.has(active);
+  const main = active.startsWith('main-');
+  const enterprise = enterprisePages.has(active) || main;
   const category = sections.find(([, items]) => items.some(([key]) => key === active))?.[0] || 'Other apps';
   return `<!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · BeresKonten</title><link rel="icon" href="/favicon.ico">
-<style>${shellBase}\n${accountStyles}${enterprise ? settingsFrameStyles : ''}${social ? socialStyles : ''}${dashboardType}</style></head>
+<style>${shellBase}\n${accountStyles}${enterprise ? settingsFrameStyles : ''}${social ? socialStyles : ''}${pageStyles}${dashboardType}</style></head>
 <body class="account-page${enterprise ? ' settings-frame' : ''}${social ? ' social' : ''}">
 ${enterprise ? `<a class="skip" href="#konten">Lewati ke konten utama</a>
 <button id="shade" aria-label="Tutup navigasi" hidden></button>
 ${sidebar(undefined, active, user)}
 <main id="konten" tabindex="-1"><div id="view">
-  <div class="settings-title"><button type="button" id="toggle" aria-controls="side" aria-label="Buka navigasi">${icon('panel')}</button><h1>${active === 'settings' ? 'Profil dan preferensi' : esc(title)}</h1>${social ? connectButton : ''}</div>
+  <div class="settings-title"><button type="button" id="toggle" aria-controls="side" aria-label="Buka navigasi">${icon('panel')}</button><h1>${active === 'settings' ? 'Profil dan preferensi' : esc(title)}</h1>${main ? `<span class="mode-badge">${user?.mode==='developer'?'Developer':'Creator & Bisnis'}</span>` : ''}${social ? connectButton : ''}</div>
   ${social ? body : '<div class="account-content">' + body + '</div>'}` : `${appFrame({ user, active })}
 <div id="view">
   <div class="heading"><p class="crumb"><a href="/dashboard/settings">Pengaturan</a> / ${esc(category)}</p><h1>${active === 'settings' ? 'Profil dan preferensi' : esc(title)}</h1></div>

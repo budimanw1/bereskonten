@@ -34,4 +34,10 @@ export const pageStyles = `
 .db-series meter{width:100%;min-width:0}
 .db [role=status],.db [role=alert]{padding:16px;border-radius:6px;background:#ECFDF5}
 .db [role=alert]{background:#FFF1F2;color:#881337}
+
+.db .db-two{display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+.db .db-stats{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media(max-width:1050px){.db .db-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.db .db-two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:639.98px){.db .db-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.db .db-card{padding:16px}.db .db-row>*{flex:1 1 auto;text-align:center}}
+@media(max-width:380px){.db .db-stats{grid-template-columns:minmax(0,1fr)}}
 `;
