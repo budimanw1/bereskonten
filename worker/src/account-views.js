@@ -116,7 +116,7 @@ function socialMark(key) {
   return `<svg aria-hidden="true" viewBox="0 0 24 24" fill="${color}"><path d="${brandPaths[key]}"/></svg>`;
 }
 
-export const connectButton = '<button type="button" class="primary connect-trigger" aria-haspopup="dialog" aria-controls="connect-dialog">+ Hubungkan akun</button>';
+export const connectButton = '<button type="button" class="bk-button bk-button--primary connect-trigger" aria-haspopup="dialog" aria-controls="connect-dialog">+ Hubungkan akun</button>';
 
 export function accountsView(data = {}, notice = '', connect = {}) {
   const platforms = [
@@ -142,26 +142,31 @@ export function accountsView(data = {}, notice = '', connect = {}) {
     const initial = esc(String(a.name || '?').trim().charAt(0).toUpperCase() || '?');
     return `<li class="social-account">
     <span class="social-avatar">${a.picture_url ? `<img src="${esc(a.picture_url)}" alt="" loading="lazy">` : `<span aria-hidden="true">${initial}</span>`}<span class="social-platform" title="${esc(platformName)}">${brandPaths[a.platform] ? socialMark(a.platform) : platformIcon(a.platform)}</span></span>
-    <span class="social-main"><strong>${esc(a.name)}</strong>${a.username ? `<small>${esc(a.username)}</small>` : ''}
-      <small>${esc(platformName)} · Tersambung ${dateLabel(a.connected_since)}</small></span>
+    <span class="social-main"><strong>${esc(a.name || a.username || platformName)}</strong>${a.username ? `<small>${esc(a.username)}</small>` : ''}
+      </span><span class="social-network">${esc(platformName)}</span><span class="social-date"><span class="date-prefix">Tersambung </span>${dateLabel(a.connected_since)}</span>
     <span class="state${a.status === 'active' ? ' active' : ''}">${esc(a.status_label || a.status)}</span>
-    <details class="social-menu"><summary aria-label="Aksi untuk ${esc(a.name)}">•••</summary>
-      <form method="post" action="/dashboard/accounts/disconnect" data-confirm="Putuskan koneksi ${esc(a.name)} dari BeresKonten?">
+    <form class="disconnect" method="post" action="/dashboard/accounts/disconnect" data-confirm="Putuskan koneksi ${esc(a.name)} dari BeresKonten?">
       <input type="hidden" name="id" value="${esc(a.id)}">
       <button type="submit" aria-label="Putuskan ${esc(a.name)}">Putuskan</button>
-    </form></details></li>`;
+    </form></li>`;
   }).join('');
-  const success = notice === 'Akun berhasil diputuskan.';
-  return `<p class="plan">${ready ? `<span>${esc(s.active_accounts)}${s.account_limit != null ? ' dari ' + esc(s.account_limit) : ''} akun aktif${s.plan_label ? ' · Paket ' + esc(s.plan_label) : ''}.</span>` : ''}
+  const success = notice === 'Akun berhasil diputuskan.' || notice === 'Tautan sambung berhasil dicabut.' || Boolean(connect.created_url);
+  const page = Number(data.page || 1);
+  const pages = Number(data.total_pages || 1);
+  const pageLink = (n, label) => `<a class="bk-button" data-account-page="${n}" href="/dashboard/accounts?page=${n}">${label}</a>`;
+  const pagination = pages > 1 ? `<nav class="account-pages" aria-label="Halaman akun sosial">
+    ${page > 1 ? pageLink(page-1,'Sebelumnya') : ''}<span>Halaman ${page} dari ${pages}</span>
+    ${page < pages ? pageLink(page+1,'Berikutnya') : ''}</nav>` : '';
+  return `<div class="bk-ui social-content"><p class="plan bk-help">${ready ? `<span>${esc(s.active_accounts)}${s.account_limit != null ? ' dari ' + esc(s.account_limit) : ''} akun aktif${s.plan_label ? ' · Paket ' + esc(s.plan_label) : ''}.</span>` : ''}
     <a href="/dashboard/billing">Ganti paket</a></p>
     ${notice ? `<p class="feedback" role="${success ? 'status' : 'alert'}">${esc(notice)}</p>` : ''}
     <p id="social-busy" role="status" hidden>Memuat…</p>
-    <section><h2 id="linked">Akun terhubung</h2>
+    <section class="bk-card social-panel"><h2 id="linked" class="bk-heading">Akun terhubung</h2>
     ${!ready ? `<div class="surface empty" role="alert">Daftar akun gagal dimuat. <a href="/dashboard/accounts">Coba lagi</a></div>` :
       !rows ? `<div class="surface empty"><p>Hubungkan akun sosial pertama untuk mulai menjadwalkan konten.</p>${connectButton}</div>` :
-      `<ul class="surface social-list" aria-labelledby="linked">${rows}</ul>`}
-    </section>
-    <dialog id="connect-dialog" aria-labelledby="connect-title" aria-describedby="connect-note">
+      `<div class="social-columns" aria-hidden="true"><span>Akun</span><span>Platform</span><span>Tersambung</span><span>Status</span><span>Aksi</span></div><ul class="social-list" aria-labelledby="linked">${rows}</ul>`}
+    ${pagination}</section>
+    <dialog class="bk-modal" id="connect-dialog" aria-labelledby="connect-title" aria-describedby="connect-note">
       <div class="connect-inner">
         <div class="connect-heading"><h2 id="connect-title">Hubungkan akun</h2>
           <button type="button" class="ico" id="connect-close" aria-label="Tutup" autofocus>${icon('x')}</button>
@@ -182,19 +187,20 @@ export function accountsView(data = {}, notice = '', connect = {}) {
         </button>
       </div>
     </dialog>
-    <dialog id="connect-link-dialog" aria-labelledby="connect-link-title">
+    <dialog class="bk-modal" id="connect-link-dialog" aria-describedby="link-help" aria-labelledby="connect-link-title">
       <div class="connect-inner">
         <div class="connect-heading"><h2 id="connect-link-title">Sambungkan lewat tautan</h2>
           <button type="button" class="ico" id="connect-link-close" aria-label="Tutup">${icon('x')}</button>
         </div>
-        ${connectLinkBlock(connect)}
+        <p id="link-busy" role="status" hidden></p>
+        ${connectLinkBlock(connect, full)}
       </div>
-    </dialog>`;
+    </dialog></div>`;
 }
 
 // Backend connect with a link: form buat tautan sambung untuk dikirim ke
 // perangkat lain/klien, tautan hasil tampil sekali, daftar aktif + cabut.
-function connectLinkBlock(connect = {}) {
+function connectLinkBlock(connect = {}, full = false) {
   const links = (connect.links || []).filter(l => l.status === 'pending');
   const workspaces = connect.workspaces || [];
   const platformName = p => ({ meta: 'Facebook / Instagram (Meta)', threads: 'Threads', tiktok: 'TikTok', youtube: 'YouTube', linkedin: 'LinkedIn', pinterest: 'Pinterest' }[p] || p);
@@ -203,12 +209,12 @@ function connectLinkBlock(connect = {}) {
     <span>${esc(platformName(l.platform))}${l.workspace_name ? ' · ' + esc(l.workspace_name) : ''} · ${l.single_use ? 'sekali pakai' : 'bisa dipakai ulang'} · berlaku sampai ${esc(String(l.expires_at).slice(0, 10))}</span>
     <form method="post" action="/dashboard/accounts/connect-link/revoke" data-confirm="Cabut tautan sambung ini?">
       <input type="hidden" name="id" value="${esc(l.id)}">
-      <button type="submit">Cabut</button></form></li>`).join('')}</ul>` : '';
+      <button class="bk-button" type="submit">Cabut</button></form></li>`).join('')}</ul>` : '';
   return `<div class="connect-link-card">
-    <p>Akunnya masuk di HP/komputer lain, atau punya klien? Buat tautan sambung dan kirim ke perangkat itu. Akun tersambung ke workspace kamu tanpa login BeresKonten di sana.</p>
-    ${connect.created_url ? `<div class="lineup align-end"><label>Tautan sambung (hanya ditampilkan sekali)<input id="connect-link" value="${esc(connect.created_url)}" readonly></label>${copy('connect-link', 'Salin tautan')}</div>${feedback('connect-link')}` : ''}
-    <form class="connect-link-form" method="post" action="/dashboard/accounts/connect-link"><div class="connect-link-grid">
-      <label>Platform<select name="platform">
+    <p id="link-help" class="bk-help">Kirim tautan ke perangkat lain atau ke klien. Mereka bisa menyambungkan akun ke workspace kamu tanpa masuk ke BeresKonten.</p>
+    ${connect.created_url ? `<div class="link-result"><label>Tautan sambung (hanya ditampilkan sekali)<input class="bk-input" id="connect-link" value="${esc(connect.created_url)}" readonly></label>${copy('connect-link', 'Salin tautan')}</div>${feedback('connect-link')}` : ''}
+    ${full ? '<p class="quota">Kuota akun penuh. <a href="/dashboard/billing">Ganti paket</a></p>' : `<form class="connect-link-form" method="post" action="/dashboard/accounts/connect-link"><div class="connect-link-grid">
+      <label>Platform<select class="bk-input" name="platform">
         <option value="instagram">Instagram (Business atau Creator)</option>
         <option value="facebook">Facebook (Fanspage)</option>
         <option value="threads">Threads</option>
@@ -217,18 +223,18 @@ function connectLinkBlock(connect = {}) {
         <option value="linkedin">LinkedIn (Profil atau Page)</option>
         <option value="pinterest">Pinterest (Akun bisnis / board)</option>
       </select></label>
-      ${workspaces.length > 1 ? `<label>Workspace<select name="workspace_id">${workspaces.map(w =>
+      ${workspaces.length > 1 ? `<label>Workspace<select class="bk-input" name="workspace_id">${workspaces.map(w =>
         `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('')}</select></label>` : ''}
-      <label>Label (opsional)<input name="label" maxlength="80" placeholder="Misalnya, untuk klien Lemari Muslim"></label>
-      <label>Berlaku selama<select name="expires_hours">
+      <label>Label (opsional)<input class="bk-input" name="label" maxlength="80" placeholder="Misalnya, untuk klien Lemari Muslim"></label>
+      <label>Berlaku selama<select class="bk-input" name="expires_hours">
         <option value="24">1 hari</option>
         <option value="72" selected>3 hari</option>
         <option value="168">7 hari</option>
         <option value="720">30 hari</option>
       </select></label>
       ${choices('Pemakaian', radios('usage', [['single', 'Sekali pakai'], ['reusable', 'Bisa dipakai ulang']], 'single'))}
-      <div class="actions"><button class="primary" type="submit">Buat tautan sambung</button></div>
-    </div></form>
+      <div class="actions"><button class="bk-button bk-button--primary" type="submit">Buat tautan sambung</button></div>
+    </div></form>`}
     ${rows ? `<h3>Tautan aktif</h3>${rows}` : ''}
   </div>`;
 }
