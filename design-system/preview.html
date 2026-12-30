@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="id">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Komponen UI · BeresKonten</title>
+<link rel="stylesheet" href="./dist/bereskonten.css">
+<style>
+  body { margin:0; }
+  main { min-width:0; }
+  .demo { display:grid; grid-template-columns:auto minmax(0,1fr); }
+  .demo-content { margin:auto; max-width:64rem; padding:var(--spacing-bk-section); }
+  .demo-brand { padding:var(--spacing-bk-md); }
+  .demo-brand span { color:var(--color-bk-accent); }
+  .demo-menu { display:none; }
+  @media(width < 52rem){
+    .demo { display:block; }
+    .demo-menu { display:inline-flex; }
+    #navigation { position:static; height:auto; width:100%; max-height:70dvh; }
+    #navigation:not(.expanded) { display:none; }
+  }
+</style>
+<body class="bk-ui bg-bk-page">
+<div class="demo">
+  <aside class="bk-sidebar" id="navigation" aria-label="Navigasi contoh">
+    <header>
+      <strong class="bk-heading demo-brand">Beres<span>Konten</span></strong>
+      <a class="bk-button bk-button--primary" href="#form">Buat post</a>
+    </header>
+    <nav aria-label="Utama">
+      <p class="bk-group">Utama</p>
+      <a class="bk-nav" href="#summary" aria-current="page">Dasbor</a>
+      <a class="bk-nav" href="#queue">Antrean</a>
+    </nav>
+    <footer><a class="bk-nav" href="#guide">Panduan komponen</a></footer>
+  </aside>
+  <main id="summary">
+    <header class="bk-topbar">
+      <button class="bk-button demo-menu" aria-controls="navigation" aria-expanded="false">Menu</button>
+      <h1 class="bk-title">Dasbor</h1>
+      <span class="bk-help">Contoh lokal · Data ilustrasi</span>
+    </header>
+    <div class="demo-content bk-stack">
+      <section class="bk-card bk-stack" id="form">
+        <h2 class="bk-heading">Draf konten</h2>
+        <div class="bk-field">
+          <label for="caption">Caption</label>
+          <input class="bk-input" id="caption" aria-describedby="hint" placeholder="Tulis ide konten">
+          <p id="hint" class="bk-help">Pratinjau hanya ada di perangkat ini.</p>
+        </div>
+        <div class="bk-row">
+          <button class="bk-button bk-button--primary" id="open">Pratinjau</button>
+          <button class="bk-button" disabled>Jadwalkan</button>
+        </div>
+      </section>
+      <section class="bk-card bk-stack" id="queue">
+        <h2 class="bk-heading" id="table-title">Antrean</h2>
+        <div class="bk-table-wrap" tabindex="0" role="region" aria-labelledby="table-title">
+          <table class="bk-table" aria-labelledby="table-title">
+            <thead><tr><th scope="col">Konten</th><th scope="col">Platform</th><th scope="col">Status</th></tr></thead>
+            <tbody><tr><td>Tips menyusun kalender konten</td><td>Instagram</td><td class="bk-success">Tayang</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+      <p id="guide" class="bk-help">Baca README.md di folder design-system untuk aturan pemakaian.</p>
+    </div>
+  </main>
+</div>
+<dialog class="bk-modal" aria-labelledby="preview-title">
+  <form method="dialog" class="bk-stack">
+    <h2 class="bk-heading" id="preview-title">Pratinjau konten</h2>
+    <p id="output"></p>
+    <div class="bk-row"><button class="bk-button" autofocus>Tutup</button></div>
+  </form>
+</dialog>
+<script type="module" src="./preview.js"></script>
+</body>
+</html>

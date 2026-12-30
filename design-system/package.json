@@ -1,0 +1,13 @@
+{
+  "name": "bereskonten-design-system",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tailwindcss -i ./index.css -o ./dist/bereskonten.css --minify",
+    "dev": "npm run build -- --watch"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "4.1.18",
+    "tailwindcss": "4.1.18"
+  }
+}
