@@ -24,6 +24,7 @@ import { listAutomations, createAutomation, updateAutomation, deleteAutomation, 
 import { listAccounts, disconnectAccount, assertAccountLimit, ensureAccountSchema, canAccessDestination, legacyOwnerId } from './accounts.js';
 import { enforceRateLimit, encryptTokenValue, decryptToken, verifyCsrf } from './security.js';
 import { handleAccountSecurity } from './account-security.js';
+import { handleAdmin } from './admin.js';
 import { getProfile, updateProfile, listPostingTimes, replacePostingTimes, addPostingTime, deletePostingTime, updateWorkspaceTimezone, nextQueueSlot, changePassword } from './profile-prefs.js';
 import { linkedinConfigured, linkedinScopes, linkedinAuthUrl, linkedinExchangeCode, linkedinProfile, linkedinToken, syncLinkedinDestinations, linkedinPost, linkedinPosts, linkedinInsights } from './linkedin.js';
 import { pinterestConfigured, pinterestScopes, pinterestAuthUrl, pinterestExchangeCode, pinterestProfile, pinterestBoards, pinterestToken, syncPinterestDestinations, pinterestPost, pinterestPins, pinterestInsights } from './pinterest.js';
@@ -676,6 +677,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         catch (err) { return fail(err.status || 400, err.code || 'invite_failed', err.message); }
       }
 
+      if (path === '/admin') { const r = await handleAdmin(env, request, path); if (r) return r; }
       if (path === '/dashboard' || path.startsWith('/dashboard/') || path === '/welcome') {
         const gateUser = await currentUser(env, request);
         if (!gateUser) return new Response(null, { status: 302, headers: { location: '/login' } });
