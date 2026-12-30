@@ -137,6 +137,7 @@ export const passwordHelp = `<p id="caps-lock" role="status" class="caps"></p>
   function reveal(visible) {
     input.type = visible ? 'text' : 'password';
     toggle.setAttribute('aria-pressed', String(visible));
+    toggle.setAttribute('aria-label', visible ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi');
     toggle.title = visible ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi';
   }
   toggle.onclick = () => reveal(input.type === 'password');
@@ -147,3 +148,151 @@ export const passwordHelp = `<p id="caps-lock" role="status" class="caps"></p>
   window.addEventListener('pagehide', () => reveal(false));
 })();
 </script>`;
+
+
+const styles = `
+*{box-sizing:border-box}
+body,h1,p{margin:0}
+body{font:400 1rem/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color:#14213D;background:#fff;overflow-wrap:anywhere}
+a{color:#4A5568;text-underline-offset:3px}
+a:hover{text-decoration:underline}
+:focus-visible{outline:3px solid #235ac5;outline-offset:3px}
+.brand :focus-visible{outline-color:white}
+.layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);min-height:100vh;min-height:100dvh}
+.brand{background:#14213D;color:white;display:flex;flex-direction:column;align-items:flex-start;gap:40px;padding:clamp(32px,4vw,72px)}
+.logo{display:inline-flex;align-items:center;gap:12px;color:inherit;text-decoration:none;font-size:1.25rem;font-weight:650;letter-spacing:-.03em}
+.logo img{border-radius:8px}
+.pitch{margin-block:auto;max-width:27rem}
+.pitch strong{display:block;font-size:2.5rem;font-weight:500;line-height:1.2;letter-spacing:-.035em;text-wrap:balance}
+.pitch p{margin-top:20px;line-height:1.65;color:#dbe2ef}
+.platforms{color:#cbd5e7;font-size:clamp(.75rem,1vw,.875rem);line-height:1.6}
+main{display:grid;grid-template-rows:auto 1fr auto;padding:16px clamp(24px,4vw,64px);min-width:0}
+main:after{content:"";height:44px}
+.back{display:inline-flex;align-items:center;gap:8px;min-height:44px;justify-self:start;text-decoration:none;font-size:.875rem}
+.back svg{width:18px;height:18px}
+.entry{align-self:center;justify-self:center;width:min(380px,100%);min-width:0;padding-block:20px}
+.entry .logo{display:none}
+h1{font-size:1.75rem;line-height:1.25;letter-spacing:-.035em;font-weight:600}
+.sub{margin:6px 0 24px;font-size:.9375rem;color:#4A5568}
+input,button,.google{font:inherit;min-height:48px;border-radius:6px;background:white;color:inherit;border:1px solid #aeb8c8;width:100%}
+button,.google{display:flex;align-items:center;justify-content:center;gap:10px;font-size:.875rem;font-weight:600;padding:8px 12px;cursor:pointer;text-decoration:none}
+.google svg{width:20px;height:20px}
+.google:hover,.password-control button:hover{background:#f6f7fa;text-decoration:none}
+.divider{display:flex;align-items:center;gap:16px;margin:16px 0;font-size:.8125rem;color:#596678}
+.divider:before,.divider:after{content:"";height:1px;background:#e2e6ed;flex:1}
+form{display:grid;gap:16px}
+label{display:block;font-size:.875rem;font-weight:500;margin-bottom:6px}
+input{display:block;padding:8px 12px;min-width:0;font-size:1rem}
+.password-label{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:0 8px;margin-bottom:6px}
+.password-label label{margin:0}
+.password-label a{font-size:.8125rem}
+.password-control{position:relative}
+.password-control input{padding-right:52px}
+.password-control button{position:absolute;right:1px;top:1px;width:46px;min-height:46px;padding:0;border:none;background:transparent;color:#4a5568}
+.password-control svg{width:20px;height:20px}
+[hidden],.caps:empty,.issue:empty,[aria-pressed=false] .hide-line{display:none}
+.hint,.caps,.issue,.alert{font-size:.8125rem;line-height:1.5;margin-top:6px;color:#4a5568}
+.issue,.alert,.caps{color:#873510}
+.alert{padding:12px;background:#fff4e9;border-radius:6px;margin-top:16px}
+input[aria-invalid=true]{border-color:#99470f}
+.submit{background:#A3164F;border-color:#A3164F;color:white}
+.submit:hover{filter:brightness(.92)}
+[aria-busy=true]{cursor:progress}
+.switch{text-align:center;font-size:.875rem;color:#4a5568;margin-top:16px}
+.switch a{font-weight:600}
+.signup{color:#A3164F}
+.legal{font-size:.75rem;line-height:1.6;color:#596678;text-align:center;margin-top:20px}
+@media(max-width:859.98px){
+ .layout{grid-template-columns:minmax(0,1fr)}
+ .brand{display:none}
+ .entry .logo{display:inline-flex;margin-bottom:24px}
+ main{padding:8px 20px 24px}
+ main:after{height:0}
+}
+@media(max-height:780px){
+ main{padding-block:8px 16px}
+ main:after{height:0}
+ .entry{padding-block:8px}
+ .entry .logo,.sub,.legal{margin-block:0 12px}
+ .legal{margin:12px 0 0}
+ form{gap:12px}
+ .divider,.switch{margin-block:10px}
+}
+`;
+
+const wordmark = '<a class="logo" href="/" aria-label="BeresKonten, beranda"><img src="/bereskonten-app.png" alt="" width="36" height="36">BeresKonten</a>';
+
+export function authEntry({ signup = false, name = '', email = '', message = '', errors = {} }) {
+  const title = signup ? 'Buat akun BeresKonten' : 'Masuk ke BeresKonten';
+  const description = signup ? 'Daftar gratis untuk mulai menjadwalkan konten.' : 'Selamat datang kembali.';
+  const attrs = key => `aria-describedby="${key === 'password' && signup ? 'password-hint ' : ''}${key}-error"${errors[key] ? ' aria-invalid="true"' : ''}`;
+  const error = key => `<p class="issue" id="${key}-error" role="alert">${errors[key] || ''}</p>`;
+  return `<!doctype html><html lang="id"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${signup ? title : 'Masuk | BeresKonten'}</title><link rel="icon" href="/favicon.ico">
+<meta name="description" content="${description}"><style>${styles}</style></head>
+<body><div class="layout">
+<aside class="brand" aria-label="Tentang BeresKonten">
+  ${wordmark}
+  <div class="pitch"><strong>Satu kalender untuk semua akunmu.</strong>
+    <p>Siapkan konten, jadwalkan tayang, dan hubungkan asisten AI lewat MCP.</p>
+  </div>
+  <p class="platforms">Instagram · Facebook · Threads · TikTok · YouTube</p>
+</aside>
+<main>
+  <a href="/" class="back"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12H3m8-8-8 8 8 8"/></svg>Kembali ke beranda</a>
+  <div class="entry">
+    ${wordmark}
+    <h1>${title}</h1><p class="sub">${description}</p>
+    <a class="google" href="/auth/google/start">${GOOGLE_G}<span>${signup ? 'Daftar' : 'Masuk'} dengan Google</span></a>
+    <p class="divider">atau</p>
+    <form method="post" action="${signup ? '/register' : '/login'}">
+      ${signup ? `<div><label for="f-name">Nama</label><input id="f-name" name="name" required maxlength="80" autocomplete="name" value="${name}" ${attrs('name')}>${error('name')}</div>` : ''}
+      <div><label for="f-email">Email</label><input id="f-email" name="email" type="email" required autocomplete="email" value="${email}" ${attrs('email')}>${error('email')}</div>
+      <div><div class="password-label"><label for="f-password">Kata sandi</label>${signup ? '' : '<a href="/forgot-password">Lupa kata sandi?</a>'}</div>
+        <div class="password-control"><input id="f-password" name="password" type="password" required ${signup ? 'minlength="8" autocomplete="new-password"' : 'autocomplete="current-password"'} ${attrs('password')}>${passwordButton}</div>
+        ${signup ? '<p class="hint" id="password-hint">Minimal 8 karakter.</p>' : ''}
+        ${error('password')}${passwordHelp}
+      </div>
+      <button type="submit" class="submit">${signup ? 'Daftar gratis' : 'Masuk'}</button>
+    </form>
+    ${message ? `<p class="alert" role="alert">${message}</p>` : ''}
+    <p class="switch">${signup ? 'Sudah punya akun? <a href="/login">Masuk</a>' : 'Belum punya akun? <a class="signup" href="/register">Daftar gratis</a>'}</p>
+    <p class="legal">Dengan ${signup ? 'mendaftar' : 'masuk'}, kamu menyetujui <a href="/terms">Syarat Layanan</a> dan <a href="/privacy">Kebijakan Privasi</a>.</p>
+  </div>
+</main></div>
+<script>
+(() => {
+  const form = document.querySelector('form');
+  const submit = form.querySelector('.submit');
+  const google = document.querySelector('.google');
+  const label = google.querySelector('span');
+  const original = [submit.textContent, label.textContent];
+  const busy = (target, text, value) => {
+    target.setAttribute('aria-busy','true');
+    text.textContent = value;
+  };
+  form.addEventListener('submit', () => busy(submit, submit, '${signup ? 'Mendaftarkan akun…' : 'Sedang masuk…'}'));
+  google.addEventListener('click', e => {
+    if (!e.defaultPrevented && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) busy(google, label, 'Membuka Google…');
+  });
+  window.addEventListener('pageshow', () => {
+    submit.removeAttribute('aria-busy');
+    google.removeAttribute('aria-busy');
+    submit.textContent = original[0];
+    label.textContent = original[1];
+  });
+  for (const input of form.querySelectorAll('input')) {
+    const issue = document.getElementById(input.name + '-error');
+    input.addEventListener('invalid', () => {
+      issue.textContent = input.validationMessage;
+      input.setAttribute('aria-invalid','true');
+    });
+    input.addEventListener('input', () => {
+      issue.textContent = '';
+      input.removeAttribute('aria-invalid');
+    });
+  }
+})();
+</script></body></html>`;
+}
