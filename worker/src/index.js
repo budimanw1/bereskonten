@@ -17,6 +17,8 @@ import { termsPage, privacyPage } from './legal-pages.js';
 import { ensureWorkspaceSchema, listWorkspaces, createWorkspace, WORKSPACE_COLOURS } from './workspaces.js';
 import { listMembers, inviteMember, revokeInvite, removeMember, acceptInvite, accessibleWorkspaces } from './workspace-members.js';
 import { listIdeas, createIdea, updateIdea, deleteIdea, moveIdea, listIdeaColumns, createIdeaColumn, updateIdeaColumn, deleteIdeaColumn, ideaToPost } from './ideas.js';
+import { calendarPosts, importPostsCsv } from './calendar.js';
+import { listLinks, createLink, updateLink, deleteLink, linkStats, handleShortLink } from './links.js';
 import { CONNECT_PLATFORMS, createConnectLink, listConnectLinks, revokeConnectLink, resolveConnectToken, startConnectAttempt, connectContext, completeConnectAttempt, failConnectAttempt, connectPage, CONNECT_COOKIE_CLEAR, ensureConnectLinkSchema } from './connect-links.js';
 const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'facebook', 'x', 'pinterest', 'linkedin', 'discord'];
 const MAX_RETRIES = 3;
@@ -27,7 +29,7 @@ const ENDPOINTS = [
   'GET /v1/posts', 'POST /v1/posts', 'GET /v1/posts/{id}', 'PATCH /v1/posts/{id}', 'DELETE /v1/posts/{id}',
   'POST /v1/posts/{id}/schedule', 'POST /v1/posts/{id}/publish-now', 'POST /v1/posts/{id}/cancel',
   'GET /v1/deliveries', 'POST /v1/deliveries/{id}/retry', 'POST /v1/deliveries/{id}/mark-done',
-  'GET /v1/insights/summary', 'GET /v1/workspaces', 'POST /v1/workspaces', 'GET /v1/workspaces/{id}/members', 'POST /v1/workspaces/{id}/invites', 'GET /v1/connect-links', 'POST /v1/connect-links', 'DELETE /v1/connect-links/{id}', 'GET /v1/ideas', 'POST /v1/ideas', 'PATCH /v1/ideas/{id}', 'DELETE /v1/ideas/{id}', 'POST /v1/ideas/{id}/move', 'POST /v1/ideas/{id}/to-post', 'GET /v1/idea-columns', 'POST /v1/idea-columns', 'PATCH /v1/idea-columns/{id}', 'DELETE /v1/idea-columns/{id}',
+  'GET /v1/insights/summary', 'GET /v1/workspaces', 'POST /v1/workspaces', 'GET /v1/workspaces/{id}/members', 'POST /v1/workspaces/{id}/invites', 'GET /v1/connect-links', 'POST /v1/connect-links', 'DELETE /v1/connect-links/{id}', 'GET /v1/ideas', 'POST /v1/ideas', 'PATCH /v1/ideas/{id}', 'DELETE /v1/ideas/{id}', 'POST /v1/ideas/{id}/move', 'POST /v1/ideas/{id}/to-post', 'GET /v1/idea-columns', 'POST /v1/idea-columns', 'PATCH /v1/idea-columns/{id}', 'DELETE /v1/idea-columns/{id}', 'GET /v1/calendar', 'POST /v1/posts/import-csv', 'GET /v1/links', 'POST /v1/links', 'PATCH /v1/links/{id}', 'DELETE /v1/links/{id}', 'GET /v1/links/{id}/stats', 'GET /l/{slug}',
 ];
 
 
@@ -872,8 +874,12 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           { name: 'move_idea', description: 'Pindah ide ke kolom lain, position = indeks tujuan (0 paling atas)', inputSchema: { type: 'object', properties: { id: { type: 'string' }, column_id: { type: 'string' }, position: { type: 'number' }, workspace_id: { type: 'string' } }, required: ['id','column_id'] } },
           { name: 'create_idea_column', description: 'Tambah kolom papan ide sendiri', inputSchema: { type: 'object', properties: { name: { type: 'string' }, workspace_id: { type: 'string' }, position: { type: 'number' } }, required: ['name'] } },
           { name: 'idea_to_post', description: 'Ubah ide jadi postingan draf', inputSchema: { type: 'object', properties: { id: { type: 'string' }, workspace_id: { type: 'string' }, destination_ids: { type: 'array', items: { type: 'string' } }, media_url: { type: 'string' }, text: { type: 'string' } }, required: ['id'] } },
-          { name: 'list_links', description: 'Daftar link pendek', inputSchema: { type: 'object', properties: {} } },
-          { name: 'create_link', description: 'Buat link pendek', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
+          { name: 'list_links', description: 'Daftar link pendek workspace', inputSchema: { type: 'object', properties: { workspace_id: { type: 'string' } } } },
+          { name: 'create_link', description: 'Buat link pendek, slug pilihan opsional', inputSchema: { type: 'object', properties: { url: { type: 'string' }, slug: { type: 'string' }, title: { type: 'string' }, workspace_id: { type: 'string' } }, required: ['url'] } },
+          { name: 'update_link', description: 'Edit link pendek (url/slug/judul)', inputSchema: { type: 'object', properties: { id: { type: 'string' }, url: { type: 'string' }, slug: { type: 'string' }, title: { type: 'string' }, workspace_id: { type: 'string' } }, required: ['id'] } },
+          { name: 'link_stats', description: 'Statistik klik link pendek per hari', inputSchema: { type: 'object', properties: { id: { type: 'string' }, days: { type: 'number' }, workspace_id: { type: 'string' } }, required: ['id'] } },
+          { name: 'calendar_posts', description: 'Postingan rentang kalender bulan/minggu', inputSchema: { type: 'object', properties: { view: { type: 'string' }, date: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, timezone: { type: 'string' } } } },
+          { name: 'import_posts_csv', description: 'Impor postingan terjadwal dari CSV (header text,scheduled_at,destination_ids,media_url opsional; destination_ids dipisah titik koma)', inputSchema: { type: 'object', properties: { csv: { type: 'string' }, workspace_id: { type: 'string' } }, required: ['csv'] } },
           { name: 'list_media', description: 'Daftar media', inputSchema: { type: 'object', properties: {} } },
           { name: 'list_inbox', description: 'Daftar percakapan inbox DM Fanspage', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, limit: { type: 'number' } } } },
           { name: 'list_automations', description: 'Daftar otomasi', inputSchema: { type: 'object', properties: {} } },
@@ -942,12 +948,12 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         if (rpc.method === 'tools/list') return reply({ tools });
         if (rpc.method === 'tools/call') {
           const name = rpc.params?.name; const args = rpc.params?.arguments || {};
-          const routes = { me: ['GET','/v1/me'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], sync_threads_account: ['POST','/v1/accounts/sync-threads'], sync_youtube_channel: ['POST','/v1/accounts/sync-youtube'], youtube_channel: ['GET','/v1/youtube/channel'], list_youtube_videos: ['GET','/v1/youtube/videos'], youtube_video_status: ['GET','/v1/youtube/video-status'], youtube_insights: ['GET','/v1/youtube/insights'], youtube_comments: ['GET','/v1/youtube/comments'], reply_youtube_comment: ['POST','/v1/youtube/reply'], youtube_quota: ['GET','/v1/youtube/quota'], threads_profile: ['GET','/v1/threads/profile'], list_threads_posts: ['GET','/v1/threads/posts'], threads_insights: ['GET','/v1/threads/insights'], threads_post_insights: ['GET','/v1/threads/post-insights'], threads_replies: ['GET','/v1/threads/replies'], reply_threads: ['POST','/v1/threads/reply'], threads_mentions: ['GET','/v1/threads/mentions'], threads_quota: ['GET','/v1/threads/quota'], instagram_profile: ['GET','/v1/instagram/profile'], list_instagram_media: ['GET','/v1/instagram/media'], instagram_insights: ['GET','/v1/instagram/insights'], instagram_media_insights: ['GET','/v1/instagram/media-insights'], instagram_comments: ['GET','/v1/instagram/comments'], reply_instagram_comment: ['POST','/v1/instagram/reply'], instagram_quota: ['GET','/v1/instagram/quota'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], create_idea_column: ['POST','/v1/idea-columns'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], list_feed: ['GET','/v1/feed'], list_mentions: ['GET','/v1/mentions'], list_workspaces: ['GET','/v1/workspaces'], create_workspace: ['POST','/v1/workspaces'], create_connect_link: ['POST','/v1/connect-links'], list_connect_links: ['GET','/v1/connect-links'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], insights_summary: ['GET','/v1/insights/summary'] };
+          const routes = { me: ['GET','/v1/me'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], sync_threads_account: ['POST','/v1/accounts/sync-threads'], sync_youtube_channel: ['POST','/v1/accounts/sync-youtube'], youtube_channel: ['GET','/v1/youtube/channel'], list_youtube_videos: ['GET','/v1/youtube/videos'], youtube_video_status: ['GET','/v1/youtube/video-status'], youtube_insights: ['GET','/v1/youtube/insights'], youtube_comments: ['GET','/v1/youtube/comments'], reply_youtube_comment: ['POST','/v1/youtube/reply'], youtube_quota: ['GET','/v1/youtube/quota'], threads_profile: ['GET','/v1/threads/profile'], list_threads_posts: ['GET','/v1/threads/posts'], threads_insights: ['GET','/v1/threads/insights'], threads_post_insights: ['GET','/v1/threads/post-insights'], threads_replies: ['GET','/v1/threads/replies'], reply_threads: ['POST','/v1/threads/reply'], threads_mentions: ['GET','/v1/threads/mentions'], threads_quota: ['GET','/v1/threads/quota'], instagram_profile: ['GET','/v1/instagram/profile'], list_instagram_media: ['GET','/v1/instagram/media'], instagram_insights: ['GET','/v1/instagram/insights'], instagram_media_insights: ['GET','/v1/instagram/media-insights'], instagram_comments: ['GET','/v1/instagram/comments'], reply_instagram_comment: ['POST','/v1/instagram/reply'], instagram_quota: ['GET','/v1/instagram/quota'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], create_idea_column: ['POST','/v1/idea-columns'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], calendar_posts: ['GET','/v1/calendar'], import_posts_csv: ['POST','/v1/posts/import-csv'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], list_feed: ['GET','/v1/feed'], list_mentions: ['GET','/v1/mentions'], list_workspaces: ['GET','/v1/workspaces'], create_workspace: ['POST','/v1/workspaces'], create_connect_link: ['POST','/v1/connect-links'], list_connect_links: ['GET','/v1/connect-links'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], insights_summary: ['GET','/v1/insights/summary'] };
           let route = routes[name];
           if (name === 'list_workspace_members') route = ['GET', `/v1/workspaces/${args.workspace_id || 'main'}/members`];
           if (name === 'invite_workspace_member') route = ['POST', `/v1/workspaces/${args.workspace_id || 'main'}/invites`];
           if (name === 'revoke_connect_link') route = ['DELETE', `/v1/connect-links/${args.id}`];
-          if (name === 'publish_post') route = ['POST', `/v1/posts/${args.id}/publish-now`]; if (name === 'schedule_post') route = ['POST', `/v1/posts/${args.id}/schedule`]; if (name === 'get_post_status') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'cancel_scheduled') route = ['POST', `/v1/posts/${args.id}/cancel`]; if (name === 'get_post') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'update_post') route = ['PATCH', `/v1/posts/${args.id}`]; if (name === 'retry_delivery') route = ['POST', `/v1/deliveries/${args.id}/retry`]; if (name === 'account_insights') route = ['GET', `/v1/accounts/${args.id}/insights`]; if (name === 'check_api_quota') route = ['GET', `/v1/accounts/${args.id}/quota`]; if (name === 'disconnect_account') route = ['DELETE', `/v1/accounts/${args.id}`]; if (name === 'delete_idea') route = ['DELETE', `/v1/ideas/${args.id}`]; if (name === 'update_idea') route = ['PATCH', `/v1/ideas/${args.id}`]; if (name === 'move_idea') route = ['POST', `/v1/ideas/${args.id}/move`]; if (name === 'idea_to_post') route = ['POST', `/v1/ideas/${args.id}/to-post`]; if (name === 'delete_link') route = ['DELETE', `/v1/links/${args.id}`]; if (name === 'delete_webhook') route = ['DELETE', `/v1/webhooks/${args.id}`]; if (name === 'delete_post') route = ['DELETE', `/v1/posts/${args.id}`];
+          if (name === 'publish_post') route = ['POST', `/v1/posts/${args.id}/publish-now`]; if (name === 'schedule_post') route = ['POST', `/v1/posts/${args.id}/schedule`]; if (name === 'get_post_status') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'cancel_scheduled') route = ['POST', `/v1/posts/${args.id}/cancel`]; if (name === 'get_post') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'update_post') route = ['PATCH', `/v1/posts/${args.id}`]; if (name === 'retry_delivery') route = ['POST', `/v1/deliveries/${args.id}/retry`]; if (name === 'account_insights') route = ['GET', `/v1/accounts/${args.id}/insights`]; if (name === 'check_api_quota') route = ['GET', `/v1/accounts/${args.id}/quota`]; if (name === 'disconnect_account') route = ['DELETE', `/v1/accounts/${args.id}`]; if (name === 'delete_idea') route = ['DELETE', `/v1/ideas/${args.id}`]; if (name === 'update_idea') route = ['PATCH', `/v1/ideas/${args.id}`]; if (name === 'move_idea') route = ['POST', `/v1/ideas/${args.id}/move`]; if (name === 'idea_to_post') route = ['POST', `/v1/ideas/${args.id}/to-post`]; if (name === 'delete_link') route = ['DELETE', `/v1/links/${args.id}`]; if (name === 'update_link') route = ['PATCH', `/v1/links/${args.id}`]; if (name === 'link_stats') route = ['GET', `/v1/links/${args.id}/stats`]; if (name === 'delete_webhook') route = ['DELETE', `/v1/webhooks/${args.id}`]; if (name === 'delete_post') route = ['DELETE', `/v1/posts/${args.id}`];
           if (!route) return json({ jsonrpc: '2.0', id: rpc.id ?? null, error: { code: -32602, message: 'tool tidak dikenal' } });
           const innerUrl = new URL(route[1], url.origin);
           if (route[0] === 'GET') for (const [k, v] of Object.entries(args)) if (v !== undefined && v !== null) innerUrl.searchParams.set(k, String(v));
@@ -1167,6 +1173,8 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
     if (path === '/auth/logout') { await destroySession(env, request); const h = new Headers({ location: '/login' }); h.append('set-cookie', 'bk_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax'); h.append('set-cookie', 'bk_tiktok_conn=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax'); return new Response(null, { status: 302, headers: h }); }
       const brandAsset = brandAssetResponse(path); if (brandAsset) return brandAsset;
       if (path === '/health') return json({ ok: true, service: 'bereskonten', version: '0.1.0' });
+      const shortLink = path.match(/^\/l\/([^/]+)$/);
+      if (shortLink && method === 'GET') return handleShortLink(env, request, decodeURIComponent(shortLink[1]));
       if (path === '/v1/openapi.json') return json({ openapi: '3.1.0', info: { title: 'BeresKonten API', version: '0.1.0' }, endpoints: ENDPOINTS });
       // REST /v1 selalu wajib API key. Key dari dashboard terikat user
       // pemiliknya; key lama/master tanpa user tidak bisa akses data per-user.
@@ -1183,7 +1191,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           apiUserId = found.user_id || null;
         }
       }
-      const body = method === 'GET' || method === 'DELETE' ? {} : await request.json().catch(() => ({}));
+      const body = method === 'GET' || method === 'DELETE' ? {} : (path === '/v1/posts/import-csv' && (request.headers.get('content-type') || '').includes('csv') ? { csv: await request.text() } : await request.json().catch(() => ({})));
 
       if (path === '/v1/me' && method === 'GET') return json({ name: 'BeresKonten', timezone: 'Asia/Jakarta', platforms: PLATFORMS });
 
@@ -1364,10 +1372,34 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         } catch (err) { return fail(err.status || 400, err.code || 'ideas_failed', err.message); }
         return fail(405, 'method_not_allowed', 'Method tidak didukung untuk ideas');
       }
-      if (path === '/v1/links') {
-        await env.DB.prepare('CREATE TABLE IF NOT EXISTS links (id TEXT PRIMARY KEY, url TEXT, clicks INTEGER DEFAULT 0, created_at TEXT)').run();
-        if (method === 'POST') { const id = crypto.randomUUID().slice(0,8); await env.DB.prepare('INSERT INTO links (id, url, created_at) VALUES (?, ?, ?)').bind(id, body.url || '', now()).run(); return json({ id, url: body.url || '', short_url: url.origin + '/l/' + id }); }
-        const { results } = await env.DB.prepare('SELECT * FROM links ORDER BY created_at DESC').all(); return json({ data: results });
+      if (path === '/v1/calendar' && method === 'GET') {
+        try {
+          return json(await calendarPosts(env, {
+            view: url.searchParams.get('view') || 'month',
+            date: url.searchParams.get('date') || undefined,
+            from: url.searchParams.get('from') || undefined,
+            to: url.searchParams.get('to') || undefined,
+            timezone: url.searchParams.get('timezone') || 'Asia/Jakarta',
+          }));
+        } catch (err) { return fail(err.status || 400, err.code || 'calendar_failed', err.message); }
+      }
+      if (path === '/v1/posts/import-csv' && method === 'POST') {
+        try { return json(await importPostsCsv(env, apiUserId, body)); }
+        catch (err) { return fail(err.status || 400, err.code || 'import_failed', err.message); }
+      }
+      if (path === '/v1/links' || path.startsWith('/v1/links/')) {
+        if (!apiUserId) return fail(403, 'api_key_not_bound_to_user', 'API key ini belum terikat user. Buat API key baru dari dashboard agar link terisolasi per user');
+        const origin = 'https://' + (request.headers.get('x-forwarded-host') || url.host);
+        try {
+          if (path === '/v1/links' && method === 'GET') return json(await listLinks(env, apiUserId, url.searchParams.get('workspace_id') || undefined, origin));
+          if (path === '/v1/links' && method === 'POST') return json({ data: await createLink(env, apiUserId, body, origin) }, 201);
+          const statsMatch = path.match(/^\/v1\/links\/([^/]+)\/stats$/);
+          if (statsMatch && method === 'GET') return json(await linkStats(env, apiUserId, decodeURIComponent(statsMatch[1]), { workspace_id: url.searchParams.get('workspace_id') || undefined, days: url.searchParams.get('days') || 30, origin }));
+          const linkMatch = path.match(/^\/v1\/links\/([^/]+)$/);
+          if (linkMatch && method === 'PATCH') return json({ data: await updateLink(env, apiUserId, decodeURIComponent(linkMatch[1]), body, origin) });
+          if (linkMatch && method === 'DELETE') return json({ data: await deleteLink(env, apiUserId, decodeURIComponent(linkMatch[1]), url.searchParams.get('workspace_id') || undefined) });
+        } catch (err) { return fail(err.status || 400, err.code || 'links_failed', err.message); }
+        return fail(405, 'method_not_allowed', 'Method tidak didukung untuk links');
       }
       if (path === '/v1/media' && method === 'GET') return json({ data: [] });
 
@@ -1456,7 +1488,6 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         } catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message + ' (kirim DM butuh izin pages_messaging dan jendela 24 jam)'); }
       }
 
-      const delLink = path.match(/^\/v1\/links\/(.+)$/); if (delLink && method === 'DELETE') { await env.DB.prepare('DELETE FROM links WHERE id = ?').bind(delLink[1]).run(); return json({ ok: true }); }
       const delHook = path.match(/^\/v1\/webhooks\/(.+)$/); if (delHook && method === 'DELETE') { await env.DB.prepare('DELETE FROM webhooks WHERE id = ?').bind(delHook[1]).run(); return json({ ok: true }); }
       const delAcc = path.match(/^\/v1\/accounts\/(.+)$/); if (delAcc && method === 'DELETE') { await env.DB.prepare('DELETE FROM connections WHERE id = ?').bind(delAcc[1]).run(); return json({ ok: true }); }
       if (path === '/v1/posts/counts' && method === 'GET') { const { results } = await env.DB.prepare('SELECT status, COUNT(*) c FROM posts GROUP BY status').all(); return json({ data: results }); }
