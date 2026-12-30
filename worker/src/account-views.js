@@ -127,17 +127,40 @@ export function workspacesView(workspaces = [], notice = '') {
       <div class="actions"><button class="primary" type="submit">Buat workspace</button></div></div></form>`);
 }
 
-export function membersView(user) {
-  return block('user','Anggota workspace',`<div class="lineup"><strong>${esc(user?.name || user?.email)} · Kamu</strong><a href="/dashboard/workspaces">Lihat workspace</a></div>
-    <div class="sets">${entry('Owner','Kelola semua akses, termasuk tagihan dan penghapusan workspace.')}
-    ${entry('Admin','Kelola akun, post, dan anggota tanpa akses tagihan.')}
-    ${entry('Editor','Buat, edit, dan terbitkan post.') }${entry('Viewer','Lihat post dan statistik.')}</div>`)
-    + block('mail','Undang anggota',`${note('Pengiriman undangan melalui email belum tersedia.')}
-      <fieldset disabled><legend>Undangan berlaku selama 7 hari</legend><div class="options-stack">
-      <label>Email<input type="email" placeholder="nama@contoh.id"></label>
-      ${choices('Peran',radios('role',['Admin','Editor','Viewer'].map(r=>[r,r]),'Admin'))}
-      ${unavailable('Kirim undangan')}</div></fieldset>`)
-    + block('clock','Aktivitas','<p>Belum ada aktivitas anggota yang ditampilkan.</p>');
+export function membersView(user, data = {}) {
+  const ws = data.workspace || {};
+  const role = data.your_role || 'owner';
+  const members = data.members || [];
+  const invites = data.pending_invites || [];
+  const workspaces = data.workspaces || [];
+  const roleLabel = r => ({ owner: 'Owner', admin: 'Admin', member: 'Member' }[r] || r);
+  const wsLinks = workspaces.length > 1
+    ? `<div class="row wrap">${workspaces.map(w =>
+        `<a href="/dashboard/members?workspace_id=${esc(w.id)}">${esc(w.name)} (${esc(roleLabel(w.role))})</a>`).join('')}</div>` : '';
+  const memberRows = members.length ? `<ul class="account-list">${members.map(m =>
+    `<li><strong>${esc(m.name || m.email)}</strong><span>${esc(m.email)} · ${esc(roleLabel(m.role))}${m.user_id === user?.id ? ' · Kamu' : ''}</span>${
+      role === 'owner' && m.role !== 'owner'
+        ? `<form method="post" action="/dashboard/members/remove"><input type="hidden" name="workspace_id" value="${esc(ws.id)}"><input type="hidden" name="member_id" value="${esc(m.id)}"><button type="submit">Keluarkan</button></form>` : ''}</li>`).join('')}</ul>`
+    : '<p>Belum ada anggota.</p>';
+  const inviteRows = invites.length ? `<ul class="account-list">${invites.map(i =>
+    `<li><strong>${esc(i.email)}</strong><span>${esc(roleLabel(i.role))} · berlaku sampai ${esc(String(i.expires_at).slice(0, 10))}</span>${
+      role === 'owner'
+        ? `<form method="post" action="/dashboard/members/revoke"><input type="hidden" name="workspace_id" value="${esc(ws.id)}"><input type="hidden" name="invite_id" value="${esc(i.id)}"><button type="submit">Cabut undangan</button></form>` : ''}</li>`).join('')}</ul>` : '';
+  const inviteBlock = role === 'owner'
+    ? block('mail','Undang anggota',`${data.notice ? `<p class="notice" role="status">${esc(data.notice)}</p>` : ''}
+      ${data.invite_link ? `<div class="lineup align-end"><label>Tautan undangan<input id="invite-link" value="${esc(data.invite_link)}" readonly></label>${copy('invite-link','Salin tautan')}</div>${feedback('invite-link')}` : ''}
+      <form method="post" action="/dashboard/members/invite"><input type="hidden" name="workspace_id" value="${esc(ws.id)}">
+      <fieldset><legend>Undangan berlaku selama 7 hari</legend><div class="options-stack">
+      <label>Email<input type="email" name="email" required placeholder="nama@contoh.id"></label>
+      ${choices('Peran',radios('role',[['admin','Admin'],['member','Member']],'member'))}
+      <div class="actions"><button class="primary" type="submit">Buat undangan</button></div></div></fieldset></form>
+      ${inviteRows ? `<h3>Undangan menunggu</h3>${inviteRows}` : ''}`)
+    : block('mail','Undang anggota',note('Hanya pemilik workspace yang bisa mengundang anggota.'));
+  return block('user',`Anggota workspace${ws.name ? ' · ' + esc(ws.name) : ''}`,`${wsLinks}${memberRows}
+    <div class="sets">${entry('Owner','Pemilik workspace. Mengundang, mencabut undangan, dan mengeluarkan anggota.')}
+    ${entry('Admin','Anggota dengan peran admin.')}
+    ${entry('Member','Anggota biasa.')}</div>`)
+    + inviteBlock;
 }
 
 export function integrationsView() {
