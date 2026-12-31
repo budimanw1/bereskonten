@@ -1241,7 +1241,7 @@ dialog :is(input,textarea,select){font-size:1rem}
     pending.delete(link);
     link.removeAttribute('aria-busy');
   }
-  $('a.btn[href^="/"]').forEach(link => link.addEventListener('click', event => {
+  $$('a.btn[href^="/"]').forEach(link => link.addEventListener('click', event => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     if (pending.has(link)) return event.preventDefault();
     link.setAttribute('aria-busy', 'true');

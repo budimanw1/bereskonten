@@ -65,13 +65,14 @@ export function renderDocs(slug, {readingStyles,readingClient,publicHeader,publi
   const id = Object.hasOwn(aliases,raw)?aliases[raw]:raw;
   const index = topics.findIndex(item=>item.id===id);
   const [title,lead,...parts] = index<0?['Topik tidak ditemukan','Cari judul, nama tool, atau endpoint. Kamu juga bisa melanjutkan dari topik berikut.']:guide[id];
+  const tabTitle = id === '' ? title : `${title} · ${guide[''][0]}`;
   const [section,group] = groups.find(([, ,ids])=>ids.includes(id)) || ['panduan','Pencarian'];
   const nav = groups.filter(([cat])=>cat===section).map(([,heading,ids])=>`<h2>${esc(heading)}</h2>${ids.map(key=>
     `<a href="${url(key)}"${id===key?' aria-current="page"':''}>${esc(guide[key][0])}</a>`).join('')}`).join('');
   const pager = (topic,label,rel)=>!topic?'':`<a rel="${rel}" href="${url(topic.id)}"><span>${label}</span>${esc(guide[topic.id][0])}</a>`;
   const links = index<0 ? related[''] : related[id];
   return `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>${esc(title)} · Panduan BeresKonten</title><meta name="description" content="${esc(lead)}">
+    <title>${esc(tabTitle)}</title><meta name="description" content="${esc(lead)}">
     ${index<0?'<meta name="robots" content="noindex">':''}
     <link rel="icon" href="/favicon.ico"><style>${readingStyles}${docsStyles}</style></head>
     <body>${publicHeader(section)}
