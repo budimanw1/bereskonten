@@ -1,3 +1,5 @@
+import { stats } from './dashboard-stats.js';
+import { statsStyles } from './dashboard-stats-styles.js';
 import { links } from './dashboard-links.js';
 import { linksStyles } from './dashboard-links-styles.js';
 import { ideas } from './dashboard-ideas.js';
@@ -32,17 +34,15 @@ function compose({destinations}) {
     <div><button>Jadwalkan</button></div></form>`;
 }
 
-function series(rows,key,label) {
-  const max = Math.max(1,...rows.map(r=>r[key]));
-  return `<div class="db-series">${rows.map(r=>`<div><span>${esc(r.day)}</span><meter aria-label="${label} ${esc(r.day)}" min="0" max="${max}" value="${Number(r[key])}"></meter><b>${Number(r[key])}</b></div>`).join('')}</div>`;
-}
-
-const panels = {overview,compose,queue,ideas,calendar,links,inbox,
-  stats: ({activity}) => card('Post dibuat dalam 30 hari terakhir',series(activity,'count','Post'))};
+const panels = {overview,compose,queue,ideas,calendar,links,inbox,stats};
 
 export function dashboardHomeHtml(model) {
   const {user,error,ok} = model;
   const page = panels[model.page] ? model.page : 'overview';
+  if (page === 'stats') {
+    return shellPage({title:titles.stats, active:'main-stats', user, scheduled:model.counts?.scheduled,
+      pageStyles:statsStyles, body:stats(model,statuses,time)});
+  }
   if (page === 'links') {
     return shellPage({
       title:'Tautan singkat', active:'main-links', user, scheduled:model.counts?.scheduled,

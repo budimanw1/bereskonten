@@ -94,6 +94,17 @@ export async function dashboardPage(env, request, url, model, csrfGuard) {
       data.board = await listIdeas(env,uid,ws);
       data.ideaResult = q.get('result');
     }
+    if (page === 'stats') {
+      // Use the full session-scoped period, never the first paginated queue page.
+      const days = [7,14,30,90].includes(Number(q.get('days'))) ? Number(q.get('days')) : 30;
+      const today = new Date(Date.now()+7*3600000).toISOString().slice(0,10);
+      const end = Date.parse(today+'T00:00:00+07:00') + 86400000;
+      const from = new Date(end-days*86400000).toISOString();
+      const to = new Date(end).toISOString();
+      data.statsFilter = {days, platform:q.get('platform') || '', account:q.get('account') || '', ws,
+        start:new Date(end-days*86400000+7*3600000).toISOString().slice(0,10), today};
+      data.statsPosts = (await calendarPosts(env,{ownerUserId:uid,workspace_id:ws,from,to,timezone:'Asia/Jakarta'})).data;
+    }
     if (page === 'links') {
       data.linkResult = q.get('result');
       data.savedLink = q.get('saved');
