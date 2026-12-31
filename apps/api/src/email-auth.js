@@ -24,7 +24,7 @@ const b64url = (bytes) => b64(bytes).replace(/\+/g, '-').replace(/\//g, '_').rep
 const hex = (bytes) => [...bytes].map((x) => x.toString(16).padStart(2, '0')).join('');
 
 function html(body, status = 200, extraHeaders = {}) {
-  return new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8', ...extraHeaders } });
+  return new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-store', ...extraHeaders } });
 }
 function redirect(location, cookies = []) {
   const headers = new Headers({ location });
@@ -201,7 +201,7 @@ export async function handleEmailAuth(request, env, url, path) {
       ? await env.DB.prepare('SELECT id, password_hash, email_verified_at, status FROM users WHERE email = ?').bind(email).first()
       : null;
     const ok = user?.password_hash ? await verifyPassword(password, user.password_hash) : false;
-    if (!ok) return html(loginPage({ message: 'Email atau kata sandi salah. Coba lagi, ya.' }), 401);
+    if (!ok) return html(loginPage({ email: validEmail(email) ? email : '', message: 'Email atau kata sandi salah. Coba lagi, ya.' }), 401);
     if (!user.email_verified_at) {
       return html(checkEmailPage({ email, sent: emailProviderStatus(env).configured, message: 'Email kamu belum terkonfirmasi, jadi belum bisa masuk. Selesaikan konfirmasi dulu, ya.' }),
         403, { 'set-cookie': pendingCookie(email) });

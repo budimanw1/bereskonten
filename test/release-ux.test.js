@@ -1,3 +1,4 @@
+import { removeWebhook } from '../apps/api/src/remove-webhook.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { welcomeTarget } from '../apps/api/src/welcome-target.js';
@@ -48,4 +49,15 @@ test('Billing presents every supported duration at catalog totals',()=>{
     const input = html.split('value="'+plan.id+'"')[1]?.split('>')[0] || '';
     for (const [months,total] of Object.entries(plan.totals)) assert.ok(input.includes(`data-m${months}="${total}"`));
   }
+});
+
+test('Revoke reports changed rows and never turns a D1 failure into success',async()=>{
+  const db = result => ({ prepare:()=>({bind:(id,owner)=>({
+    run:async()=>{ assert.equal(id,'hook-a'); assert.equal(owner,'user-a'); return result; }
+  })}) });
+  const remove = result => removeWebhook(db(result),'user-a','hook-a');
+  assert.deepEqual(await remove({success:true,meta:{changes:1}}),{ok:true,removed:true});
+  assert.deepEqual(await remove({success:true,meta:{changes:0}}),{ok:true,removed:false});
+  await assert.rejects(remove({success:false}));
+  await assert.rejects(remove({success:true}));
 });

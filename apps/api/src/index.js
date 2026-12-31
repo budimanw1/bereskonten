@@ -1,3 +1,4 @@
+import { removeWebhook } from './remove-webhook.js';
 import { legacyDocument, inviteDocument, demoProfile, demoVideos, demoForm, demoStatus } from '../../web/src/legacy-views.js';
 import { escapeUI as escapeDemoText } from '../../../packages/ui/src/ui-system.js';
 // BeresKonten API — entry Cloudflare Worker (apps/api) + D1 + Cron Trigger.
@@ -1005,6 +1006,10 @@ async function handleRequestInner(request, env) {
       if (path === '/dashboard' || path.startsWith('/dashboard/') || path === '/welcome') {
         const gateUser = await currentUser(env, request);
         if (!gateUser) return new Response(null, { status: 302, headers: { location: '/login' } });
+        // Auth entry views need only the existing gate decision, never dashboard data.
+        if (method === 'HEAD' && path === '/dashboard') {
+          return new Response(null, { status: 200, headers: { 'content-type':'text/html; charset=utf-8', 'cache-control':'private, no-store' } });
+        }
         request.__bkUser = gateUser;
       }
 
@@ -2673,10 +2678,7 @@ async function handleRequestInner(request, env) {
       const delHook = path.match(/^\/v1\/webhooks\/(.+)$/);
       if (delHook && method === 'DELETE') {
         try {
-          const result = await env.DB.prepare('DELETE FROM webhooks WHERE id = ? AND user_id = ?')
-            .bind(delHook[1], apiUserId).run();
-          if (!result.success || !Number.isInteger(result.meta?.changes)) throw new Error();
-          return json({ ok: true, removed: result.meta.changes > 0 });
+          return json(await removeWebhook(env.DB, apiUserId, delHook[1]));
         } catch {
           return fail(503, 'webhook_delete_unconfirmed', 'Pencabutan belum terkonfirmasi. Muat ulang daftar sebelum mencoba lagi.');
         }

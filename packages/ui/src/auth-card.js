@@ -40,10 +40,11 @@ const assist = `<script>(() => {
   }
 })();</script>`;
 
-export function authDocument({title, sub, inner, split = false}) {
+export function authDocument({title, sub, inner, split = false, login = false}) {
   return `<!doctype html><html lang="id"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)} | BeresKonten</title><link rel="icon" href="/favicon.ico">
+<title>${esc(title.replace(/ BeresKonten$/, ''))} | BeresKonten</title>
+${login ? '<meta name="description" content="Masuk ke BeresKonten dengan Google atau email. Konten tayang, urusan beres.">' : ''}<link rel="icon" href="/favicon.ico">
 <script>${publicBoot}</script><style>${A11Y_CSS}${AUTH_CSS}
 main.card .visibility{min-height:2.75rem;padding:.5rem;background:transparent;color:var(--bk-link);border:0;text-decoration:underline;cursor:pointer}
 main.card .logo{display:block;text-decoration:none}
@@ -51,8 +52,9 @@ main.card #wiz .google{height:auto;white-space:normal;text-align:center}
 main.card #wiz [data-step] h2:focus{outline:2px solid var(--bk-focus);outline-offset:3px}
 main.card .btn.ghost{color:var(--bk-ink);background:var(--bk-paper);border:1px solid var(--bk-control)}
 </style></head><body>${split ? `<div class="auth-split">${AUTH_BRAND_HTML}` : ''}
-<main class="card">${split ? '' : '<a class="logo" href="/" aria-label="BeresKonten, beranda">Beres<span>Konten</span></a><p class="tagline">Konten tayang, urusan beres.</p>'}
+<main class="card" id="utama" tabindex="-1">${split ? '' : '<a class="logo" href="/" aria-label="BeresKonten, beranda">Beres<span>Konten</span></a><p class="tagline">Konten tayang, urusan beres.</p>'}
+${split ? '<a class="back" href="/">← Kembali ke beranda</a>' : ''}
 <h1>${esc(title)}</h1><p class="sub">${esc(sub)}</p>${inner}
-<p class="legal">Dengan melanjutkan, kamu menyetujui <a href="/terms">Syarat Layanan</a> dan <a href="/privacy">Kebijakan Privasi</a> BeresKonten.</p>
+<p class="legal">Dengan ${login ? 'masuk' : split ? 'mendaftar' : 'melanjutkan'}, kamu menyetujui <a href="/terms">Syarat Layanan</a> dan <a href="/privacy">Kebijakan Privasi</a> BeresKonten.</p>
 </main>${split ? '</div>' : assist}</body></html>`;
 }
