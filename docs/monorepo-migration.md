@@ -1,6 +1,6 @@
 # Migrasi monorepo BeresKonten
 
-Status: tahap 4 selesai (seluruh domain API sisa fisik di apps/api, termasuk QRIS), cutover deploy belum dilakukan.
+Status: cutover entry dilakukan — entry Worker fisik di apps/api/src/index.js (worker/wrangler.toml main menunjuk ke sana), entry Pages fisik di apps/web/src/pages-worker.js (pages/_worker.js shim). Shim modul lama di worker/src masih ada sampai satu deploy stabil terbukti, lalu dihapus.
 
 ```text
 bereskonten/
@@ -46,9 +46,7 @@ pasangan fisik/shim itu.
 
 ## Tahap berikut
 
-- Ekstrak `packages/ui` shell/komponen dashboard oleh pemilik UI (ChatGPT);
-  tahap 2 baru token/style/ikon, shell masih di `worker/src`.
-- Pindahkan view web lain (dashboard-home/pages, account-views) ke
-  `apps/web/src` setelah shell UI pindah.
-- Terakhir ganti konfigurasi Cloudflare ke entry apps (wrangler main dan
-  Pages output) dan verifikasi live; hapus shim setelah satu deploy stabil.
+- Setelah deploy cutover stabil: hapus shim di `worker/src` dan arahkan
+  import tes ke path fisik apps/packages.
+- Konfigurasi Pages di dashboard Cloudflare (output dir `pages/`) tetap;
+  `pages/_worker.js` hanya shim ke apps/web.
