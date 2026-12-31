@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import {
-  ensureAdminSchema, isSuperAdmin, getAdminSummary, handleAdminSummary,
+  ensureAdminSchema, isSuperAdmin, requireSuperAdmin, getAdminSummary, handleAdminSummary,
 } from '../apps/api/src/admin.js';
 
 // Shim D1 minimal di atas SQLite bawaan Node (sejalan test billing).
@@ -47,8 +47,8 @@ async function seed(env) {
     CREATE TABLE error_logs (id TEXT PRIMARY KEY, code TEXT, message TEXT, created_at TEXT);
   `);
   const user = db.prepare('INSERT INTO users VALUES (?,?,?,?,?,?,?,?,?)');
-  // Super admin lewat email env; trial aktif.
-  user.run('u-admin', 'boss@example.test', 'Boss', 'google', null, null, iso(NOW + 5 * DAY), 0, iso(NOW - 40 * DAY));
+  // Super admin lewat users.is_admin; trial aktif.
+  user.run('u-admin', 'boss@example.test', 'Boss', 'google', null, null, iso(NOW + 5 * DAY), 1, iso(NOW - 40 * DAY));
   // Super admin lewat is_admin; paket berbayar aktif.
   user.run('u-super2', 'super2@example.test', 'Super2', 'email', 'pro', iso(NOW + 20 * DAY), null, 1, iso(NOW - 3 * DAY));
   // User biasa paket kedaluwarsa -> free; baru daftar.
@@ -82,7 +82,7 @@ async function seed(env) {
 }
 
 test('ringkasan super admin: user, workspace, akun, post, revenue, voucher, error', async () => {
-  const env = makeEnv({ ADMIN_EMAILS: 'boss@example.test' });
+  const env = makeEnv();
   await seed(env);
   const s = await getAdminSummary(env, { now: NOW });
   assert.equal(s.users.total, 3);
@@ -110,12 +110,14 @@ test('ringkasan super admin: user, workspace, akun, post, revenue, voucher, erro
   assert.deepEqual(s.errors, { last_24h: 1, last_7d: 2, by_code_7d: { db_error: 2 } });
 });
 
-test('hanya super admin: email env atau is_admin; user biasa 403, tanpa user 401', async () => {
-  const env = makeEnv({ ADMIN_EMAILS: 'boss@example.test' });
+test('hanya super admin dari database: env email dan spoof klien ditolak', async () => {
+  const env = makeEnv({ ADMIN_EMAILS: 'free@example.test' });
   await seed(env);
-  assert.equal(await isSuperAdmin(env, { id: 'u-admin', email: 'BOSS@example.test' }), true);
-  assert.equal(await isSuperAdmin(env, { id: 'u-super2', email: 'super2@example.test' }), true);
+  assert.equal(await isSuperAdmin(env, { id: 'u-admin' }), true);
+  assert.equal(await isSuperAdmin(env, { id: 'u-super2' }), true);
   assert.equal(await isSuperAdmin(env, { id: 'u-free', email: 'free@example.test' }), false);
+  assert.equal(await isSuperAdmin(env, { id: 'u-free', is_admin: 1, role: 'super_admin' }), false);
+  assert.equal(await isSuperAdmin(env, { email: 'boss@example.test', is_admin: 1 }), false);
   assert.equal(await isSuperAdmin(env, null), false);
 
   const denied = await handleAdminSummary(env, {
@@ -129,7 +131,7 @@ test('hanya super admin: email env atau is_admin; user biasa 403, tanpa user 401
 });
 
 test('pembacaan ringkasan tercatat di audit log tanpa secret', async () => {
-  const env = makeEnv({ ADMIN_EMAILS: 'boss@example.test' });
+  const env = makeEnv();
   await seed(env);
   const res = await handleAdminSummary(env, {
     user: { id: 'u-admin', email: 'boss@example.test' }, authMethod: 'api_key', now: NOW,
@@ -146,11 +148,49 @@ test('pembacaan ringkasan tercatat di audit log tanpa secret', async () => {
 });
 
 test('DB kosong/tabel belum ada: ringkasan nol, tidak meledak', async () => {
-  const env = makeEnv({ ADMIN_EMAILS: 'boss@example.test' });
+  const env = makeEnv();
   env._db.exec('CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT)');
   await ensureAdminSchema(env);
   const s = await getAdminSummary(env, { now: NOW });
   assert.equal(s.users.total, 0);
   assert.equal(s.revenue.paid_total_idr, 0);
   assert.deepEqual(s.accounts.by_platform, {});
+});
+
+
+test('middleware requireSuperAdmin: 401 tanpa login, 403 user biasa, 200 super admin', async () => {
+  const env = makeEnv();
+  await seed(env);
+  const req = () => new Request('https://bereskonten.test/v1/admin/summary');
+  const anon = await requireSuperAdmin(env, req(), { user: null });
+  assert.equal(anon.ok, false);
+  assert.equal(anon.response.status, 401);
+  const ordinary = await requireSuperAdmin(env, req(), {
+    user: { id: 'u-free', role: 'admin', account_type: 'agency' },
+  });
+  assert.equal(ordinary.ok, false);
+  assert.equal(ordinary.response.status, 403);
+  const ok = await requireSuperAdmin(env, req(), { user: { id: 'u-admin' } });
+  assert.equal(ok.ok, true);
+});
+
+test('middleware CSRF: aksi sesi POST/PATCH wajib token, API key bebas CSRF', async () => {
+  const env = makeEnv();
+  await seed(env);
+  for (const method of ['POST', 'PATCH']) {
+    const req = new Request('https://bereskonten.test/v1/admin/users/u-free', { method });
+    const denied = await requireSuperAdmin(env, req, {
+      user: { id: 'u-admin' }, authMethod: 'session', csrfGuard: async () => false,
+    });
+    assert.equal(denied.response.status, 403);
+    assert.equal((await denied.response.json()).error.code, 'csrf_failed');
+    const allowed = await requireSuperAdmin(env, req, {
+      user: { id: 'u-admin' }, authMethod: 'session', csrfGuard: async () => true,
+    });
+    assert.equal(allowed.ok, true);
+    const apiKey = await requireSuperAdmin(env, req, {
+      user: { id: 'u-admin' }, authMethod: 'api_key',
+    });
+    assert.equal(apiKey.ok, true);
+  }
 });

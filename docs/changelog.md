@@ -2,6 +2,11 @@
 
 ## 31 Desember 2026
 
+- Keamanan super admin tahap 1: middleware satu pintu semua `/v1/admin/*`
+  (401 tanpa login, 403 bukan super admin, rate limit, CSRF aksi sesi),
+  super admin hanya `users.is_admin` lewat migrasi/database, email
+  hardcoded dan jalur env dihapus.
+
 - Backend ringkasan super admin tahap pertama: `GET /v1/admin/summary`
   khusus super admin (sesi atau API key scope admin milik super admin),
   berisi user, workspace, akun, post, revenue invoice, voucher, dan error,

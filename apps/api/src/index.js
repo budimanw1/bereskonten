@@ -31,7 +31,7 @@ import { handleAccountSecurity } from './account-security.js';
 import { handleQrisListenerWebhook, handleQrisBillingRequest, isQrisBillingPath, qrisListenerConfigured } from './qris-payments.js';
 import { withObservability, observabilityReadiness, errorSummary, pruneErrorLogs, maybeSendErrorAlert, normalizeRoute, redactString } from './observability.js';
 import { handleBillingVoucherRequest, isBillingVoucherPath, createVoucher, listVouchers, deactivateVoucher, expireBillingInvoices } from './billing-vouchers.js';
-import { handleAdmin, handleAdminSummary } from './admin.js';
+import { handleAdmin, handleAdminSummary, requireSuperAdmin } from './admin.js';
 import { getProfile, updateProfile, listPostingTimes, replacePostingTimes, addPostingTime, deletePostingTime, updateWorkspaceTimezone, nextQueueSlot, changePassword } from './profile-prefs.js';
 import { linkedinConfigured, linkedinScopes, linkedinAuthUrl, linkedinExchangeCode, linkedinProfile, linkedinToken, syncLinkedinDestinations, linkedinPost, linkedinPosts, linkedinInsights } from './linkedin.js';
 import { buildPinterestAffiliatePin, ensurePinterestPostColumns, validateHttpsUrl, validateShopeeAffiliateUrl, addAffiliateDisclosure, assertNoFalseClaims } from './pinterest-affiliate.js';
@@ -1836,17 +1836,39 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           return isBillingVoucherPath(path) ? handleBillingVoucherRequest(env, billingArgs) : handleQrisBillingRequest(env, billingArgs);
         }
       }
-      // Ringkasan super admin: sesi login super admin langsung dilayani;
-      // tanpa sesi jatuh ke gerbang API key scope admin di bawah, lalu
-      // role super admin pemilik key dicek lagi di handleAdminSummary.
-      if (path === '/v1/admin/summary') {
-        if (method !== 'GET') return fail(405, 'method_not_allowed', 'Ringkasan super admin hanya menerima GET');
+      // Middleware satu pintu semua /v1/admin/* (termasuk route admin yang
+      // belum ada): rate limit, 401 tanpa login, 403 bukan super admin,
+      // role dibaca dari database, CSRF untuk aksi sesi yang mengubah data.
+      if (path === '/v1/admin' || path.startsWith('/v1/admin/')) {
+        const limited = await enforceRateLimit(env, request, { limit: 60, route: method + ' /v1/admin/*' }).catch(() => null);
+        if (limited) return limited;
+        const dispatchAdmin = async (user, authMethod) => {
+          const gate = await requireSuperAdmin(env, request, {
+            user, authMethod,
+            csrfGuard: () => csrfGuard(env, request, url),
+          });
+          if (!gate.ok) return gate.response;
+          if (path !== '/v1/admin/summary') return fail(404, 'not_found', 'Endpoint admin tidak ditemukan');
+          if (method !== 'GET') return fail(405, 'method_not_allowed', 'Ringkasan super admin hanya menerima GET');
+          return handleAdminSummary(env, { user, authMethod });
+        };
         const adminSessionUser = await currentUser(env, request).catch(() => null);
-        if (adminSessionUser) {
-          const limited = await enforceRateLimit(env, request, { limit: 60, route: 'GET /v1/admin/summary' }).catch(() => null);
-          if (limited) return limited;
-          return handleAdminSummary(env, { user: adminSessionUser, authMethod: 'session' });
+        if (adminSessionUser) return dispatchAdmin(adminSessionUser, 'session');
+        const presented = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+        if (!presented) return dispatchAdmin(null, 'api_key');
+        if (env.BERESKONTEN_API_KEY && presented === env.BERESKONTEN_API_KEY) {
+          return fail(403, 'super_admin_required', 'Khusus super admin BeresKonten');
         }
+        await ensureWorkspaceSchema(env); await ensureBackendHardeningSchema(env).catch(() => {});
+        const digest = await sha256(presented);
+        const found = await env.DB.prepare('SELECT * FROM api_keys WHERE key_hash = ?').bind(digest).first().catch(() => null);
+        if (!found) return fail(401, 'unauthorized', 'Header Authorization: Bearer <api_key> wajib dan harus benar');
+        const authz = checkApiKeyRecord(found, 'admin');
+        if (!authz.ok) return fail(authz.status || 403, authz.code || 'api_key_forbidden', authz.message || 'API key tidak diizinkan');
+        if (!found.user_id) return fail(403, 'super_admin_required', 'Khusus super admin BeresKonten');
+        await touchApiKeyLastUsed(env, found.id, { lastUsedAt: found.last_used_at }).catch(() => {});
+        const keyOwner = await env.DB.prepare('SELECT id, email FROM users WHERE id = ?').bind(found.user_id).first().catch(() => null);
+        return dispatchAdmin(keyOwner || { id: found.user_id }, 'api_key');
       }
       if (path === '/v1/openapi.json') return json({ openapi: '3.1.0', info: { title: 'BeresKonten API', version: '0.1.0' }, endpoints: ENDPOINTS });
       // REST /v1 selalu wajib API key. Key dari dashboard terikat user
@@ -1861,7 +1883,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           const digest = presented ? await sha256(presented) : '';
           const found = presented ? await env.DB.prepare('SELECT * FROM api_keys WHERE key_hash = ?').bind(digest).first() : null;
           if (!found) return fail(401, 'unauthorized', 'Header Authorization: Bearer <api_key> wajib dan harus benar');
-          const requiredScope = path === '/v1/errors' || path === '/v1/errors/summary' || path === '/v1/admin/summary' || (path === '/v1/billing/vouchers' || path.startsWith('/v1/billing/vouchers/')) && path !== '/v1/billing/vouchers/validate' ? 'admin' : (method === 'GET' || method === 'HEAD' ? 'read' : 'write');
+          const requiredScope = path === '/v1/errors' || path === '/v1/errors/summary' || (path === '/v1/billing/vouchers' || path.startsWith('/v1/billing/vouchers/')) && path !== '/v1/billing/vouchers/validate' ? 'admin' : (method === 'GET' || method === 'HEAD' ? 'read' : 'write');
           const authz = checkApiKeyRecord(found, requiredScope);
           if (!authz.ok) return fail(authz.status || 403, authz.code || 'api_key_forbidden', authz.message || 'API key tidak diizinkan');
           apiUserId = found.user_id || null;
@@ -1873,10 +1895,6 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       if (path.startsWith('/v1/') && path !== '/v1/openapi.json' && path !== '/v1/me') {
         await ensureIsolation(env).catch(() => {});
         if (!apiUserId) return fail(403, 'api_key_not_bound_to_user', 'API key ini belum terikat user. Buat API key baru dari dashboard agar data terisolasi per user');
-      }
-      if (path === '/v1/admin/summary' && method === 'GET') {
-        const keyOwner = await env.DB.prepare('SELECT id, email FROM users WHERE id = ?').bind(apiUserId).first().catch(() => null);
-        return handleAdminSummary(env, { user: keyOwner || { id: apiUserId }, authMethod: 'api_key' });
       }
       if (path === '/v1/media' && method === 'POST' && (request.headers.get('content-type') || '').includes('multipart/form-data')) {
         try { const form=await request.formData(); const file=form.get('file'); if(!file||typeof file.arrayBuffer!=='function') return fail(400,'media_file_required','Field file wajib diisi'); const plan=await planForUser(env,apiUserId); return json({data:await uploadMedia(env,{userId:apiUserId,workspaceId:form.get('workspace_id')||null,file,filename:file.name,contentType:file.type,altText:form.get('alt_text')||null,plan:plan.plan})},201); }

@@ -1,5 +1,6 @@
-// Super admin BeresKonten: ringkasan backend (tahap pertama).
-// Hanya super admin: email di env ADMIN_EMAILS atau users.is_admin = 1.
+// Super admin BeresKonten: keamanan tahap 1 + ringkasan backend.
+// Hanya super admin dari database: users.is_admin = 1, ditetapkan lewat
+// migrasi/database, tidak lewat API, env, atau data kiriman klien.
 // Pemeriksaan selalu di backend; role workspace (owner/admin/member) dan
 // account_type publik (kreator/freelancer/agency) tidak memberi akses ini.
 // Setiap pembacaan ringkasan dicatat ke admin_audit_logs.
@@ -29,6 +30,10 @@ export async function ensureAdminSchema(env) {
   await env.DB.prepare(
     'CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit_logs(created_at DESC)'
   ).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS admin_migrations (
+    id TEXT PRIMARY KEY,
+    applied_at TEXT NOT NULL
+  )`).run();
   // Kolom super admin/paket ditambah aman bila DB lama belum punya.
   for (const [col, type] of [
     ['is_admin', 'INTEGER DEFAULT 0'], ['plan', 'TEXT'],
@@ -37,22 +42,55 @@ export async function ensureAdminSchema(env) {
   ]) {
     try { await env.DB.prepare(`ALTER TABLE users ADD COLUMN ${col} ${type}`).run(); } catch {}
   }
-}
-
-export function superAdminEmails(env) {
-  return String(env?.ADMIN_EMAILS || 'devnoca@gmail.com')
-    .toLowerCase().split(',').map((s) => s.trim()).filter(Boolean);
+  // Migrasi bootstrap satu kali: akun pemilik lama yang sebelumnya lolos
+  // lewat email hardcoded kini ditetapkan di database. Setelah migrasi ini
+  // tercatat, penetapan super admin hanya lewat database/migrasi berikutnya.
+  const bootstrapId = '2026-12-31-super-admin-bootstrap';
+  const applied = await env.DB.prepare('SELECT id FROM admin_migrations WHERE id = ?')
+    .bind(bootstrapId).first().catch(() => null);
+  if (!applied) {
+    await env.DB.prepare('UPDATE users SET is_admin = 1 WHERE lower(email) = ?')
+      .bind('devnoca@gmail.com').run().catch(() => {});
+    await env.DB.prepare('INSERT OR IGNORE INTO admin_migrations (id, applied_at) VALUES (?, ?)')
+      .bind(bootstrapId, new Date().toISOString()).run().catch(() => {});
+  }
 }
 
 export async function isSuperAdmin(env, user) {
-  if (!user?.id && !user?.email) return false;
-  if (user.email && superAdminEmails(env).includes(String(user.email).toLowerCase())) return true;
-  if (Number(user.is_admin) === 1) return true;
-  if (!user.id) return false;
+  if (!user?.id) return false;
   await ensureAdminSchema(env).catch(() => {});
   const row = await env.DB.prepare('SELECT is_admin FROM users WHERE id = ?')
     .bind(user.id).first().catch(() => null);
   return Number(row?.is_admin) === 1;
+}
+
+const ADMIN_MUTATING_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
+
+// Middleware satu pintu untuk semua /v1/admin/*.
+// user/authMethod harus berasal dari sesi atau API key yang sudah
+// diverifikasi server; role tidak pernah dibaca dari body/query/header klien.
+// Aksi ubah data berbasis sesi wajib CSRF; API key tidak memakai cookie
+// sehingga tidak terkena CSRF.
+export async function requireSuperAdmin(env, request, {
+  user = null, authMethod = 'session', csrfGuard = null,
+} = {}) {
+  if (!user?.id) {
+    return { ok: false, response: json(
+      { error: { code: 'unauthorized', message: 'Masuk dulu sebagai super admin' } }, 401) };
+  }
+  if (!(await isSuperAdmin(env, user))) {
+    return { ok: false, response: json(
+      { error: { code: 'super_admin_required', message: 'Khusus super admin BeresKonten' } }, 403) };
+  }
+  const method = String(request?.method || 'GET').toUpperCase();
+  if (authMethod === 'session' && ADMIN_MUTATING_METHODS.has(method)) {
+    const csrfOk = csrfGuard ? await csrfGuard().catch(() => false) : false;
+    if (!csrfOk) {
+      return { ok: false, response: json(
+        { error: { code: 'csrf_failed', message: 'Permintaan ditolak: token CSRF tidak cocok. Muat ulang halaman lalu coba lagi.' } }, 403) };
+    }
+  }
+  return { ok: true, user, authMethod };
 }
 
 export async function recordAdminAudit(env, { actor, action, authMethod = null, detail = null, now = Date.now() }) {
@@ -184,15 +222,13 @@ export async function getAdminSummary(env, { now = Date.now() } = {}) {
   };
 }
 
-// GET /v1/admin/summary — user sudah terautentikasi (sesi atau API key
-// scope admin); di sini role super admin dicek lagi di backend.
+// GET /v1/admin/summary — gerbang requireSuperAdmin di entry sudah jalan;
+// di sini role dicek lagi dari database sebagai pertahanan berlapis.
 export async function handleAdminSummary(env, { user, authMethod = 'session', now = Date.now() } = {}) {
-  if (!user) {
-    return json({ error: { code: 'unauthorized', message: 'Masuk dulu sebagai super admin' } }, 401);
-  }
-  if (!(await isSuperAdmin(env, user))) {
-    return json({ error: { code: 'super_admin_required', message: 'Khusus super admin BeresKonten' } }, 403);
-  }
+  const gate = await requireSuperAdmin(env,
+    new Request('https://bereskonten.invalid/v1/admin/summary'),
+    { user, authMethod });
+  if (!gate.ok) return gate.response;
   const data = await getAdminSummary(env, { now });
   await recordAdminAudit(env, {
     actor: user, action: 'admin.summary.view', authMethod, now,

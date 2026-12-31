@@ -155,10 +155,13 @@ Workers Logs. Readiness hanya menampilkan boolean dan konfigurasi aman.
 
 ## Ringkasan super admin
 
-`GET /v1/admin/summary` hanya untuk super admin BeresKonten: sesi login
-dengan email di `ADMIN_EMAILS` (atau `users.is_admin = 1`), atau API key
-scope `admin` milik super admin. Role workspace dan tipe akun publik tidak
-memberi akses; user biasa menerima 403 `super_admin_required`. Isinya
+Semua `/v1/admin/*` melewati middleware `requireSuperAdmin`: tanpa login
+401, bukan super admin 403 `super_admin_required`, rate limit 60/menit,
+dan aksi sesi POST/PATCH/PUT/DELETE wajib CSRF. Super admin hanya
+`users.is_admin = 1` di database, ditetapkan lewat migrasi/database, tidak
+lewat API, env, atau data klien. `GET /v1/admin/summary` menerima sesi super
+admin atau API key scope `admin` milik super admin. Role workspace dan tipe
+akun publik tidak memberi akses. Isinya
 ringkasan jumlah user (baru 7/30 hari, trial, berbayar, gratis, per paket
 dan provider), workspace dan anggota, akun sosial per platform, post dan
 delivery per status, revenue invoice QRIS terbayar (total, 30 hari,

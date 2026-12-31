@@ -90,7 +90,7 @@ Nama-nama ini dirujuk kode Worker; pasang hanya yang memang dipakai fitur
 yang aktif, dan cabut yang tidak dipakai lagi:
 
 - Auth/aplikasi: `BERESKONTEN_API_KEY`, `CSRF_SECRET`, `GOOGLE_CLIENT_ID`,
-  `GOOGLE_CLIENT_SECRET`, `ADMIN_EMAILS`.
+  `GOOGLE_CLIENT_SECRET`.
 - Platform: `META_APP_ID`, `META_APP_SECRET`, `META_ACCESS_TOKEN`,
   `META_PAGE_ACCESS_TOKEN`, `INSTAGRAM_ACCESS_TOKEN`, `THREADS_APP_ID`,
   `THREADS_APP_SECRET`, `THREADS_ACCESS_TOKEN`, `TIKTOK_CLIENT_KEY`,
