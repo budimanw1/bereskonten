@@ -365,7 +365,7 @@ async function deleteAccountData(env, userId) {
   // Tabel milik user tanpa workspace: kredensial, invoice, redemption,
   // webhook, idempotency, kuota, lock, event pembayaran, error log.
   for (const table of ['shopee_affiliate_credentials', 'qris_invoices',
-    'billing_voucher_redemptions', 'webhooks', 'idempotency_keys',
+    'billing_voucher_redemptions', 'webhooks', 'webhook_activity', 'idempotency_keys',
     'quota_usage', 'account_quota_locks', 'qris_payment_events']) {
     if ((await colsOf(table)).has('user_id')) push(table, 'user_id = ?', 1);
   }

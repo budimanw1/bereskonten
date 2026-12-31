@@ -1,3 +1,4 @@
+import { dashboardHooks, ensureHookSchema } from './dashboard-webhooks.js';
 import { privateByDefault } from '../../../packages/shared/src/response-policy.js';
 import { removeWebhook } from './remove-webhook.js';
 import { legacyDocument, inviteDocument, demoProfile, demoVideos, demoForm, demoStatus } from '../../web/src/legacy-views.js';
@@ -1027,6 +1028,7 @@ async function handleRequestInner(request, env) {
       if (path === '/admin') { const r = await handleAdmin(env, request, path); if (r) return r; }
       if (path === '/dashboard' || path.startsWith('/dashboard/') || path === '/welcome') {
         const gateUser = await currentUser(env, request);
+        if (path === '/dashboard/integrations/webhooks') return dashboardHooks(env, request, gateUser);
         if (!gateUser) return new Response(null, { status: 302, headers: { location: '/login' } });
         // Auth entry views need only the existing gate decision, never dashboard data.
         if (method === 'HEAD' && path === '/dashboard') {
@@ -2659,8 +2661,7 @@ async function handleRequestInner(request, env) {
         return fail(405, 'method_not_allowed', 'Method tidak didukung untuk automations');
       }
       if (path === '/v1/webhooks') {
-        await env.DB.prepare('CREATE TABLE IF NOT EXISTS webhooks (id TEXT PRIMARY KEY, url TEXT, created_at TEXT)').run();
-        try { await env.DB.prepare('ALTER TABLE webhooks ADD COLUMN user_id TEXT').run(); } catch (e) {}
+        await ensureHookSchema(env.DB);
         if (method === 'POST') { try { validatePublicHttpsUrl(body.url, 'url'); } catch (e) { return fail(400, e.code || 'invalid_url', e.message); } const id = crypto.randomUUID(); await env.DB.prepare('INSERT INTO webhooks (id, url, user_id, created_at) VALUES (?, ?, ?, ?)').bind(id, body.url || '', apiUserId, now()).run(); return json({ id }); }
         const { results } = await env.DB.prepare('SELECT * FROM webhooks WHERE user_id = ? ORDER BY created_at DESC').bind(apiUserId).all(); return json({ data: results });
       }
@@ -2704,6 +2705,7 @@ async function handleRequestInner(request, env) {
       const delHook = path.match(/^\/v1\/webhooks\/(.+)$/);
       if (delHook && method === 'DELETE') {
         try {
+          await ensureHookSchema(env.DB);
           return json(await removeWebhook(env.DB, apiUserId, delHook[1]));
         } catch {
           return fail(503, 'webhook_delete_unconfirmed', 'Pencabutan belum terkonfirmasi. Muat ulang daftar sebelum mencoba lagi.');
