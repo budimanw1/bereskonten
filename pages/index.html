@@ -17,10 +17,10 @@
 <style>
 /* Same brand primitives as packages/ui/src/ui-system.js, inlined for the static Pages entry. */
 :root{
-  --bk-navy:#1c2c50;--bk-pink:#ec4380;--bk-ink:#172747;--bk-muted:#47566e;
-  --bk-page:#f6f8fc;--bk-paper:#fff;--bk-line:#e1e6ef;--bk-control:#74829a;
-  --bk-action:#b81c58;--bk-hover:#971548;--bk-tint:#fff0f6;--bk-focus:#175ac2;
-  --bk-success:#096547;--bk-danger:#ab243f;--bk-radius:16px;--bk-field:10px;
+  --bk-navy:#1c2c50;--bk-pink:#ec4380;--bk-ink:#14213d;--bk-muted:#4a5568;
+  --bk-page:#f6f7fa;--bk-paper:#fff;--bk-line:#e1e6ef;--bk-control:#74829a;
+  --bk-action:#a3164f;--bk-hover:#82113f;--bk-tint:#fff0f6;--bk-focus:#175ac2;
+  --bk-success:#096547;--bk-danger:#ab243f;--bk-radius:16px;--bk-field:8px;
   --bk-font:system-ui,-apple-system,"Segoe UI",sans-serif;
   --bk-space:clamp(1rem,2vw,1.5rem);--bk-shadow:0 3px 12px #1c2c5006;
 }
@@ -583,6 +583,63 @@ dialog :is(input,textarea,select){font-size:1rem}
 }
 @media(max-height:28rem){header{position:relative}.nav-links.open{max-height:65dvh}}
 @media(forced-colors:active){.btn,.post,.status,.empty{border:1px solid ButtonText}:focus-visible{outline-color:Highlight}}
+/* Public controls share the sign-in palette and target sizes. */
+.btn,.nav-actions .btn,.hero-actions .btn,.demo .demo-create,dialog .btn{
+  min-height:2.75rem;border-radius:var(--bk-field);font-weight:600;box-shadow:none
+}
+.hero-actions .btn,.plan .btn,dialog .btn{min-height:3rem}
+.hero-actions .btn.primary,dialog .btn.navy{background:var(--bk-action);color:white}
+.hero-actions .btn.primary:hover,dialog .btn.navy:hover{background:var(--bk-hover);color:white}
+.hero h1 span,.word-end{color:var(--bk-action)}
+.hero-note,.hero-actions{flex-wrap:wrap}
+.hero .hero-copy{text-wrap:balance}
+.nav-shell{height:auto;min-height:var(--bar)}
+.nav-shell .menu-trigger{min-width:2.75rem;margin-right:0}
+.nav-links a,.nav-actions .login{min-height:2.75rem}
+.btn[aria-busy=true]{cursor:progress}
+.btn[aria-busy=true]::after{
+  content:"";width:.9em;height:.9em;flex:none;border:2px solid currentColor;
+  border-right-color:transparent;border-radius:50%
+}
+@media(prefers-reduced-motion:no-preference){
+  .btn[aria-busy=true]::after{animation:waiting .8s linear infinite}
+  @keyframes waiting{to{transform:rotate(1turn)}}
+}
+.samples{display:flex;gap:.5rem;align-items:center;cursor:pointer;min-height:2.75rem;color:var(--ink);font-size:.875rem}
+.samples input{width:1.125rem;height:1.125rem;accent-color:var(--berry)}
+#demo-empty{padding:.875rem 1rem;background:var(--blush);color:var(--ink);font-size:.9375rem}
+.demo-error{color:var(--bk-danger);font-size:.875rem;text-align:left}
+.demo-error:not(:empty){margin-top:.5rem}
+#kalender:focus-visible{outline-offset:2px}
+.demo .btn:focus-visible{outline-color:white}
+.demo .empty{border-color:var(--bk-control)}
+.demo .week-nav button,.demo .select-wrap select{font-size:1rem}
+@media(max-width:62rem){
+  .nav-links.open{overflow-y:auto;overscroll-behavior:contain}
+  .nav-links.open a{display:flex;align-items:center}
+  .demo-foot{justify-content:space-between}
+}
+@media(max-width:42rem){
+  .hero-actions .btn{font-size:.9375rem;flex:1 1 10rem}
+  .demo .demo-head{display:flex;flex-direction:column;align-items:stretch}
+  .demo .demo-actions{display:flex;flex-wrap:wrap;gap:.625rem}
+  .demo .demo-actions .select-wrap{width:auto}
+  .demo .demo-actions .select-wrap select{width:100%}
+  .demo .demo-actions>*{min-width:0;max-width:100%;flex:1 1 9rem}
+  .demo .demo-foot{gap:.25rem .75rem}
+  .demo .demo-tag{flex-basis:100%}
+  .demo .week-nav{width:100%;justify-content:space-between}
+  .demo .week-nav button{width:2.75rem;height:2.75rem}
+  .week{scroll-padding-inline:.5rem}
+}
+@media(max-width:24rem){
+  .nav-shell .brand{font-size:1rem}
+  .nav-shell .nav-actions .btn{font-size:.8125rem;padding:.5rem}
+  .nav-shell{flex-wrap:wrap}
+  .hero-note{gap:.5rem .875rem}
+  .demo .demo-actions>*{flex-basis:100%}
+  .form-row{grid-template-columns:minmax(0,1fr)}
+}
 </style>
 <noscript>
 <style>
@@ -759,7 +816,7 @@ dialog :is(input,textarea,select){font-size:1rem}
       <li><a href="#tipe-akun">Tipe akun</a></li>
       <li><a href="#harga">Harga</a></li>
       <li><a href="#faq">FAQ</a></li>
-      <li><a href="/docs">Docs</a></li>
+      <li><a href="/docs">Panduan</a></li>
       <li class="mobile-login"><a href="/login">Masuk</a></li>
     </ul>
     <div class="nav-actions">
@@ -798,16 +855,16 @@ dialog :is(input,textarea,select){font-size:1rem}
       </div>
       <p class="hero-copy">Siapkan caption, pilih akun, lalu atur jadwal TikTok, Instagram, Threads, Facebook Fanspage, dan YouTube dari satu dasbor.</p>
       <div class="hero-actions">
-        <a href="/dashboard" class="btn primary"><svg class="icon" aria-hidden="true" focusable="false"><use href="#grid"></use></svg> Buka dasbor</a>
-        <a href="#cara-kerja" class="btn secondary"><svg class="icon" aria-hidden="true" focusable="false"><use href="#play"></use></svg> Lihat cara kerja</a>
+        <a href="/register" class="btn primary"><svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"></use></svg> Daftar gratis</a>
+        <a href="#kalender" class="btn secondary"><svg class="icon" aria-hidden="true" focusable="false"><use href="#play"></use></svg> Coba kalender</a>
       </div>
       <div class="hero-note"><span><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Mulai gratis</span><span><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Tanpa kartu kredit</span></div>
     </div>
 
-    <section class="demo-shell" id="kalender" aria-labelledby="demo-name" aria-describedby="demo-explain">
+    <section class="demo-shell" id="kalender" tabindex="-1" aria-labelledby="demo-name" aria-describedby="demo-explain">
       <div class="demo">
         <div class="demo-head">
-          <div class="demo-title"><svg class="icon" aria-hidden="true" focusable="false"><use href="#cal"></use></svg><h2 id="demo-name">Kalender konten</h2></div>
+          <div class="demo-title"><svg class="icon" aria-hidden="true" focusable="false"><use href="#cal"></use></svg><h2 id="demo-name">Kalender contoh</h2></div>
           <div class="week-nav">
             <button type="button" id="back" aria-label="Pekan sebelumnya"><svg class="icon" aria-hidden="true" focusable="false"><use href="#prev"></use></svg></button>
             <span class="week-label" id="date-range" aria-live="polite">4 – 10 Jan 2027</span>
@@ -825,12 +882,14 @@ dialog :is(input,textarea,select){font-size:1rem}
               </select>
               <svg class="icon" aria-hidden="true" focusable="false"><use href="#down"></use></svg>
             </div>
-            <button id="add" class="btn primary demo-create" type="button" aria-haspopup="dialog"><svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"></use></svg> Buat konten</button>
+            <button id="add" class="btn primary demo-create" type="button" aria-haspopup="dialog"><svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"></use></svg> Buat contoh</button>
           </div>
         </div>
+        <p id="demo-empty" hidden>Belum ada unggahan di tampilan ini. Pilih tanggal kosong untuk membuat contoh.</p>
         <div id="week" class="week" role="group" aria-label="Jadwal contoh selama satu pekan"></div>
         <div class="demo-foot" id="demo-explain">
-          <span class="demo-tag"><svg class="icon" aria-hidden="true" focusable="false"><use href="#cursor"></use></svg> <strong>Demo interaktif</strong> <span>Ketuk unggahan untuk melihat detail.</span></span>
+          <span class="demo-tag"><svg class="icon" aria-hidden="true" focusable="false"><use href="#cursor"></use></svg> <strong>Demo interaktif</strong> <span>Pilih unggahan untuk melihat detail.</span></span>
+          <label class="samples" hidden><input id="samples" type="checkbox" checked> Tampilkan contoh bawaan</label>
           <span id="post-count" aria-live="polite" aria-atomic="true"></span>
         </div>
         <noscript><p>Aktifkan JavaScript untuk mencoba kalender dan membandingkan harga tahunan.</p></noscript>
@@ -855,7 +914,8 @@ dialog :is(input,textarea,select){font-size:1rem}
         <label>Tanggal<select name="day"></select></label>
         <label>Jam (WIB)<input name="time" type="time" value="10:00" required></label>
       </div>
-      <label>Teks unggahan<textarea name="caption" placeholder="Tulis ide kontenmu di sini…" maxlength="250" required rows="3"></textarea></label>
+      <label>Teks unggahan<textarea name="caption" aria-describedby="caption-error" placeholder="Tulis ide kontenmu di sini…" maxlength="250" required rows="3"></textarea></label>
+      <p id="caption-error" class="demo-error" role="alert"></p>
       <button type="submit" class="btn navy">Tambahkan ke kalender</button>
     </form>
   </dialog>
@@ -1116,7 +1176,7 @@ dialog :is(input,textarea,select){font-size:1rem}
       <use href="#spark" x="67" y="9" width="24" height="27" color="white"/>
     </svg>
     <h2 id="cta-title">Sudah punya ide untuk besok?</h2>
-    <p>Masukkan ke kalender sekarang. Mulai gratis tanpa kartu kredit.</p>
+    <p>Masuk ke dasbor untuk menyusun jadwal. Belum punya akun? <a href="/register" style="color:white;text-decoration:underline">Daftar gratis</a>.</p>
     <a class="btn" href="/dashboard"><svg class="icon" aria-hidden="true" focusable="false"><use href="#grid"></use></svg> Buka dasbor</a>
   </section>
 </main>
@@ -1174,6 +1234,21 @@ dialog :is(input,textarea,select){font-size:1rem}
   });
   mobile.addEventListener('change', () => setMenu(false));
 
+  // Keep navigation native and restore labels after Back or cancelled navigation.
+  const pending = new Map();
+  function release(link) {
+    clearTimeout(pending.get(link));
+    pending.delete(link);
+    link.removeAttribute('aria-busy');
+  }
+  $('a.btn[href^="/"]').forEach(link => link.addEventListener('click', event => {
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (pending.has(link)) return event.preventDefault();
+    link.setAttribute('aria-busy', 'true');
+    pending.set(link, setTimeout(() => release(link), 12000));
+  }));
+  window.addEventListener('pageshow', () => pending.forEach((_, link) => release(link)));
+
   // Kalender contoh. Data yang ditambahkan hanya hidup di memori tab ini.
   const networks = {ig:'Instagram', tt:'TikTok', th:'Threads', fb:'Facebook Fanspage'};
   const days = ['Sen','Sel','Rab','Kam','Jum','Sab','Min'];
@@ -1216,7 +1291,7 @@ dialog :is(input,textarea,select){font-size:1rem}
     return start + (a.getFullYear() !== b.getFullYear() ? ' ' + a.getFullYear() : '') + ' – ' + dateText(b) + ' ' + b.getFullYear();
   }
   function weekItems() {
-    const result = samples.map(([network,time,art,title,caption], n) => {
+    const result = ($('#samples').checked ? samples : []).map(([network,time,art,title,caption], n) => {
       const day = (n + (offset % 7) + 7) % 7;
       return {day,network,time,art,title,caption,done:offset < 0 || (offset === 0 && day < 2)};
     });
@@ -1261,10 +1336,12 @@ dialog :is(input,textarea,select){font-size:1rem}
     entries = weekItems();
     $('#date-range').textContent = rangeText();
     week.replaceChildren(...days.map((_,day) => buildDay(day)));
+    $('#demo-empty').hidden = entries.length > 0;
     $('#post-count').textContent = entries.length + ' unggahan · WIB';
   }
   function showForm(day = 6) {
     form.reset();
+    clearCaptionError();
     fields.caption.setCustomValidity('');
     fields.network.value = filter.value === 'all' ? 'ig' : filter.value;
     fields.day.replaceChildren(...days.map((name,i) => new Option(name + ', ' + dateText(dateAt(i)),String(i))));
@@ -1301,6 +1378,8 @@ dialog :is(input,textarea,select){font-size:1rem}
   $('#forward').addEventListener('click', () => {offset++; renderWeek();});
   $('#add').addEventListener('click', () => showForm());
   filter.addEventListener('change',renderWeek);
+  $('#samples').addEventListener('change', renderWeek);
+  $('.samples').hidden = false;
   week.addEventListener('click', event => {
     const button = event.target.closest('button');
     if (!button) return;
@@ -1308,7 +1387,16 @@ dialog :is(input,textarea,select){font-size:1rem}
     else showDetail(entries[Number(button.dataset.index)]);
   });
   $('.close').addEventListener('click', () => dialog.close());
-  fields.caption.addEventListener('input', () => fields.caption.setCustomValidity(''));
+  function clearCaptionError() {
+    fields.caption.setCustomValidity('');
+    fields.caption.removeAttribute('aria-invalid');
+    $('#caption-error').textContent = '';
+  }
+  fields.caption.addEventListener('input', clearCaptionError);
+  fields.caption.addEventListener('invalid', () => {
+    fields.caption.setAttribute('aria-invalid','true');
+    $('#caption-error').textContent = 'Isi teks unggahan terlebih dahulu.';
+  });
   form.addEventListener('submit', event => {
     event.preventDefault();
     const caption = fields.caption.value.trim();
