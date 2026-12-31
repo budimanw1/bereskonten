@@ -1,3 +1,5 @@
+import { ideas } from './dashboard-ideas.js';
+import { ideasStyles } from './dashboard-ideas-styles.js';
 import { inbox } from './dashboard-inbox.js';
 import { inboxStyles } from './dashboard-inbox-styles.js';
 import { calendar } from './dashboard-calendar.js';
@@ -31,13 +33,6 @@ function compose({destinations}) {
     <div><button>Jadwalkan</button></div></form>`;
 }
 
-function ideas({board}) {
-  const {columns,workspace_id:ws} = board;
-  const picker = current => `<label>Kolom<select name="column_id" required>${columns.map(c=>`<option value="${esc(c.id)}" ${current===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label>`;
-  return card('Kelola papan',form('column',field('name','Nama kolom'),'Tambah kolom',ws)+(columns.length?form('add',field('text','Ide baru')+picker(),'Tambah ide',ws):''))+
-    `<div class="db-board">${columns.map(c=>card(esc(c.name)+' · '+c.ideas.length,c.ideas.map(i=>`<article><p>${esc(i.text)}</p>${columns.length>1?form('move',picker(c.id),'Pindahkan',ws,i.id):''}</article>`).join('')||empty('Belum ada ide.'))).join('')}</div>`;
-}
-
 function series(rows,key,label) {
   const max = Math.max(1,...rows.map(r=>r[key]));
   return `<div class="db-series">${rows.map(r=>`<div><span>${esc(r.day)}</span><meter aria-label="${label} ${esc(r.day)}" min="0" max="${max}" value="${Number(r[key])}"></meter><b>${Number(r[key])}</b></div>`).join('')}</div>`;
@@ -56,6 +51,12 @@ const panels = {overview,compose,queue,ideas,calendar,links,inbox,
 export function dashboardHomeHtml(model) {
   const {user,error,ok} = model;
   const page = panels[model.page] ? model.page : 'overview';
+  if (page === 'ideas') {
+    return shellPage({
+      title: titles.ideas, active: 'main-ideas', user, scheduled: model.counts?.scheduled,
+      pageStyles: ideasStyles, body: ideas(model)
+    });
+  }
   if (page === 'inbox') {
     return shellPage({
       title: titles.inbox, active: 'main-inbox', user, scheduled: model.counts?.scheduled,
