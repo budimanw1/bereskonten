@@ -1,6 +1,6 @@
 import { listIdeas, createIdea, createIdeaColumn, moveIdea, updateIdea, deleteIdea, ideaToPost } from '../../api/src/ideas.js';
 import { calendarPosts, importPostsCsv } from '../../api/src/calendar.js';
-import { listLinks, createLink, linkStats } from '../../api/src/links.js';
+import { listLinks, createLink, updateLink, deleteLink, linkStats } from '../../api/src/links.js';
 import { listAutomations, createAutomation, updateAutomation, deleteAutomation, listAutomationRuns } from '../../api/src/automations.js';
 import { dashboardHomeHtml } from './dashboard-home.js';
 
@@ -39,7 +39,21 @@ export async function dashboardPage(env, request, url, model, csrfGuard) {
             destination_ids:form.getAll('destination_ids').map(String).filter(Boolean)});
           break;
         case 'ideas/move': await moveIdea(env, uid, id, {...scope,column_id:field('column_id')}); break;
-        case 'links/create': await createLink(env, uid, {...scope,url:field('url'),slug:field('slug')}, url.origin); break;
+        case 'links/create':
+        case 'links/update': {
+          const input = {...scope, url:field('url').trim(), title:field('title').trim(), slug:field('slug').trim()};
+          const editing = field('action') === 'update';
+          data.linkForm = {...input, id:editing ? id : ''};
+          const saved = editing ? await updateLink(env,uid,id,input,url.origin)
+            : await createLink(env,uid,input,url.origin);
+          url.searchParams.set('saved',saved.id);
+          break;
+        }
+        case 'links/delete':
+          await deleteLink(env,uid,id,scope.workspace_id);
+          url.searchParams.delete('saved');
+          url.searchParams.delete('link');
+          break;
         case 'inbox/create': await createAutomation(env, uid, {...scope,
           name:field('name')||undefined, platform:field('platform')||'instagram',
           destination_id:field('destination_id')||null, keyword:field('keyword'),
@@ -65,6 +79,10 @@ export async function dashboardPage(env, request, url, model, csrfGuard) {
         }
         default: return new Response('Aksi tidak tersedia.', {status:405});
       }
+      if (page === 'links') {
+        url.searchParams.set('result',field('action'));
+        if (scope.workspace_id) url.searchParams.set('workspace_id',scope.workspace_id);
+      }
       if (page === 'ideas') {
         url.searchParams.set('result',field('action'));
         if (scope.workspace_id) url.searchParams.set('workspace_id',scope.workspace_id);
@@ -77,6 +95,8 @@ export async function dashboardPage(env, request, url, model, csrfGuard) {
       data.ideaResult = q.get('result');
     }
     if (page === 'links') {
+      data.linkResult = q.get('result');
+      data.savedLink = q.get('saved');
       data.links = await listLinks(env,uid,ws,url.origin);
       if (q.get('link')) data.detail = await linkStats(env,uid,q.get('link'),{workspace_id:ws,origin:url.origin,days:30});
     }

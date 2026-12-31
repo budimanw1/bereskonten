@@ -1,3 +1,5 @@
+import { links } from './dashboard-links.js';
+import { linksStyles } from './dashboard-links-styles.js';
 import { ideas } from './dashboard-ideas.js';
 import { ideasStyles } from './dashboard-ideas-styles.js';
 import { inbox } from './dashboard-inbox.js';
@@ -17,11 +19,8 @@ const statuses = {scheduled:'Terjadwal',published:'Tayang',draft:'Draf',failed:'
 const card = (title,body) => `<section class="db-card"><h2>${title}</h2>${body}</section>`;
 const action = (url,label) => `<a class="db-action" href="${esc(url)}">${label}</a>`;
 const empty = label => `<p class="db-muted">${label}</p>`;
-const hidden = (key,value) => `<input type="hidden" name="${key}" value="${esc(value || '')}">`;
 const field = (name,label,type='text',attrs='required') => `<label>${label}<input name="${name}" type="${type}" ${attrs}></label>`;
-const form = (key,body,label,ws,id) => `<form method="post" class="db-row">${hidden('action',key)}${hidden('workspace_id',ws)}${hidden('id',id)}${body}<button>${label}</button></form>`;
 const time = value => value ? new Date(value).toLocaleString('id-ID',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Jakarta'}) : '—';
-const table = (heads,rows) => `<div class="db-scroll" tabindex="0" role="region" aria-label="Tabel ${heads[0]}"><table><thead><tr>${heads.map(h=>`<th scope="col">${h}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(v=>`<td>${v}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 
 function compose({destinations}) {
   if (!destinations.length) return card('Akun tujuan',empty('Hubungkan akun sosial untuk mulai menjadwalkan konten.')+action('/dashboard/accounts','Hubungkan akun'));
@@ -38,19 +37,18 @@ function series(rows,key,label) {
   return `<div class="db-series">${rows.map(r=>`<div><span>${esc(r.day)}</span><meter aria-label="${label} ${esc(r.day)}" min="0" max="${max}" value="${Number(r[key])}"></meter><b>${Number(r[key])}</b></div>`).join('')}</div>`;
 }
 
-function links({links,detail}) {
-  const ws = links.workspace_id;
-  return card('Buat tautan singkat',form('create',field('url','URL tujuan','url')+field('slug','Slug (opsional)','text',''),'Buat tautan',ws))+
-    (detail?card(esc(detail.link.short_url),`<p>${detail.total_clicks} klik keseluruhan · Grafik 30 hari terakhir</p>${series(detail.daily,'clicks','Klik')}`):'')+
-    card('Daftar tautan',links.data.length?table(['Tautan','Tujuan','Klik','Rincian'],links.data.map(l=>[action(l.short_url,esc(l.short_url)),esc(l.url),Number(l.clicks||0),action('?workspace_id='+encodeURIComponent(ws)+'&link='+encodeURIComponent(l.id),'Statistik')])):empty('Belum ada tautan.'));
-}
-
 const panels = {overview,compose,queue,ideas,calendar,links,inbox,
   stats: ({activity}) => card('Post dibuat dalam 30 hari terakhir',series(activity,'count','Post'))};
 
 export function dashboardHomeHtml(model) {
   const {user,error,ok} = model;
   const page = panels[model.page] ? model.page : 'overview';
+  if (page === 'links') {
+    return shellPage({
+      title:'Tautan singkat', active:'main-links', user, scheduled:model.counts?.scheduled,
+      pageStyles:linksStyles, body:links(model)
+    });
+  }
   if (page === 'ideas') {
     return shellPage({
       title: titles.ideas, active: 'main-ideas', user, scheduled: model.counts?.scheduled,
