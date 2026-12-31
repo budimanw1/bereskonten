@@ -17,7 +17,7 @@ export const profileStyles = `
 #pf .pf-row>*{min-width:0;max-width:100%}
 #pf .pf-person>span{
   display:grid;place-items:center;flex:none;width:2.75rem;aspect-ratio:1;border-radius:50%;
-  background:var(--color-bk-selected);color:var(--color-bk-action);font-weight:600;font-size:var(--type-section)
+  background:var(--bk-selection-bg);color:var(--bk-selection-ink);font-weight:600;font-size:var(--type-section)
 }
 #pf svg{width:var(--menu-icon);height:var(--menu-icon);flex:none}
 #pf :is(h2,p,fieldset){margin:0}
@@ -28,14 +28,14 @@ export const profileStyles = `
   padding:.75rem;min-height:2.75rem;cursor:pointer;align-content:center
 }
 #pf .pf-choice:hover{border-color:var(--mut)}
-#pf .pf-choice:has(:checked){background:var(--color-bk-selected);border-color:var(--color-bk-action)}
+#pf .pf-choice:has(:checked){background:var(--bk-selection-bg);border-color:var(--color-bk-action)}
 #pf .pf-choice small{display:block;margin-top:.25rem}
 #pf .pf-choice input:not([type=hidden]){
   padding:0;margin:0;width:1.125rem;min-height:0;height:1.125rem;flex:none;accent-color:var(--bk-action)
 }
 #pf .bk-input{font-size:var(--type-input);min-width:0;max-width:100%;text-overflow:ellipsis}
 #pf .bk-button{white-space:normal;min-height:var(--control);max-width:100%;text-decoration:none}
-#pf .bk-button--primary:not(:disabled){background:var(--color-bk-action);color:var(--color-bk-surface,#fff)}
+#pf .bk-button--primary:not(:disabled){background:var(--color-bk-action);color:white}
 #pf .bk-button--primary:hover:not(:disabled){background:var(--bk-hover)}
 #pf :is(a,button,summary,input,select,section,[tabindex]):focus-visible{
   outline:3px solid var(--bk-focus,#175ac2)!important;outline-offset:3px!important
@@ -47,8 +47,8 @@ export const profileStyles = `
   min-height:2.75rem
 }
 #pf nav a:hover{background:var(--color-bk-page)}
-#pf nav [aria-current]{background:var(--color-bk-selected);color:var(--bk-action);font-weight:600}
-#pf nav [aria-current]::before{content:"";background:currentColor;width:.2rem;align-self:stretch;border-radius:1rem}
+#pf nav a[aria-current]{background:var(--bk-selection-bg);color:var(--bk-selection-ink);font-weight:600}
+#pf nav a[aria-current]::before{content:"";background:currentColor;width:.2rem;align-self:stretch;border-radius:1rem}
 #pf .pf-line{border-top:1px solid var(--border);padding-top:1rem}
 #pf .pf-next{padding:1rem;background:var(--color-bk-page);border-radius:var(--radius-bk-control,6px)}
 #pf .pf-slot{display:grid;grid-template-columns:minmax(8rem,.65fr) minmax(0,1fr) auto;align-items:end;gap:.75rem}

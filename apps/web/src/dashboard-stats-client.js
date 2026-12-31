@@ -1,7 +1,9 @@
 export const statsClient = `
 document.addEventListener('DOMContentLoaded', () => {
   const form = document.querySelector('.bk-stats .st-filters');
-  const { platform, account } = form.elements;
+  if (!form) return;
+  const platform = form.elements.namedItem('platform');
+  const account = form.elements.namedItem('account');
   function syncAccounts() {
     for (const opt of account.options) {
       const excluded = !!(platform.value && opt.value && platform.value !== opt.dataset.network);
@@ -10,6 +12,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
   platform.addEventListener('change', syncAccounts);
+  window.addEventListener('pageshow', syncAccounts);
   syncAccounts();
 
   const panel = document.querySelector('.bk-stats .st-native');

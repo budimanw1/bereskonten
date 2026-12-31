@@ -4,6 +4,12 @@ import { adminView } from './admin-view.js';
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    // Resolve the dashboard alias before proxying to the protected admin page.
+    if (['GET', 'HEAD'].includes(request.method) &&
+        ['/dashboard/admin', '/dashboard/admin/'].includes(url.pathname)) {
+      url.pathname = '/admin';
+      return Response.redirect(url.href, 302);
+    }
     if (url.pathname === '/' || url.pathname === '/index.html' || (/\.(jpg|jpeg|png|webp)$/.test(url.pathname) && !url.pathname.startsWith('/media/') && !url.pathname.startsWith('/bereskonten-') && url.pathname !== '/logo.jpg')) return env.ASSETS.fetch(request);
     const target = 'https://bereskonten-api.devnoca.workers.dev' + url.pathname + url.search;
     const headers = new Headers(request.headers);

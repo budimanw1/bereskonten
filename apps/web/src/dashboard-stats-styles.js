@@ -11,11 +11,14 @@ export const statsStyles = `
   display:grid;gap:var(--spacing-bk-md);grid-template-columns:minmax(0,1fr)
 }
 .bk-stats .st-context{gap:var(--spacing-bk-xs)}
-.bk-stats .st-filters{
-  align-items:end;
-  grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1fr) auto auto;
+#view .bk-stats .st-filters{
+  display:grid;align-items:end;margin:0;min-width:0;
+  grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1fr) auto;
 }
 .bk-stats :is(.bk-field,.bk-input,.st-section li>*,.st-account>*){min-width:0;max-width:100%}
+#view .bk-stats .st-filters .bk-field{display:grid;grid-template-columns:minmax(0,1fr);gap:.375rem;margin:0}
+#view .bk-stats .st-actions{display:flex;gap:.5rem;flex-wrap:wrap;justify-content:end}
+#view .bk-stats .st-filters :is(.bk-button,.bk-input){min-height:var(--target,2.75rem);margin:0}
 .bk-stats .bk-input{width:100%;text-overflow:ellipsis}
 .bk-stats .st-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
 .bk-stats dt{font-size:var(--text-bk-note);color:var(--color-bk-muted)}
@@ -54,12 +57,14 @@ export const statsStyles = `
 .bk-stats .st-native .bk-row{align-items:end;flex-wrap:wrap;margin-block:var(--spacing-bk-md)}
 .bk-stats .st-native .bk-field{flex:1 1 15rem}
 .bk-stats .st-response .st-grid{margin-top:var(--spacing-bk-lg)}
-@container stats (max-width:55rem){
-  .bk-stats .st-filters,.bk-stats .st-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .bk-stats .st-filters label:nth-of-type(3){grid-column:1/-1}
+@container stats (max-width:58rem){
+  #view .bk-stats .st-filters{grid-template-columns:1fr 1.4fr 1fr}
+  .bk-stats .st-actions{grid-column:1/-1}
+  .bk-stats .st-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
-@container stats (max-width:37rem){
-  .bk-stats .st-filters label{grid-column:1/-1}
+@container stats (max-width:39rem){
+  #view .bk-stats .st-filters{grid-template-columns:minmax(0,1fr)}
+  .bk-stats .st-actions .bk-button{flex:1 1 8rem}
   .bk-stats .st-section li{grid-template-columns:minmax(0,1fr)}
   .bk-stats .st-grid .bk-card{padding:var(--spacing-bk-md)}
   .bk-stats .st-native .bk-button{width:100%}

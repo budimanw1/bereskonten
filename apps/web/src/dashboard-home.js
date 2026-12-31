@@ -1,3 +1,4 @@
+import { displayAccount } from '../../../packages/ui/src/account-label.js';
 import { compose } from './dashboard-compose.js';
 import { composeStyles } from './dashboard-compose-styles.js';
 import { stats } from './dashboard-stats.js';
@@ -27,6 +28,14 @@ const time = value => value ? new Date(value).toLocaleString('id-ID',{dateStyle:
 const panels = {overview,compose,queue,ideas,calendar,links,inbox,stats};
 
 export function dashboardHomeHtml(model) {
+  model = { ...model };
+  for (const key of ['destinations', 'automationAccounts']) {
+    if (Array.isArray(model[key])) model[key] = model[key].map(displayAccount);
+  }
+  for (const key of ['posts', 'statsPosts']) {
+    if (Array.isArray(model[key])) model[key] = model[key].map(post =>
+      Array.isArray(post.targets) ? { ...post, targets: post.targets.map(displayAccount) } : post);
+  }
   const {user,error,ok} = model;
   const page = panels[model.page] ? model.page : 'overview';
   if (page === 'compose') {

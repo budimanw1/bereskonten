@@ -2,6 +2,8 @@ export const profileClient = `
 (() => {
   const root = document.getElementById('pf');
   const one = selector => root.querySelector(selector);
+  const syncTheme = detail => document.dispatchEvent(new CustomEvent('bk-settings-theme', {detail}));
+  syncTheme(one('select[name="theme"]')?.value);
   const nav = Array.from(root.querySelectorAll('nav a'));
   const sections = nav.map(link=>document.getElementById(link.hash.slice(1)));
   let frame = 0;
@@ -128,6 +130,7 @@ export const profileClient = `
         msg.textContent = error || (url.pathname==='/login'?'Sesi berakhir. Masuk kembali.':'Penyimpanan belum terkonfirmasi. Periksa koneksi dan muat ulang.');
       } else {
         dirty.delete(form);
+        if (data.has('theme')) syncTheme(data.get('theme'));
         let message = 'Perubahan tersimpan.';
         if (fields.workspace_id) {
           if (await updateSchedule(response,fields.workspace_id.value)) {
