@@ -117,6 +117,6 @@ export function stats({statsFilter:f,statsPosts,destinations=[],error},statuses,
     }).join(''):help('Akun tujuan belum tersedia.')}</div></li>`);
   return intro+metrics+
     (!rows.length?help('Tanda — berarti belum ada catatan pengiriman untuk akun yang terlihat.'):help('Angka pengiriman hanya mencakup akun yang dapat ditampilkan.'))+
-    card('Performa akun',accountRows?`<ul>${accountRows}</ul>`:help('Belum ada akun yang dapat ditampilkan.'))+
-    card('Performa postingan',`<ol>${items.slice(0,10).join('')}</ol>${items.length>10?`<details><summary>Lihat ${num(items.length-10)} post lainnya</summary><ol>${items.slice(10).join('')}</ol></details>`:''}`)+native+'</div>';
+    '<div class="st-comparison">'+card('Performa akun',accountRows?`<ul>${accountRows}</ul>`:help('Belum ada akun yang dapat ditampilkan.'))+
+    card('Performa postingan',`<ol>${items.slice(0,10).join('')}</ol>${items.length>10?`<details><summary>Lihat ${num(items.length-10)} post lainnya</summary><ol>${items.slice(10).join('')}</ol></details>`:''}`)+'</div>'+native+'</div>';
 }

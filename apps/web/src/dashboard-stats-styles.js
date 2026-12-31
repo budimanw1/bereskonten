@@ -10,6 +10,14 @@ export const statsStyles = `
 .bk-stats :is(.st-filters,.st-grid,.st-section li,.st-section,.st-context){
   display:grid;gap:var(--spacing-bk-md);grid-template-columns:minmax(0,1fr)
 }
+.bk-stats .st-comparison{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--spacing-bk-lg);align-items:start}
+.bk-stats :is(.st-section,.st-section>*,.st-grid>*){min-width:0;align-content:start}
+.bk-stats .st-section>.bk-button{justify-self:start}
+.bk-stats .st-section>.bk-help{max-width:68ch}
+.bk-stats .st-native .bk-row{max-width:36rem}
+.bk-stats .st-grid>div{display:grid;gap:.25rem;align-content:start}
+.bk-stats .st-response .st-grid>div{padding:.75rem;border-inline-start:3px solid var(--bk-action);background:var(--color-bk-page)}
+.bk-stats .st-response .st-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,11rem),1fr))}
 .bk-stats .st-context{gap:var(--spacing-bk-xs)}
 #view .bk-stats .st-filters{
   display:grid;align-items:end;margin:0;min-width:0;
@@ -23,14 +31,14 @@ export const statsStyles = `
 .bk-stats .st-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
 .bk-stats dt{font-size:var(--text-bk-note);color:var(--color-bk-muted)}
 .bk-stats dd{
-  margin-top:var(--spacing-bk-sm);
+  margin-top:0;
   font-size:var(--text-bk-page);line-height:1.35;
   font-weight:var(--font-weight-bk-semibold);color:var(--color-bk-navy)
 }
 .bk-stats .st-section li{
   grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);
   align-items:center;
-  padding-block:var(--spacing-bk-lg);
+  padding-block:var(--spacing-bk-md);
   border-top:1px solid var(--color-bk-line)
 }
 .bk-stats .st-section li:last-child{padding-bottom:0}
@@ -57,8 +65,13 @@ export const statsStyles = `
 .bk-stats .st-native .bk-row{align-items:end;flex-wrap:wrap;margin-block:var(--spacing-bk-md)}
 .bk-stats .st-native .bk-field{flex:1 1 15rem}
 .bk-stats .st-response .st-grid{margin-top:var(--spacing-bk-lg)}
+@container stats (min-width:56rem){
+  .bk-stats .st-comparison{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr)}
+  .bk-stats .st-comparison li{grid-template-columns:minmax(0,1fr);gap:.5rem}
+  .bk-stats .st-result{justify-content:flex-start}
+}
 @container stats (max-width:58rem){
-  #view .bk-stats .st-filters{grid-template-columns:1fr 1.4fr 1fr}
+  #view .bk-stats .st-filters{grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) minmax(0,1fr)}
   .bk-stats .st-actions{grid-column:1/-1}
   .bk-stats .st-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 }

@@ -5,7 +5,7 @@ import { profileClient } from './profile-settings-client.js';
 
 const sections = [
   ['profil','Profil','user'], ['keamanan','Keamanan','key'], ['mode','Mode','panel'],
-  ['jam-posting','Posting times','clock'], ['preferensi','Preferensi','gear'],
+  ['jam-posting','Jam tayang','clock'], ['preferensi','Preferensi','gear'],
   ['notifikasi','Notifikasi','bell'], ['hapus-akun','Hapus akun','alert']
 ];
 const notifications = [
@@ -52,9 +52,9 @@ function security(v) {
 
 function slot({time='',label=''}={}) {
   return `<div class="pf-slot">
-    ${field('Jam','posting_time',`type="time" required step="60" value="${esc(time)}"`)}
+    ${field('Waktu tayang','posting_time',`type="time" required step="60" value="${esc(time)}"`)}
     ${field('Label (opsional)','posting_label',`maxlength="40" placeholder="Mis. Pagi" value="${esc(label)}"`)}
-    <button type="button" class="bk-button" data-remove aria-label="Hapus jam ${esc(time)}">Hapus</button>
+    <button type="button" class="bk-button" data-remove aria-label="Hapus jam tayang ${esc(time)}">Hapus</button>
   </div>`;
 }
 function schedule(v) {
@@ -62,25 +62,25 @@ function schedule(v) {
   const zone = v.workspace_timezone || 'Asia/Jakarta';
   const next = v.next_queue?.scheduled_at;
   const stamp = next ? new Date(next).toLocaleString('id-ID',{dateStyle:'medium',timeStyle:'short',timeZone:zone}) : '';
-  return form(`<p>Jam posting berlaku untuk seluruh workspace. Hanya pemilik atau admin yang dapat mengubahnya.</p>
+  return form(`<p>Jam tayang berlaku untuk seluruh ruang kerja. Hanya pemilik atau admin yang dapat mengubahnya.</p>
     <input type="hidden" name="workspace_id" value="${esc(v.workspace_id || 'main')}">
-    ${timezone('Zona waktu workspace','workspace_timezone',zone)}
-    <div class="pf-next"><strong>Slot berikutnya</strong>
-      <p>${stamp?esc(stamp+' · '+zone):rows.length?'Belum ada informasi slot yang tersedia.':'Belum ada jam posting. Tambahkan jam untuk menggunakan antrean otomatis.'}</p></div>
+    ${timezone('Zona waktu ruang kerja','workspace_timezone',zone)}
+    <div class="pf-next"><strong>Jadwal antrean berikutnya</strong>
+      <p>${stamp?esc(stamp+' · '+zone):rows.length?'Waktu tayang berikutnya belum tersedia.':'Belum ada jam tayang. Tambahkan jam untuk menggunakan antrean otomatis.'}</p></div>
     <div class="pf-list">${rows.map(slot).join('')}</div>
     <template>${slot()}</template>
-    <div class="pf-row"><button type="button" class="bk-button" data-add>${icon('plus')}Tambah jam</button>
-      <span role="status" data-count>${rows.length} dari 12 jam</span></div>
-    <p>Setiap jam harus berbeda. Penambahan dan penghapusan berlaku setelah disimpan.</p>`,'Simpan jam posting');
+    <div class="pf-row"><button type="button" class="bk-button" data-add>${icon('plus')}Tambah jam tayang</button>
+      <span role="status" data-count>${rows.length} dari 12 jadwal</span></div>
+    <p>Pilih waktu yang berbeda untuk setiap jadwal. Penambahan dan penghapusan berlaku setelah disimpan.</p>`,'Simpan jam tayang');
 }
 
 function danger(v,email) {
-  return `<p>Akun BeresKonten, workspace milikmu, dan data terkait akan dihapus permanen. Anggota lain akan kehilangan akses ke workspace tersebut.</p>
+  return `<p>Akun BeresKonten, ruang kerja milikmu, dan data terkait akan dihapus permanen. Anggota lain akan kehilangan akses ke ruang kerja tersebut.</p>
     <div><button type="button" class="bk-button pf-remove" aria-haspopup="dialog" id="pf-open">Hapus akun…</button></div>
     <dialog class="bk-card" id="pf-dialog" aria-labelledby="pf-confirm" aria-describedby="pf-warning">
       <form action="/account/delete" method="post">
         <h2 class="bk-heading" id="pf-confirm">Hapus akun permanen?</h2>
-        <p id="pf-warning">Kamu akan menghapus akun <strong>${esc(email)}</strong>, termasuk workspace milikmu, post, dan koneksi akun. Tindakan ini tidak dapat dibatalkan.</p>
+        <p id="pf-warning">Kamu akan menghapus akun <strong>${esc(email)}</strong>, termasuk ruang kerja milikmu, post, dan koneksi akun. Tindakan ini tidak dapat dibatalkan.</p>
         ${field('Ketik hapus untuk mengonfirmasi','confirm','required autocomplete="off" autocapitalize="none" pattern="hapus" title="Ketik hapus dengan huruf kecil"')}
         ${v.has_password?field('Kata sandi saat ini','password','type="password" required autocomplete="current-password"'):''}
         <p role="alert" tabindex="-1"></p>
@@ -105,17 +105,17 @@ export function settingsView(user, v={}, saved=false) {
       </div>`,'Simpan profil'),
     keamanan:security(v),
     mode:form(`<fieldset><legend>Sesuaikan ringkasan dasbor dan menu utama.</legend>
-      <div class="pf-grid">${[['creator','Creator & Business','Fokus pada konten, akun sosial, dan jadwal tayang.'],
-        ['developer','Developer','Akses cepat ke kunci API, integrasi, dan MCP.']].map(([id,title,desc])=>`
+      <div class="pf-grid">${[['creator','Kreator & Bisnis','Fokus pada konten, akun sosial, dan jadwal tayang.'],
+        ['developer','Pengembang','Akses cepat ke kunci API, integrasi, dan MCP.']].map(([id,title,desc])=>`
         <label class="pf-choice"><input type="radio" name="mode" value="${id}"${mode===id?' checked':''}>
           <span><strong>${title}</strong><small>${desc}</small></span></label>`).join('')}</div></fieldset>`,'Simpan mode'),
     'jam-posting':schedule(v),
     preferensi:form(`<div class="pf-grid">
-      ${choose('Bahasa','lang',[['id','Bahasa Indonesia'],['en','English']],v.lang)}
+      ${choose('Bahasa','lang',[['id','Bahasa Indonesia'],['en','Bahasa Inggris']],v.lang)}
       ${choose('Tema','theme',['Ikuti mode','Terang','Gelap','Sistem'],v.theme)}
-      ${choose('Warna aksen','accent',['Pink','Navy','Ungu','Oranye','Monokrom'],v.accent)}
+      ${choose('Warna aksen','accent',['Navy',['Pink','Merah muda'],'Ungu','Oranye','Monokrom'],v.accent || 'Navy')}
       ${choose('Hapus media setelah terbit','media_delete',['Langsung','1 hari','7 hari','30 hari'],v.media_delete ?? '30 hari')}
-      </div><p>Pilihan disimpan di profil. Penerapannya bergantung pada dukungan tiap fitur.</p>`,'Simpan preferensi'),
+      </div><p>Tema dan aksen diterapkan setelah preferensi disimpan.</p>`,'Simpan preferensi'),
     notifikasi:form(`<fieldset><legend>Pilih jenis pemberitahuan yang ingin kamu terima.</legend>
       <div class="pf-grid">${notifications.map(([key,label])=>`<label class="pf-choice">
         <input type="hidden" name="notif_${key}" value="0">

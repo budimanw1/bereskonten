@@ -175,7 +175,7 @@ export const composeClient = String.raw`
       return issue('Pilih tanggal dan waktu yang akan datang dalam WIB.',date);
     }
     if (action==='queue' && !root.dataset.workspace) {
-      return issue('Slot belum tersedia. Periksa jam posting atau gunakan jadwal manual.',editor.querySelector('[value="queue"]'));
+      return issue('Jadwal antrean belum tersedia. Periksa jam tayang atau gunakan jadwal manual.',editor.querySelector('[value="queue"]'));
     }
     if (action==='draft' && get('auth').hidden) {
       requestingDraft = true;

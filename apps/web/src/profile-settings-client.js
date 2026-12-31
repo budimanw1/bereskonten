@@ -3,6 +3,8 @@ export const profileClient = `
   const root = document.getElementById('pf');
   const one = selector => root.querySelector(selector);
   const syncTheme = detail => document.dispatchEvent(new CustomEvent('bk-settings-theme', {detail}));
+  const syncAccent = detail => document.dispatchEvent(new CustomEvent('bk-settings-accent', {detail}));
+  syncAccent(one('select[name="accent"]')?.value);
   syncTheme(one('select[name="theme"]')?.value);
   const nav = Array.from(root.querySelectorAll('nav a'));
   const sections = nav.map(link=>document.getElementById(link.hash.slice(1)));
@@ -40,15 +42,15 @@ export const profileClient = `
   });
   function syncSlots() {
     const rows = Array.from(root.querySelectorAll('.pf-slot'));
-    one('[data-count]').textContent = !rows.length ? 'Belum ada jam posting. Tambahkan jam untuk antrean.' :
-      rows.length===12 ? 'Batas 12 jam tercapai. Hapus jam untuk menambah yang baru.' : rows.length+' dari 12 jam';
+    one('[data-count]').textContent = !rows.length ? 'Belum ada jam tayang. Tambahkan jam untuk antrean.' :
+      rows.length===12 ? 'Batas 12 jadwal tercapai. Hapus satu jadwal untuk menambah yang baru.' : rows.length+' dari 12 jadwal';
     one('[data-add]').disabled = rows.length>=12;
     rows.forEach((row,index)=>{
       const input = row.querySelector('[name=posting_time]');
       input.setCustomValidity('');
-      input.setAttribute('aria-label','Jam posting '+(index+1));
-      row.querySelector('[name=posting_label]').setAttribute('aria-label','Label jam posting '+(index+1)+' (opsional)');
-      row.querySelector('[data-remove]').setAttribute('aria-label','Hapus jam '+(input.value || 'nomor '+(index+1)));
+      input.setAttribute('aria-label','Jam tayang '+(index+1));
+      row.querySelector('[name=posting_label]').setAttribute('aria-label','Label jam tayang '+(index+1)+' (opsional)');
+      row.querySelector('[data-remove]').setAttribute('aria-label','Hapus jam tayang '+(input.value || 'nomor '+(index+1)));
     });
   }
   syncSlots();
@@ -114,7 +116,7 @@ export const profileClient = `
     if (fields.workspace_id) {
       const times = new Set();
       for (const time of form.querySelectorAll('[name=posting_time]')) {
-        if (times.has(time.value)) return invalid(time,'Jam ini sudah ada. Pilih jam lain.');
+        if (times.has(time.value)) return invalid(time,'Waktu tayang ini sudah digunakan. Pilih waktu lain.');
         times.add(time.value);
       }
       // The handler treats a missing key as "keep existing times" and filters empty values.
@@ -139,12 +141,13 @@ export const profileClient = `
         dirty.delete(form);
         form.dispatchEvent(new Event('bk-saved'));
         if (data.has('theme')) syncTheme(data.get('theme'));
+        if (data.has('accent')) syncAccent(data.get('accent'));
         let message = 'Perubahan tersimpan.';
         if (fields.workspace_id) {
           if (await updateSchedule(response,fields.workspace_id.value).catch(()=>false)) {
             msg = section.querySelector('[role=status]');
-            message = 'Jam posting dan zona waktu tersimpan.';
-          } else message = 'Tersimpan. Muat ulang untuk melihat slot terkini.';
+            message = 'Jam tayang dan zona waktu tersimpan.';
+          } else message = 'Tersimpan. Muat ulang untuk melihat jadwal terbaru.';
         } else if (fields.new_password) {
           form.reset();
           message = 'Kata sandi berhasil diganti.';

@@ -21,7 +21,7 @@ function target(d) {
 }
 
 function queueInfo(slot,times,message) {
-  if (!slot) return `<p class="bk-help">${esc(message || 'Slot belum tersedia.')}</p>`;
+  if (!slot) return `<p class="bk-help">${esc(message?.replaceAll('jam posting','jam tayang') || 'Jadwal antrean belum tersedia.')}</p>`;
   const next = new Date(slot.scheduled_at).toLocaleString('id-ID',{
     timeZone:slot.timezone, dateStyle:'medium', timeStyle:'short'
   });
@@ -80,7 +80,7 @@ export function compose({destinations=[], slot, times, queueMessage, error}) {
         <label class="bk-field" id="cp-manual">Tanggal dan waktu (WIB)
           <input type="datetime-local" class="bk-input" id="cp-date" step="60"></label>
         <div class="cp-inset" id="cp-queue" hidden>${queueInfo(slot,times,queueMessage)}
-          <a href="/dashboard/settings" target="_blank" rel="noopener">Atur jam posting di tab baru</a></div>
+          <a href="/dashboard/settings" target="_blank" rel="noopener">Atur jam tayang di tab baru</a></div>
         <p class="bk-help" id="cp-now" hidden>Periksa tujuan sebelum mengonfirmasi. Waktu tayang mengikuti proses pengiriman platform.</p>
         <div class="cp-inset" id="cp-auth" hidden>
           <label class="bk-field">Kunci API dengan izin tulis<input type="password" autocomplete="off" spellcheck="false" id="cp-key" class="bk-input" aria-describedby="cp-access"></label>

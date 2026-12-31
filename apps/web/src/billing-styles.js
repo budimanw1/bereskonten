@@ -11,9 +11,10 @@ export const billingStyles = `
 #bi :is(.bi-row,.bi-code){display:flex;align-items:center;gap:.75rem;justify-content:space-between;flex-wrap:wrap}
 #bi .bi-row>*{min-width:0;max-width:100%}
 #bi .bi-current{grid-template-columns:repeat(2,minmax(0,1fr))}
+#bi :is(.bi-current,.bi-fields,.bi-checkout,#bi-list li)>*{min-width:0}
 #bi .bi-current>div{display:grid;align-content:start;justify-items:start;gap:.375rem}
 #bi .bi-current>div+div{border-inline-start:1px solid var(--border);padding-inline-start:var(--card-pad)}
-#bi :is(.bi-current>div>strong,.bi-total){font-size:var(--type-page);line-height:var(--line-page);color:var(--navy)}
+#bi :is(.bi-current>div>strong,.bi-total){font-size:var(--type-section);line-height:var(--line-section,1.5rem);color:var(--navy)}
 #bi a{display:inline-flex;align-items:center;min-height:2.75rem}
 #bi :is(.bk-button,.bk-input){min-height:var(--control);max-width:100%}
 #bi .bk-input{font-size:var(--type-input)}
@@ -21,14 +22,18 @@ export const billingStyles = `
 #bi .bk-button--primary:hover:not(:disabled){background:var(--bk-hover)}
 #bi .bi-plans{grid-template-columns:repeat(4,minmax(0,1fr));gap:.75rem}
 #bi .bi-plan{
-  padding:var(--bi-gap);gap:.625rem;background:var(--color-bk-surface);
+  padding:.875rem;gap:.375rem;background:var(--color-bk-surface);
   border:1px solid var(--color-bk-line);border-radius:var(--radius-bk-card,8px);cursor:pointer
 }
 #bi .bi-plan:hover{border-color:var(--mut)}
 #bi .bi-plan:has(:checked){background:var(--bk-selection-bg);border-color:var(--color-bk-action);box-shadow:inset 0 0 0 1px var(--color-bk-action)}
 #bi .bi-plan :is(strong,b){color:var(--navy);font-size:var(--type-section);font-weight:600}
 #bi .bi-plan input{width:1.125rem;min-height:0;height:1.125rem;margin:0;padding:0;accent-color:var(--color-bk-action)}
-#bi .bi-checkout{grid-template-columns:repeat(2,minmax(0,1fr));padding-top:var(--bi-gap);border-top:1px solid var(--border)}
+#bi .bi-checkout{align-items:start;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);padding-top:var(--bi-gap);border-top:1px solid var(--border)}
+#bi .bi-checkout .bi-box{gap:.625rem}
+#bi .bi-box>p:not([role]){color:var(--mut);font-size:var(--text-bk-note)}
+#bi .bi-current a{justify-self:start}
+#bi .bi-plan:focus-within{outline:3px solid var(--bk-focus);outline-offset:2px}
 #bi .bi-code{margin-block:.5rem;gap:.5rem}
 #bi .bi-code input{flex:1 1 10rem;min-width:0}
 #bi :is(.bi-box,#bi-confirm){background:var(--color-bk-page);padding:var(--bi-gap);border-radius:var(--radius-bk-card,8px);gap:.75rem}
@@ -52,14 +57,14 @@ export const billingStyles = `
 #bi #bi-void{background:var(--color-bk-danger,#ab243f);color:white}
 #bi dialog[open]{
   display:grid;grid-template-columns:minmax(0,1fr);gap:var(--bi-gap);inset:0;position:fixed;margin:auto;
-  width:min(32rem,calc(100% - 2rem));max-height:90dvh;overflow:auto;background:white;color:var(--navy)
+  width:min(32rem,calc(100% - 2rem));max-height:90dvh;overflow:auto;background:var(--color-bk-surface);color:var(--navy)
 }
 #bi dialog::backdrop{background:rgb(20 33 61 / .55)}
 html:has(#bi dialog[open]){overflow:hidden}
 #bi #bi-detail .bi-box{text-align:center;justify-items:center;gap:.375rem}
 #bi .bi-total{user-select:all}
 #bi :focus-visible{outline:3px solid var(--bk-focus,#175ac2)!important;outline-offset:3px!important}
-@container billing (max-width:54rem){
+@container billing (max-width:49rem){
   #bi .bi-plans{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @container billing (max-width:41rem){
@@ -69,7 +74,7 @@ html:has(#bi dialog[open]){overflow:hidden}
   #bi #bi-list button{justify-self:end}
   #bi .bk-input{font-size:1rem}
 }
-@container billing (max-width:24rem){
+@container billing (max-width:26rem){
   #bi .bi-plans{grid-template-columns:minmax(0,1fr)}
   #bi .bi-plan{gap:.25rem;padding:.75rem}
   #bi :is(.bi-code,#bi-actions,#bi-confirm) button{width:100%}

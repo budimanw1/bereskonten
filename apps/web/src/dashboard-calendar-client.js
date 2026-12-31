@@ -138,13 +138,30 @@ export const calendarClient = String.raw`
     const grid=$('grid'), agenda=$('agenda');
     grid.className=week?'cal-week':'cal-month';
     for(const name of ['Sen','Sel','Rab','Kam','Jum','Sab','Min']) grid.append(node('b',name));
-    if(!week) grid.style.setProperty('--offset',String((date(first).getUTCDay()+6)%7+1));
-    else grid.style.setProperty('--offset','1');
+    // Fill complete Monday–Sunday rows without implying availability outside the loaded range.
+    const startCell=week?first:monday(first);
+    const endCell=week?end:add(monday(end),6);
     agenda.append(node('h2','Agenda','bk-heading'));
-    for(let day=first;day<=end;day=add(day,1)) {
+    for(let day=startCell;day<=endCell;day=add(day,1)) {
+      if(day<first || day>end) {
+        const outside=node('div','','cal-cell cal-outside');
+        outside.setAttribute('aria-hidden','true');
+        outside.append(node('span',String(Number(day.slice(-2)))));
+        grid.append(outside);
+        continue;
+      }
       const rows=filtered.filter(e=>e.date===day);
       const cell=node('div','','cal-cell');
       const button=dayButton(day,true);
+      if(day===anchor) {
+        cell.classList.add('cal-anchor');
+        button.setAttribute('aria-description','Tanggal acuan kalender');
+      }
+      if(!rows.length) {
+        if(!button.hasAttribute('aria-current')) cell.classList.add('cal-vacant');
+        button.setAttribute('aria-label','Buat post pada '+label(day)+
+          (account.value||platform.value?'. Tidak ada post sesuai filter.':'. Belum ada post.'));
+      }
       cell.append(button);
       if(rows.length) {
         const group=node('section','','cal-group');

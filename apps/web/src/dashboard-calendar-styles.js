@@ -15,8 +15,19 @@ export const calendarStyles = `
 .bk-calendar .bk-input{min-width:0;width:100%;font-size:var(--field-size)}
 #cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:1px;background:var(--color-bk-line);border-top:1px solid var(--color-bk-line)}
 #cal-grid>b{text-align:center;background:var(--color-bk-page);padding-block:var(--spacing-bk-sm);color:var(--color-bk-muted);font-weight:500;font-size:var(--text-bk-note)}
-.cal-cell{min-height:9rem;background:var(--color-bk-surface);padding:var(--spacing-bk-xs);display:flex;flex-direction:column;align-items:stretch;gap:var(--spacing-bk-xs)}
-.cal-cell:first-of-type{grid-column-start:var(--offset)}
+.cal-cell{min-width:0;min-height:clamp(4rem,6cqi,5rem);background:var(--color-bk-surface);padding:var(--spacing-bk-xs);display:flex;flex-direction:column;align-items:stretch;gap:var(--spacing-bk-xs)}
+.cal-outside{background:var(--color-bk-page);color:var(--color-bk-muted);font-size:var(--text-bk-note)}
+.cal-outside span{display:grid;place-items:center;width:var(--target);max-width:100%;min-height:var(--target)}
+.cal-cell.cal-anchor{box-shadow:inset 0 0 0 2px var(--bk-action);border-radius:var(--radius-bk-control)}
+#cal-grid .cal-vacant .cal-day{width:100%;flex:1;display:flex;align-items:flex-start;justify-content:space-between;padding:.625rem .75rem}
+.cal-vacant .cal-day::after{content:"+";order:2;opacity:0;line-height:inherit}
+
+.cal-vacant .cal-day:is(:hover,:focus-visible)::after{opacity:1}
+#cal-grid .cal-day[aria-current=date]{font-weight:700;text-decoration:underline;text-underline-offset:.2em}
+#cal-grid .cal-day[aria-current=date]:hover{background:var(--color-bk-hover);color:white}
+#cal-grid .cal-vacant .cal-day:hover:not([aria-current]){background:var(--bk-selection-bg);color:var(--bk-selection-ink)}
+#cal-grid .cal-cell:focus-within{box-shadow:inset 0 0 0 2px var(--bk-focus)}
+#cal-grid .cal-chip{overflow-wrap:anywhere}
 .cal-cell .cal-day{align-self:start;min-width:var(--target)}
 #cal-grid a{font-size:var(--text-bk-note);font-weight:500;line-height:var(--text-bk-note--line-height);min-height:var(--target);padding:var(--spacing-bk-sm);text-decoration:none;display:block;color:var(--color-bk-action);border-radius:var(--radius-bk-control)}
 #cal-grid .cal-chip{color:var(--color-bk-ink);background:var(--color-bk-page);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-height:3.5rem}
@@ -35,8 +46,10 @@ export const calendarStyles = `
 html:has(.bk-calendar dialog[open]){overflow:hidden}
 @container calendar (width < 52rem){
   #cal-grid .cal-chip{display:none}
-  #cal-grid .cal-cell{min-height:5.75rem;align-items:center;padding:0;gap:0}
+  #cal-grid .cal-cell{min-height:var(--target);align-items:center;padding:0;gap:0}
   #cal-grid .cal-day,#cal-grid .cal-jump{width:100%;min-width:0;padding:0;display:grid;place-items:center;text-align:center}
+  #cal-grid .cal-vacant .cal-day{display:grid;place-items:center;justify-content:center;padding:0;flex:none}
+  .cal-vacant .cal-day::after{display:none}
   #cal-grid .cal-jump{font-size:var(--text-bk-badge);line-height:var(--text-bk-badge--line-height)}
 }
 @container calendar (width < 36rem){
@@ -50,7 +63,7 @@ html:has(.bk-calendar dialog[open]){overflow:hidden}
 #cal-grid{overflow-x:auto;overscroll-behavior-inline:contain;scroll-padding:.5rem}
 #cal-grid :focus-visible{outline-offset:-3px!important}
 @container calendar (width < 21rem){
-  #cal-grid{grid-template-columns:repeat(7,minmax(2.75rem,1fr))}
+  #cal-grid{grid-template-columns:repeat(7,minmax(2rem,1fr))}
   #cal-grid>b{padding-inline:0}
   #cal-grid .cal-cell{min-width:0}
 }
