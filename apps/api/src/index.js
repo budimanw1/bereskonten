@@ -29,7 +29,7 @@ import { hasTokenEncryptionKey } from '../../../packages/shared/src/security.js'
 import { enforceRateLimit, encryptTokenValue, decryptToken, verifyCsrf } from '../../../packages/shared/src/security.js';
 import { handleAccountSecurity } from './account-security.js';
 import { handleQrisListenerWebhook, handleQrisBillingRequest, isQrisBillingPath, qrisListenerConfigured } from './qris-payments.js';
-import { withObservability, observabilityReadiness, errorSummary, pruneErrorLogs, maybeSendErrorAlert } from './observability.js';
+import { withObservability, observabilityReadiness, errorSummary, pruneErrorLogs, maybeSendErrorAlert, normalizeRoute, redactString } from './observability.js';
 import { handleBillingVoucherRequest, isBillingVoucherPath, createVoucher, listVouchers, deactivateVoucher, expireBillingInvoices } from './billing-vouchers.js';
 import { handleAdmin } from './admin.js';
 import { getProfile, updateProfile, listPostingTimes, replacePostingTimes, addPostingTime, deletePostingTime, updateWorkspaceTimezone, nextQueueSlot, changePassword } from './profile-prefs.js';
@@ -2642,8 +2642,8 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
 
       return fail(404, 'not_found', `Endpoint ${method} ${path} tidak ada`);
     } catch (err) {
-      await recordError(env,{message:err.message,code:err.code||'internal_error',route:method+' '+path,status:500}).catch(()=>{});
-      return fail(500, 'internal_error', err.message);
+      await recordError(env,{message:redactString(err.message),code:/^[a-z][a-z0-9_]{0,63}$/.test(String(err.code||'').toLowerCase())?String(err.code).toLowerCase():'internal_error',route:normalizeRoute(path),method,status:500}).catch(()=>{});
+      return fail(500, 'internal_error', 'Terjadi kesalahan di server. Coba lagi nanti.');
     }
 }
 
@@ -2662,5 +2662,5 @@ export default {
       ctx.waitUntil(pollAutomations(env).catch(() => null)); ctx.waitUntil(maybeSendErrorAlert(env).catch(() => null));
     }
   },
-  fetch: withObservability(handleRequest, { recordMode: '5xx' }),
+  fetch: withObservability(handleRequest, { recordMode: 'throw' }),
 };

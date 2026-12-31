@@ -307,11 +307,19 @@ scheduler tiap menit di `wrangler.toml`, dan rate limit berbasis D1.
 Modul `apps/api/src/observability.js` sudah tersedia dan teruji
 (`test/observability.test.js`): log JSON terstruktur dengan request-id dan
 redaksi secret/PII, pencatatan error ke D1 `error_logs`, wrapper fetch/cron,
-ringkasan error, dan retensi log. Modul ini **belum terpasang** di
-`index.js`; contoh integrasinya ada di header file tersebut (pasang
-`withObservability` di handler terluar, `observeScheduled` di cron, dan
-hapus `recordError` lama di catch terluar agar tidak tercatat ganda).
-Sampai terpasang, error yang tercatat hanya dari catch terluar lama.
+ringkasan error, dan retensi log. Modul ini **sudah terpasang** di `index.js`: `withObservability` membungkus
+fetch (request-id di header respons, log terstruktur, exception tercatat
+sekali), catch terluar mencatat error 500 tersanitasi dengan route
+ternormalisasi dan menjawab pesan generik, cron tiap 5 menit mengevaluasi
+alert dan tiap jam memangkas log lewat retensi. Alert: bila error server
+(status >= 500) mencapai `ERROR_ALERT_THRESHOLD` (default 10) dalam
+`ERROR_ALERT_WINDOW_MINUTES` (default 60), event `error_alert` dicatat dan
+bila `ERROR_ALERT_WEBHOOK_URL` (secret) terpasang, payload hitungan saja
+(tanpa pesan/PII) di-POST ke sana, dengan cooldown
+`ERROR_ALERT_COOLDOWN_MINUTES` (default 60). `GET /health/ready` memuat
+detail `checks.observability` yang aman (level log, retensi, ambang alert,
+boolean webhook terkonfigurasi — tanpa nilai secret). Ringkasan admin:
+`GET /v1/errors/summary` (scope admin) dan daftar `GET /v1/errors`.
 Backup/restore teruji lokal dengan fixture temp
 (`test/backup-restore.test.js`); export kini atomik (file sementara lalu
 rename) dan folder `backups/` masuk `.gitignore`.
