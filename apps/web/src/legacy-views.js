@@ -50,15 +50,20 @@ export function inviteDocument() {
 <button type="button" id="retry" hidden>Coba terima lagi</button>
 <noscript>Aktifkan JavaScript dan buka kembali tautan lengkap dari pengundang.</noscript>
 <script>
-const token = new URLSearchParams(location.hash.slice(1)).get('token') || (() => { try { return sessionStorage.getItem('bk_invite_token'); } catch {} })() || '';
-if (token) { try { sessionStorage.setItem('bk_invite_token', token); } catch {} }
+const token = new URLSearchParams(location.hash.slice(1)).get('token') || '';
+try { sessionStorage.removeItem('bk_invite_token'); } catch {}
+document.querySelector('.skip').addEventListener('click', e => {
+  e.preventDefault();
+  document.getElementById('utama').focus();
+});
 const retry = document.getElementById('retry');
 retry.addEventListener('click', () => { retry.disabled = true; location.reload(); });
 const msg = document.getElementById('msg');
 if (!token) { msg.textContent = 'Tautan undangan tidak lengkap. Minta tautan baru ke pemilik workspace.'; }
 else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }) })
   .then(async r => { const d = await r.json().catch(() => ({}));
-    if (r.ok) { try { sessionStorage.removeItem('bk_invite_token'); } catch {}
+    if (r.ok) {
+      history.replaceState(null, '', location.pathname);
       msg.innerHTML = 'Kamu sekarang anggota workspace <b></b>. <a href="/dashboard/members">Buka halaman anggota</a>';
       msg.querySelector('b').textContent = d.workspace?.name || 'yang mengundangmu'; }
     else if (r.status === 401) { msg.textContent = 'Masuk dulu dengan email yang diundang, lalu buka lagi tautan ini.';

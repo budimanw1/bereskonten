@@ -104,7 +104,9 @@ export const webhookPanel = `
       else if (action!=='remove' || !data.ok) throw new Error();
       list.replaceChildren();
       list.hidden=true;
-      report((action==='remove'?'Permintaan pencabutan diterima.':'URL terdaftar.')+' Muat daftar untuk memeriksa hasilnya.');
+      const result = data.removed === true ? 'Tujuan dicabut.' :
+        data.removed === false ? 'Tujuan tidak ditemukan untuk kunci ini.' : 'Permintaan pencabutan diterima.';
+      report((action==='remove'?result:'URL terdaftar.')+' Muat daftar untuk memeriksa hasilnya.');
     } catch {
       report(action==='list'?'Daftar gagal dimuat. Periksa koneksi dan coba lagi.':'Hasil belum terkonfirmasi. Muat daftar sebelum mengulang tindakan.');
     } finally {

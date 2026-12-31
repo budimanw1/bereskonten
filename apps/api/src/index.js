@@ -2670,7 +2670,17 @@ async function handleRequestInner(request, env) {
         } catch (err) { return fail(err.status || (err.code === 'needs_reauth' ? 401 : 502), err.code || 'failed', err.message + (platform === 'instagram' ? ' (kirim DM Instagram butuh izin instagram_manage_messages dan jendela 24 jam)' : ' (kirim DM butuh izin pages_messaging dan jendela 24 jam)')); }
       }
 
-      const delHook = path.match(/^\/v1\/webhooks\/(.+)$/); if (delHook && method === 'DELETE') { await env.DB.prepare('DELETE FROM webhooks WHERE id = ? AND user_id = ?').bind(delHook[1], apiUserId).run().catch(() => {}); return json({ ok: true }); }
+      const delHook = path.match(/^\/v1\/webhooks\/(.+)$/);
+      if (delHook && method === 'DELETE') {
+        try {
+          const result = await env.DB.prepare('DELETE FROM webhooks WHERE id = ? AND user_id = ?')
+            .bind(delHook[1], apiUserId).run();
+          if (!result.success || !Number.isInteger(result.meta?.changes)) throw new Error();
+          return json({ ok: true, removed: result.meta.changes > 0 });
+        } catch {
+          return fail(503, 'webhook_delete_unconfirmed', 'Pencabutan belum terkonfirmasi. Muat ulang daftar sebelum mencoba lagi.');
+        }
+      }
       const delAcc = path.match(/^\/v1\/accounts\/([^/]+)$/);
       if (delAcc && method === 'DELETE') {
         try { return json(await disconnectAccount(env, apiUserId, decodeURIComponent(delAcc[1]))); }

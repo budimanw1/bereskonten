@@ -1,3 +1,4 @@
+import { welcomeTarget } from './welcome-target.js';
 // Daftar/masuk email + kata sandi BeresKonten.
 // Kata sandi: PBKDF2-SHA256 (WebCrypto) + salt acak, tidak pernah plaintext.
 // Token verifikasi: acak 32 byte, yang disimpan hanya hash SHA-256, kedaluwarsa 48 jam.
@@ -294,12 +295,10 @@ export async function handleOnboarding(request, env, url, path) {
     if (!['creator-bisnis', 'freelancer', 'agency'].includes(type)) {
       return html(authCard({ title: 'Tipe akun tidak dikenal', sub: 'Pilih Kreator & Bisnis, Freelancer, atau Agency.', inner: '<p><a href="/welcome">Kembali ke langkah awal</a></p>' }), 400);
     }
-    const start = String(form?.get('start') || 'dashboard');
     await ensureAuthTables(env);
     await env.DB.prepare('UPDATE users SET account_type = ?, onboarded_at = ?, updated_at = ? WHERE id = ?')
       .bind(type, new Date().toISOString(), new Date().toISOString(), user.id).run();
-    const target = { post: '/dashboard#buat-post', kalender: '/dashboard#buat-post', ai: '/dashboard/mcp', dashboard: '/dashboard' }[start] || '/dashboard';
-    return redirect(target);
+    return redirect(welcomeTarget(form));
   }
   if (user.onboarded_at) return redirect('/dashboard');
   const firstName = esc((user.name || user.email || '').split(/[\s@]/)[0]);
@@ -334,10 +333,6 @@ export async function handleOnboarding(request, env, url, path) {
       </section>
     </form>
     <script>
-    const wizard = document.getElementById('wiz');
-    wizard.addEventListener('submit', e => {
-      if (!e.defaultPrevented && e.submitter?.value === 'dashboard') wizard.addEventListener('formdata', event => event.formData.set('start','dashboard'), {once:true});
-    });
     document.querySelectorAll('#wiz [data-next], #wiz [data-back]').forEach((b) => b.addEventListener('click', () => {
       const cur = b.closest('[data-step]'); const next = b.hasAttribute('data-back') ? cur.previousElementSibling : cur.nextElementSibling;
       if (next) { cur.hidden = true; next.hidden = false; next.querySelector('h2').focus(); }
