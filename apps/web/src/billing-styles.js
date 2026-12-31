@@ -25,7 +25,7 @@ export const billingStyles = `
   border:1px solid var(--color-bk-line);border-radius:var(--radius-bk-card,8px);cursor:pointer
 }
 #bi .bi-plan:hover{border-color:var(--mut)}
-#bi .bi-plan:has(:checked){background:var(--color-bk-selected);border-color:var(--color-bk-action);box-shadow:inset 0 0 0 1px var(--color-bk-action)}
+#bi .bi-plan:has(:checked){background:var(--bk-selection-bg);border-color:var(--color-bk-action);box-shadow:inset 0 0 0 1px var(--color-bk-action)}
 #bi .bi-plan :is(strong,b){color:var(--navy);font-size:var(--type-section);font-weight:600}
 #bi .bi-plan input{width:1.125rem;min-height:0;height:1.125rem;margin:0;padding:0;accent-color:var(--color-bk-action)}
 #bi .bi-checkout{grid-template-columns:repeat(2,minmax(0,1fr));padding-top:var(--bi-gap);border-top:1px solid var(--border)}

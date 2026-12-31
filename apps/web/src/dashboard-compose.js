@@ -58,7 +58,7 @@ export function compose({destinations=[], slot, times, queueMessage, error}) {
         <label class="bk-field">URL media<input class="bk-input" type="url" inputmode="url" id="cp-url" placeholder="https://" aria-describedby="cp-media"></label>
         <p class="bk-help" id="cp-media"></p>
       </section>
-      <aside class="bk-card cp-box cp-preview" aria-labelledby="cp-preview">
+      <section class="bk-card cp-box cp-preview" aria-labelledby="cp-preview">
         <h2 class="bk-heading" id="cp-preview">Pratinjau</h2>
         <p class="bk-help" id="cp-prompt">Pilih akun tujuan untuk melihat versi yang akan dikirim.</p>
         <div class="cp-box" id="cp-sample" hidden>
@@ -68,7 +68,7 @@ export function compose({destinations=[], slot, times, queueMessage, error}) {
           <p class="bk-help" id="cp-info"></p>
           <p class="bk-help">Tampilan akhir mengikuti platform. Media tidak dimuat di sini.</p>
         </div>
-      </aside>
+      </section>
       <section class="bk-card cp-box cp-plan" aria-labelledby="cp-when">
         <h2 class="bk-heading" id="cp-when">Waktu tayang</h2>
         <div class="cp-options" role="group" aria-labelledby="cp-when">

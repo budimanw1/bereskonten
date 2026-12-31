@@ -16,7 +16,7 @@ const metric = (title,value) => `<div class="bk-card"><dt>${title}</dt><dd>${val
 
 function filters(accounts,f,reset) {
   const platforms=[...new Set(accounts.map(a=>a.platform))];
-  return `<form class="bk-card st-filters" method="get" action="/dashboard/stats">
+  return `<form class="bk-card st-filters" aria-label="Filter statistik" method="get" action="/dashboard/stats">
     ${f.ws?`<input type="hidden" name="workspace_id" value="${esc(f.ws)}">`:''}
     <label class="bk-field">Platform<select class="bk-input" name="platform"><option value="">Semua platform</option>
       ${platforms.map(p=>`<option value="${esc(p)}"${selected(f.platform,p)}>${esc(network(p))}</option>`).join('')}</select></label>
@@ -24,7 +24,10 @@ function filters(accounts,f,reset) {
       ${accounts.map(a=>`<option value="${esc(a.id)}" data-network="${esc(a.platform)}"${selected(f.account,a.id)}>${esc(label(a))}</option>`).join('')}</select></label>
     <label class="bk-field">Periode<select class="bk-input" name="days">
       ${[7,14,30,90].map(d=>`<option value="${d}"${selected(f.days,d)}>${d} hari terakhir</option>`).join('')}</select></label>
-    <button class="bk-button bk-button--primary">Terapkan</button><a class="bk-button" href="${reset}">Atur ulang</a>
+    <div class="st-actions">
+      <button type="submit" class="bk-button bk-button--primary">Terapkan</button>
+      <a class="bk-button" href="${reset}">Atur ulang</a>
+    </div>
   </form>`;
 }
 
@@ -98,7 +101,7 @@ export function stats({statsFilter:f,statsPosts,destinations=[],error},statuses,
   }).toString());
   const accountRows=accounts.map(a=>`<li>
     <div class="st-account">${platformIcon(a.platform)}<div><a href="${detailUrl(a.id)}">${esc(a.name || a.username || 'Tanpa nama')}</a>
-      ${help(esc(network(a.platform)+(a.username?' · '+a.username:'')))}</div></div>
+      ${help(esc(network(a.platform)+(a.name && a.username && a.username!==a.name?' · '+a.username:'')))}</div></div>
     <div>${result(rowsByAccount.get(a.id))}</div></li>`).join('');
   const items=posts.reverse().map(({post,targets,ids})=>`<li>
     <div><p class="st-caption">${esc(post.text || 'Post tanpa caption')}</p>

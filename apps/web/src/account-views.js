@@ -1,3 +1,4 @@
+import { displayAccount } from '../../../packages/ui/src/account-label.js';
 // Presentation only. Keep action, method, input names and option values aligned with the existing forms.
 import { connectButton } from '../../../packages/ui/src/connect-button.js';
 import { escapeUI as esc } from '../../../packages/ui/src/ui-system.js';
@@ -46,11 +47,10 @@ const brandPaths = {
   facebook: 'M9.101 23.691v-7.98H6.627v-3.667h2.474v-1.58c0-4.085 1.848-5.978 5.858-5.978.401 0 .955.042 1.468.103a8.68 8.68 0 0 1 1.141.195v3.325a8.623 8.623 0 0 0-.653-.036 26.805 26.805 0 0 0-.733-.009c-.707 0-1.259.096-1.675.309a1.686 1.686 0 0 0-.679.622c-.258.42-.374.995-.374 1.752v1.297h3.919l-.386 2.103-.287 1.564h-3.246v8.245C19.396 23.238 24 18.179 24 12.044c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.628 3.874 10.35 9.101 11.647Z',
   threads: 'M18.263 11.097c-.03-3.486-1.92-5.586-5.111-5.586-2.13 0-3.922.963-4.863 2.499l2.062 1.438c.535-.843 1.272-1.543 2.628-1.543 1.528 0 2.318.85 2.544 2.431a15 15 0 0 0-2.236-.173c-4.125 0-6.068 1.867-6.068 4.336s1.943 3.99 4.804 3.99c3.139 0 5.013-2.115 5.781-4.735.798.361 1.348 1.204 1.348 2.47 0 3.387-3.907 5.232-7.22 5.232-4.885 0-8.077-3.207-8.077-8.424 0-6.392 4.223-10.487 9.9-10.487 3.808 0 5.69 1.671 6.97 3.914l2.108-1.475C21.44 2.078 18.331 0 13.663 0 6.227 0 1.168 5.277 1.168 12.934c0 7 4.953 11.066 10.856 11.066 4.878 0 9.809-2.846 9.809-7.716 0-2.545-1.46-4.231-3.569-5.187m-6.33 4.855c-1.077 0-2.026-.512-2.026-1.453 0-1.483 1.822-1.934 3.606-1.934.678 0 1.34.045 1.927.173-.422 1.927-1.671 3.215-3.508 3.214Z',
   tiktok: 'M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07z',
-  youtube: 'M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z',
-  linkedin: 'M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433c-1.144 0-2.063-.926-2.063-2.065 0-1.12.92-2.063 2.063-2.063 1.14 0 2.064.925 2.064 2.063 0 1.139-.925 2.065-2.064 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 21.773.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.225 0z',
 };
 function socialMark(key) {
-  const color = { instagram:'#C13584', facebook:'#0866FF', youtube:'#FF0033', linkedin:'#0A66C2' }[key] || '#101114';
+  if (!Object.hasOwn(brandPaths, key)) return platformIcon(key);
+  const color = { instagram:'#C13584', facebook:'#0866FF' }[key] || '#101114';
   return `<svg aria-hidden="true" viewBox="0 0 24 24" fill="${color}"><path d="${brandPaths[key]}"/></svg>`;
 }
 
@@ -66,7 +66,7 @@ export function accountsView(data = {}, notice = '', connect = {}) {
     ['linkedin', 'LinkedIn', 'Profil atau Page', 'linkedin'],
     ['pinterest', 'Pinterest', 'Akun bisnis / board', 'pinterest'],
   ];
-  const accounts = data.data || [];
+  const accounts = (data.data || []).map(displayAccount);
   const s = data.summary || {};
   const ready = s.active_accounts != null;
   const full = ready && s.account_limit != null && Number(s.active_accounts) >= Number(s.account_limit);
@@ -77,15 +77,16 @@ export function accountsView(data = {}, notice = '', connect = {}) {
   };
   const rows = accounts.map(a => {
     const platformName = platforms.find(p => p[0] === a.platform)?.[1] || a.platform;
-    const initial = esc(String(a.name || '?').trim().charAt(0).toUpperCase() || '?');
+    const label = a.name || a.username || platformName;
+    const initial = esc(Array.from(String(label).trim().replace(/^@/, ''))[0]?.toUpperCase() || '•');
     return `<li class="social-account">
-    <span class="social-avatar">${a.picture_url ? `<img src="${esc(a.picture_url)}" alt="" loading="lazy">` : `<span aria-hidden="true">${initial}</span>`}<span class="social-platform" title="${esc(platformName)}">${brandPaths[a.platform] ? socialMark(a.platform) : platformIcon(a.platform)}</span></span>
-    <span class="social-main"><strong>${esc(a.name || a.username || platformName)}</strong>${a.username ? `<small>${esc(a.username)}</small>` : ''}
+    <span class="social-avatar">${a.picture_url ? `<img src="${esc(a.picture_url)}" alt="" loading="lazy">` : `<span aria-hidden="true">${initial}</span>`}<span class="social-platform" title="${esc(platformName)}">${socialMark(a.platform)}</span></span>
+    <span class="social-main"><strong>${esc(label)}</strong>${a.username && a.username !== label ? `<small>${esc(a.username)}</small>` : ''}
       </span><span class="social-network">${esc(platformName)}</span><span class="social-date"><span class="date-prefix">Tersambung </span>${dateLabel(a.connected_since)}</span>
     <span class="state${a.status === 'active' ? ' active' : ''}">${esc(a.status_label || a.status)}</span>
-    <form class="disconnect" method="post" action="/dashboard/accounts/disconnect" data-confirm="Putuskan koneksi ${esc(a.name)} dari BeresKonten?">
+    <form class="disconnect" method="post" action="/dashboard/accounts/disconnect" data-confirm="Putuskan koneksi ${esc(label)} dari BeresKonten?">
       <input type="hidden" name="id" value="${esc(a.id)}">
-      <button type="submit" aria-label="Putuskan ${esc(a.name)}">Putuskan</button>
+      <button type="submit" aria-label="Putuskan ${esc(label)}">Putuskan</button>
     </form></li>`;
   }).join('');
   const success = notice === 'Akun berhasil diputuskan.' || notice === 'Tautan sambung berhasil dicabut.' || Boolean(connect.created_url);

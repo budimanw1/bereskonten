@@ -1,3 +1,4 @@
+import { settingsThemeScript, settingsThemeStyles } from './settings-theme.js';
 import { socialStyles } from './social-accounts-styles.js';
 import { shellTheme } from './shell-theme.generated.js';
 import { connectButton } from './connect-button.js';
@@ -114,6 +115,12 @@ function sidebar(total, active, user) {
 const shellBase = `
 ${A11Y_CSS}
 ${dashboardStyles}
+#view{--bk-selection-bg:#fff0f6;--bk-selection-ink:#82113f}
+#view .bk-button{text-decoration:none}
+#view .bk-button--primary:not(:disabled){
+  color:white;background:var(--color-bk-action);border-color:transparent
+}
+#view .bk-button--primary:not(:disabled):hover{background:var(--color-bk-hover)}
 /* Keep the brand, primary action and close button outside the scroll area. */
 #side{overflow:hidden;overflow:clip}
 #side .side-menu{
@@ -371,7 +378,8 @@ export function shellPage({ title, active, user, body, pageStyles = '', schedule
   return `<!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · BeresKonten</title><link rel="icon" href="/favicon.ico">
-<style>${shellBase}\n${accountStyles}${enterprise ? settingsFrameStyles : ''}${social ? socialStyles : ''}${pageStyles}${dashboardType}${enterprise ? shellTheme : ''}</style></head>
+<style>${shellBase}\n${accountStyles}${enterprise ? settingsFrameStyles : ''}${social ? socialStyles : ''}${pageStyles}${dashboardType}${enterprise ? shellTheme : ''}${enterprise && !main ? settingsThemeStyles : ''}</style>
+${enterprise && !main ? `<script data-user="${esc(user?.id || '')}">${settingsThemeScript}</script>` : ''}</head>
 <body class="account-page${enterprise ? ' settings-frame' : ''}${social ? ' social' : ''}">
 ${enterprise ? `<a class="skip" href="#konten">Lewati ke konten utama</a>
 <button id="shade" aria-label="Tutup navigasi" hidden></button>

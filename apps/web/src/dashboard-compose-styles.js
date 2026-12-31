@@ -4,6 +4,8 @@ export const composeStyles = `
   width:100%;min-width:0;overflow-wrap:anywhere;
   --cp-gap:var(--spacing-bk-lg);
 }
+.cp .cp-preview{width:100%;min-width:0;color:var(--color-bk-ink)}
+.cp :is(.cp-target,.cp-options label):has(:focus-visible){outline:2px solid #245bcc;outline-offset:1px}
 .cp [hidden]{display:none!important}
 .cp :is(p,h2,ul){margin:0;padding:0}
 .cp :is(.cp-layout,.cp-box,.cp-targets,.cp-options,.cp-inset){
@@ -33,7 +35,7 @@ export const composeStyles = `
 .cp :is(.cp-target strong,.cp-byline){font-weight:var(--font-weight-bk-semibold)}
 .cp :is(.cp-target,.cp-options label):hover{border-color:var(--color-bk-muted)}
 .cp :is(.cp-target,.cp-options label):has(:checked){
-  border-color:var(--color-bk-action);background:var(--color-bk-selected)
+  border-color:var(--color-bk-action);background:var(--bk-selection-bg);color:var(--color-bk-ink)
 }
 .cp .cp-target:has(:disabled){cursor:not-allowed;color:var(--color-bk-muted)}
 #view .cp :is(input[type=radio],input[type=checkbox]){
@@ -70,7 +72,7 @@ html:has(.cp dialog[open]){overflow:hidden}
 #view .cp :focus-visible{outline:3px solid var(--bk-focus,#175ac2)!important;outline-offset:3px}
 @container compose (min-width:53rem){
   .cp .cp-layout{
-    grid-template-columns:minmax(0,1.75fr) minmax(17rem,1fr);
+    grid-template-columns:minmax(0,1.5fr) minmax(20rem,1fr);
     grid-template-areas:"accounts preview" "content preview" "plan preview"
   }
   .cp .cp-accounts{grid-area:accounts}

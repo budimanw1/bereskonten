@@ -1,7 +1,7 @@
 export const accountStyles = `
 .account-page #view{max-width:1200px;margin-inline:auto}
 .account-page .heading p.crumb{margin:0 0 .6rem;font-size:var(--type-note);color:var(--bk-muted)}
-.crumb a,.account-content a:not(.primary){color:var(--bk-action);font-weight:650;text-decoration:underline;text-underline-offset:3px}
+.crumb a,.account-content a:not(.primary,.bk-button){color:var(--bk-action);font-weight:650;text-decoration:underline;text-underline-offset:3px}
 .account-content,.account-content form,.options-stack{display:grid;gap:1.15rem;min-width:0;grid-template-columns:minmax(0,1fr)}
 .account-content .block{border:1px solid var(--bk-line);background:white;border-radius:var(--bk-radius);padding:var(--bk-space);box-shadow:var(--bk-shadow);min-width:0}
 .account-content .block>*+*{margin-top:1rem}
@@ -100,7 +100,7 @@ export const accountStyles = `
 .settings-frame .account-content :is(strong,legend){font-weight:600}
 .settings-frame .account-content :is(.row,.lineup,.actions,.with){flex-wrap:wrap;min-width:0;gap:12px}
 .settings-frame .account-content .tabs{gap:4px 20px;border-bottom:1px solid var(--border);padding-bottom:8px}
-.settings-frame .account-content :is(a:not(.primary),summary){color:var(--bk-action);text-underline-offset:3px;font-weight:500;overflow-wrap:anywhere}
+.settings-frame .account-content :is(a:not(.primary,.bk-button),summary){color:var(--bk-action);text-underline-offset:3px;font-weight:500;overflow-wrap:anywhere}
 .settings-frame .account-content :is(.tabs a,.lineup a,.options-stack a,.row a){display:inline-flex;align-items:center;min-height:var(--control);max-width:100%}
 .settings-frame .account-content :is(button,.primary){padding:8px 16px;max-width:100%;font-family:inherit;white-space:normal}
 .settings-frame .account-content .primary:not(:disabled){background:var(--bk-action);color:white;text-decoration:none}
