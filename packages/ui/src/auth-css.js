@@ -1,3 +1,4 @@
+import { publicBoot } from './public-theme.js';
 import { accessStyles } from './access-styles.js';
 import { accessClient } from './access-client.js';
 // One shared card for login, registration, verification and welcome.
@@ -96,6 +97,7 @@ ${accessStyles}
 `;
 
 export const AUTH_BRAND_HTML = `
+<script>${publicBoot}</script>
 <a class="skip" href="#utama">Lewati ke formulir</a>
 <aside class="brand-panel" aria-label="Tentang BeresKonten">
   <a href="/" class="brand-top" aria-label="BeresKonten, beranda">

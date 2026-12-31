@@ -1,3 +1,5 @@
+import { publicBoot, publicTheme } from '../../../packages/ui/src/public-theme.js';
+import { tokens, publicPalette } from '../../../packages/ui/src/ui-system.js';
 import { interactionStyles, interactionClient } from '../../../packages/ui/src/interaction.js';
 import { shellTheme } from '../../../packages/ui/src/shell-theme.generated.js';
 import { icon } from '../../../packages/ui/src/dashboard-icons.js';
@@ -19,7 +21,8 @@ export function adminView() {
     <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin">
     <title>Super admin · BeresKonten</title><link rel="icon" href="/favicon.ico">
-    <style>${shellTheme}${adminStyles}${interactionStyles}</style></head>
+    <script>${publicBoot}</script>
+    <style>${tokens}${publicPalette}${publicTheme}${shellTheme}${adminStyles}${interactionStyles}</style></head>
     <body class="bk-ui">
     <a href="#content" class="skip">Lewati navigasi</a>
     <aside class="bk-sidebar" id="sidebar">
