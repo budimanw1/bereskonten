@@ -11,6 +11,7 @@
 // diganti lewat PINTEREST_API_BASE, mis. https://api-sandbox.pinterest.com/v5
 // selama Trial. Token harus berasal dari host yang sama dengan panggilan API.
 import { decryptToken, encryptTokenValue } from './security.js';
+import { validateShopeeAffiliateUrl, addAffiliateDisclosure, assertNoFalseClaims } from './pinterest-affiliate.js';
 
 export const PINTEREST_SCOPES = 'boards:read,boards:write,pins:read,pins:write,user_accounts:read';
 
@@ -178,11 +179,11 @@ export async function pinterestPost(env, destination, post, text) {
   const body = {
     board_id: boardId,
     title,
-    description: String(text || '').slice(0, 800),
+    description: post.link_url ? addAffiliateDisclosure(text) : String(text || '').slice(0, 800),
     media_source: { source_type: 'image_url', url: post.media_url },
   };
   const link = post.link_url || post.link;
-  if (link && /^https?:\/\//.test(link)) body.link = link;
+  if (link) { body.link = validateShopeeAffiliateUrl(link); assertNoFalseClaims(body.title, body.description, post.alt_text); }
   if (post.alt_text) body.alt_text = String(post.alt_text).slice(0, 500);
   const data = await pinterestFetch(env, token, 'pins', { method: 'POST', body: JSON.stringify(body) });
   if (!data.id) throw err('Pinterest menerima Pin tanpa id balasan', 'failed', 502);

@@ -12,7 +12,10 @@ CREATE TABLE IF NOT EXISTS destinations (
 CREATE TABLE IF NOT EXISTS posts (
   id TEXT PRIMARY KEY,
   text TEXT NOT NULL,
+  title TEXT,
   media_url TEXT,
+  link_url TEXT,
+  alt_text TEXT,
   destination_ids TEXT NOT NULL,
   caption_variants TEXT NOT NULL DEFAULT '{}',
   expires_at TEXT,

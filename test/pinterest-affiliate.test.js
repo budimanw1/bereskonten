@@ -1,0 +1,10 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildPinterestAffiliatePin, validateShopeeAffiliateUrl, addAffiliateDisclosure } from '../worker/src/pinterest-affiliate.js';
+const base={title:'Smartwatch untuk aktivitas harian',description:'Pilihan smartwatch dengan fitur pemantau aktivitas. Cek spesifikasi dan harga terbaru di Shopee.',destination_id:'board-1',media_url:'https://example.com/smartwatch.jpg',link_url:'https://s.shopee.co.id/abc123',alt_text:'Smartwatch hitam di pergelangan tangan'};
+test('Pin affiliate Shopee valid dan disclosure otomatis',()=>{const pin=buildPinterestAffiliatePin(base);assert.equal(pin.link_url,base.link_url);assert.match(pin.description,/#affiliate/);assert.equal(pin.affiliate.disclosure_added,true);});
+test('disclosure yang sudah ada tidak digandakan',()=>{const pin=buildPinterestAffiliatePin({...base,description:base.description+' #affiliate'});assert.equal((pin.description.match(/#affiliate/g)||[]).length,1);assert.equal(pin.affiliate.disclosure_added,false);});
+test('link non-Shopee dan http ditolak',()=>{assert.throws(()=>validateShopeeAffiliateUrl('https://example.com/produk'),/Shopee/);assert.throws(()=>buildPinterestAffiliatePin({...base,link_url:'http://s.shopee.co.id/abc'}),/https/);});
+test('klaim absolut ditolak',()=>{assert.throws(()=>buildPinterestAffiliatePin({...base,description:'Dijamin 100% berhasil dan tanpa risiko'}),/klaim absolut/);});
+test('jadwal ISO dinormalisasi dan deskripsi maksimal 800',()=>{const pin=buildPinterestAffiliatePin({...base,description:'x'.repeat(900),scheduled_at:'2027-01-01T12:00:00+07:00'});assert.equal(pin.scheduled_at,'2027-01-01T05:00:00.000Z');assert.ok(pin.description.length<=800);assert.match(pin.description,/#affiliate/);});
+test('media wajib https',()=>{assert.throws(()=>buildPinterestAffiliatePin({...base,media_url:'http://example.com/a.jpg'}),/media_url/);});
