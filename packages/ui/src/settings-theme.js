@@ -3,10 +3,21 @@
 export const settingsThemeScript = `
 (() => {
   const id = document.currentScript.dataset.user;
+  // Clear the brief loop guard once the authenticated shell actually renders.
+  try { if (id) sessionStorage.removeItem('bk.auth.redirectAt'); } catch {}
   const key = id && 'bk.settings.theme.' + id;
+  const accentKey = id && 'bk.settings.accent.' + id;
+  const accents = ['Navy','Pink','Ungu','Oranye','Monokrom'];
+  function accent(value) {
+    document.documentElement.dataset.accent = accents.includes(value) ? value : 'Navy';
+  }
+  document.addEventListener('bk-settings-accent',event=>{
+    if (!accents.includes(event.detail)) return;
+    accent(event.detail);
+    try { if (accentKey) localStorage.setItem(accentKey,event.detail); } catch {}
+  });
   const system = window.matchMedia('(prefers-color-scheme: dark)');
   let preference;
-  try { if (key) preference = localStorage.getItem(key); } catch {}
   function apply() {
     try {
       if(key) localStorage.setItem('bk.public.theme',preference==='Gelap'?'dark':preference==='Terang'?'light':'system');
@@ -22,15 +33,47 @@ export const settingsThemeScript = `
   });
   system.addEventListener('change', apply);
   function sync() {
-    try { if (key) preference = localStorage.getItem(key); } catch {}
+    try {
+      if (key) preference = localStorage.getItem(key);
+      accent(accentKey && localStorage.getItem(accentKey));
+    } catch { accent('Navy'); }
     apply();
   }
-  window.addEventListener('storage',event=>{ if (key && event.key===key) sync(); });
+  window.addEventListener('storage',event=>{ if (key && (!event.key || event.key===key || event.key===accentKey)) sync(); });
   window.addEventListener('pageshow',event=>{ if (event.persisted) sync(); });
-  apply();
+  sync();
 })();`;
 
+// Authenticated surfaces share the same Navy ramp, even without a profile form.
+export const navyTokens = `
+:root{--action-fill:#1c2c50;--action-hover:#304973;--action-soft:#e7eef9;--action-light:#b7d4ff}
+`;
+
 export const settingsThemeStyles = `
+${navyTokens}
+/* One selected accent. Keep action fills distinct from text on dark surfaces. */
+:root[data-accent=Pink]{--action-fill:#a3164f;--action-hover:#82113f;--action-soft:#fff0f6;--action-light:#ffb4d1}
+:root[data-accent=Ungu]{--action-fill:#5b328c;--action-hover:#43256a;--action-soft:#f1eafa;--action-light:#dcc0ff}
+:root[data-accent=Oranye]{--action-fill:#93400c;--action-hover:#723009;--action-soft:#fff0e1;--action-light:#ffc597}
+:root[data-accent=Monokrom]{--action-fill:#303946;--action-hover:#17202d;--action-soft:#e9edf2;--action-light:#e1e7ef}
+body.settings-frame{
+  --color-bk-action:var(--action-fill);--color-bk-hover:var(--action-hover);
+  --color-bk-focus:var(--action-fill);--color-bk-accent:var(--action-light);
+  --bk-focus:var(--action-fill);--bk-hover:var(--action-hover);--bk-action:var(--action-fill);
+  --bk-pink-text:var(--bk-action);--bk-pink-btn:var(--action-fill);--bk-pink-btn-hover:var(--action-hover);
+  --bk-tint:var(--action-soft);--accent:var(--action-fill)
+}
+.settings-frame #side{--color-bk-selected:color-mix(in srgb,var(--action-light) 19%,#14213d)}
+.settings-frame #side.bk-sidebar .settings-top .primary{box-shadow:inset 0 0 0 1px var(--action-light)}
+.settings-frame #side.bk-sidebar .bk-nav[aria-current=page]{box-shadow:inset 3px 0 var(--action-light)}
+.settings-frame #konten :is(input[type=radio],input[type=checkbox]){accent-color:var(--bk-action)}
+.settings-frame #konten #view :is(.cal-switch [aria-pressed=true],.cal-day[aria-current=date],.q-switch [aria-current=page]){
+  color:white;background:var(--action-fill)
+}
+.settings-frame #konten .connect-link-grid label.choice:has(:checked){background:var(--bk-selection-bg)}
+.settings-frame #konten #view :is(.bk-button--primary,.primary,.connect-trigger):not(:disabled,.bk-destructive,.pf-final,#bi-void):hover{background:var(--action-hover)}
+.settings-frame #konten #view :is(.bk-button--primary,.primary,.connect-trigger):focus-visible{box-shadow:0 0 0 2px var(--color-bk-surface)!important}
+
 html[data-settings-theme=dark] body.settings-frame{
   --navy:#f3f6fc;--mut:#beccde;--border:#40526b;
   background:#10192a;color:var(--navy)
@@ -41,11 +84,12 @@ html[data-settings-theme=dark] #konten{
   --color-bk-muted:var(--mut);--color-bk-line:var(--border);
   --color-bk-page:#10192a;--color-bk-surface:#19283e;--color-bk-control:#7d91ad;
   --color-bk-success:#81e7bf;--color-bk-danger:#ffa6b9;
-  --bk-action:#ffabce;--bk-danger:var(--color-bk-danger);--bk-success:var(--color-bk-success);
+  --bk-action:var(--action-light);--bk-focus:var(--action-light);--color-bk-focus:var(--action-light);
+  --bk-pink-text:var(--action-light);--accent:var(--action-light);--bk-danger:var(--color-bk-danger);--bk-success:var(--color-bk-success);
   color:var(--navy);background:var(--color-bk-page)
 }
 html[data-settings-theme=dark] #konten #view{
-  --color-bk-selected:#9dbce9;--bk-selection-bg:#50253f;--bk-selection-ink:#ffd7e7
+  --color-bk-selected:var(--action-light);--bk-selection-bg:color-mix(in srgb,var(--action-light) 15%,#19283e);--bk-selection-ink:var(--action-light)
 }
 html[data-settings-theme=dark] #view .account-content{
   --bk-page:var(--color-bk-page);--bk-muted:var(--mut);--bk-line:var(--border);
@@ -87,9 +131,19 @@ html[data-settings-theme=dark] #konten #view :is(.cal-switch [aria-pressed=true]
 html[data-settings-theme=dark] #konten #view .q-switch [aria-current=page] span{box-shadow:none}
 html[data-settings-theme=dark] #konten #view :is(.ov-link,.idea-convert,.idea-notice a,.q-more,.q-less,.cal-jump,.cal-chip,summary,.st-account a){color:var(--bk-action)}
 html[data-settings-theme=dark] #konten #view :is(.cp-target,.cp-options label):has(:checked){border-color:var(--bk-action)}
-html[data-settings-theme=dark] #konten #view :is(.bk-button--primary,.primary,.connect-trigger):not(:disabled){color:white;border:1px solid #f388b1}
+html[data-settings-theme=dark] #konten #view :is(.bk-button--primary,.primary,.connect-trigger):not(:disabled){color:white;border:1px solid var(--action-light)}
 html[data-settings-theme=dark] #konten #view button:disabled{background:var(--color-bk-page);color:var(--mut);border-color:var(--border);opacity:1}
 html[data-settings-theme=dark] #konten #view :is(.account-list [data-confirm] button,.disconnect button,[data-delete],[data-task=delete]){color:var(--bk-danger)}
 html[data-settings-theme=dark] #konten #view :is(.bk-destructive,.pf-final,#bi-void):not(:disabled){background:#a52332;color:white;border:1px solid var(--bk-danger)}
-html[data-settings-theme=dark] #konten :focus-visible{outline:3px solid #8dcaff!important;outline-offset:3px!important}
+html[data-settings-theme=dark] #konten #view :is(.bk-ui a:not(.bk-button,.connect-row),.connect-link-row>svg:first-child){color:var(--bk-action)}
+html[data-settings-theme=dark] #konten #view :is(.bk-ui a.bk-button--primary,.primary):not(:disabled){color:white}
+html[data-settings-theme=dark] #konten #view :is(.bi-plan,.cp-target,.cp-options label,.pf-choice):has(:checked){border-color:var(--bk-action)}
+html[data-settings-theme=dark] #konten :focus-visible{outline:3px solid var(--bk-focus)!important;outline-offset:3px!important}
+html[data-settings-theme] #konten #view #cal-grid :focus-visible{outline-offset:-3px!important}
+html[data-settings-theme] #konten #view #cal-grid .cal-day[aria-current=date]:focus-visible{outline-color:white!important}
+@media(forced-colors:active){
+  html[data-settings-theme] #konten :focus-visible,
+  html[data-settings-theme] #konten #view #cal-grid .cal-day[aria-current=date]:focus-visible{outline-color:Highlight!important}
+  #view :is(.cal-anchor,.bi-plan:has(:checked),.pf-choice:has(:checked)){outline:2px solid Highlight;outline-offset:-2px}
+}
 `;

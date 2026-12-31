@@ -10,6 +10,7 @@ body{
   --bk-pink-btn:var(--bk-action);--bk-pink-btn-hover:var(--bk-hover);
   grid-template-columns:minmax(0,1fr)
 }
+.session-progress{margin:0;padding:1.5rem;text-align:center;color:var(--bk-muted);background:var(--bk-paper)}
 body:has(.auth-split){padding:0;background:var(--bk-paper)}
 .auth-split{
   width:100%;min-height:100dvh;box-shadow:none;border-radius:0;

@@ -1,5 +1,9 @@
+import { navyTokens } from '../../../packages/ui/src/settings-theme.js';
 export const adminStyles = `
+${navyTokens}
 body.bk-ui{
+  --color-bk-action:var(--action-fill);--color-bk-hover:var(--action-hover);
+  --color-bk-accent:var(--action-light);--bk-link:var(--bk-ink);--bk-focus:var(--bk-ink);
   margin:0;background:var(--color-bk-page);font-variant-numeric:tabular-nums;
   display:grid;grid-template-columns:15.5rem minmax(0,1fr);min-height:100dvh;
   --gap:var(--spacing-bk-lg);--line:var(--color-bk-line)

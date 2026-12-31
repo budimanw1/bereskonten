@@ -117,7 +117,7 @@ function sidebar(total, active, user) {
 const shellBase = `
 ${A11Y_CSS}
 ${dashboardStyles}
-#view{--bk-selection-bg:#fff0f6;--bk-selection-ink:#82113f}
+#view{--bk-selection-bg:var(--bk-tint);--bk-selection-ink:var(--bk-action)}
 #view .bk-button{text-decoration:none}
 #view .bk-button--primary:not(:disabled){
   color:white;background:var(--color-bk-action);border-color:transparent
@@ -149,7 +149,7 @@ ${dashboardStyles}
 #side .settings-nav [role="group"]+[role="group"]{border-top:1px solid #ffffff26;margin-top:1rem}
 .slim #side .settings-nav [role="group"]+[role="group"]{margin-top:.55rem}
 .slim #side .settings-nav .group+.nav{margin-top:.55rem}
-#side .primary{background:var(--bk-action);box-shadow:inset 0 0 0 1px #f374a4}
+#side .primary{background:var(--bk-action);box-shadow:inset 0 0 0 1px var(--color-bk-accent)}
 #side .primary:hover{background:var(--bk-hover)}
 #side .nav.on{box-shadow:inset 3px 0 #ff77ae}
 #side .brand img{flex:none}
@@ -328,9 +328,9 @@ export const shellClient = String.raw`
 `;
 
 const settingsFrameStyles = `
-body.settings-frame{--navy:#14213D;--mut:#4A5568;--border:#E2E6ED;--bk-action:#A3164F;--bk-field:8px;color:var(--navy);background:#F6F7FA}
+body.settings-frame{--navy:#14213D;--mut:#4A5568;--border:#E2E6ED;--bk-action:var(--color-bk-action);--bk-field:8px;color:var(--navy);background:#F6F7FA}
 .settings-frame :is(a,button):not(.skip){min-height:44px}
-.settings-frame :focus-visible{outline:3px solid #245bcc!important;outline-offset:2px!important}
+.settings-frame :focus-visible{outline:3px solid var(--bk-focus)!important;outline-offset:2px!important}
 .settings-frame #side :focus-visible{outline-color:white!important;outline-offset:-3px!important}
 .settings-frame #side *{border:0;box-shadow:none}
 .settings-frame #side .nav{align-items:center;gap:8px;padding:8px;line-height:1.4;margin:0}
@@ -341,7 +341,11 @@ body.settings-frame{--navy:#14213D;--mut:#4A5568;--border:#E2E6ED;--bk-action:#A
 
 .settings-frame #side .foot{padding:0;margin-top:24px}
 .settings-frame #side .nav span{overflow-wrap:anywhere}
-.settings-frame #view{max-width:1344px;padding:40px 32px;margin:auto;box-sizing:border-box}
+.settings-frame:has(#bi){--content-width:60rem}
+.settings-frame:has(.bk-stats){--content-width:66rem}
+.settings-frame:has(:is(#bi,.bk-stats)) #konten .bk-shellbar{padding-inline:max(2rem,(100% - var(--content-width))/2)}
+@media(max-width:40rem){.settings-frame:has(:is(#bi,.bk-stats)) #konten .bk-shellbar{padding-inline:1rem}}
+.settings-frame #view{max-width:calc(var(--content-width,80rem) + 4rem);padding:40px 32px;margin:auto;box-sizing:border-box}
 .settings-frame .settings-title,.settings-frame .plan,.settings-frame .network-label{display:flex;align-items:center;gap:12px}
 .settings-frame #toggle{display:none}
 .settings-frame #view h1{font-size:var(--type-page)}

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>404 · Halaman tidak ditemukan · BeresKonten</title>
+<link rel="icon" href="/favicon.ico">
+<script>
+(() => {
+  function sync() {
+    try {
+      const theme=localStorage.getItem('bk.public.theme');
+      document.documentElement.dataset.publicTheme=['light','dark'].includes(theme)?theme:'system';
+    } catch {}
+  }
+  sync();
+  window.addEventListener('pageshow',sync);
+  window.addEventListener('storage',e=>{if(!e.key||e.key==='bk.public.theme') sync();});
+})();
+</script>
+<style>
+/* Static Pages counterpart of the shared public palette and authenticated Navy ramp. */
+:root{color-scheme:light;--paper:white;--page:#f6f7fa;--ink:#14213d;--muted:#4a5568;
+  --line:#e2e6ed;--control:#74829a;--action:#1c2c50;--hover:#304973}
+:root[data-public-theme=dark]{color-scheme:dark;--paper:#19263b;--page:#10192a;--ink:#f3f6fc;
+  --muted:#c1cde0;--line:#435572;--control:#91a5c2}
+@media(prefers-color-scheme:dark){
+  :root:not([data-public-theme=light]){color-scheme:dark;--paper:#19263b;--page:#10192a;--ink:#f3f6fc;
+    --muted:#c1cde0;--line:#435572;--control:#91a5c2}
+}
+*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:clamp(1rem,5vw,4rem);
+  background:var(--page);color:var(--ink);font:1rem/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{width:min(100%,35rem);min-width:0;padding:clamp(1.25rem,5vw,3rem);background:var(--paper);
+  border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere}
+a{display:inline-flex;align-items:center;gap:.625rem;min-height:2.75rem;color:inherit;text-decoration:none}
+.brand{font-size:1.35rem;letter-spacing:-.045em;line-height:1.2;flex-wrap:wrap}
+.brand img{border-radius:8px}
+.code{margin:2rem 0 .5rem;color:var(--muted);font-weight:600;font-variant-numeric:tabular-nums}
+h1{margin:0;font-size:clamp(1.5rem,5vw,2rem);line-height:1.2;letter-spacing:-.025em;text-wrap:balance}
+h1+p{margin:.875rem 0 1.5rem;color:var(--muted)}
+nav{display:flex;gap:.75rem;flex-wrap:wrap}
+nav a{justify-content:center;padding:.625rem 1rem;border:1px solid var(--control);border-radius:6px;font-weight:600}
+nav a:first-child{background:var(--action);color:white}
+nav a:hover{background:var(--page);text-decoration:underline;text-underline-offset:.22em}
+nav a:first-child:hover{background:var(--hover)}
+a:focus-visible{outline:3px solid var(--ink);outline-offset:4px}
+@media(max-width:28rem){nav a{width:100%}}
+@media(forced-colors:active){a:focus-visible{outline-color:Highlight}}
+</style>
+</head>
+<body>
+<main aria-labelledby="title">
+  <a class="brand" href="/" aria-label="BeresKonten, beranda">
+    <img src="/bereskonten-app.png" width="38" height="38" alt=""><b>BeresKonten</b>
+  </a>
+  <p class="code">Kesalahan 404</p>
+  <h1 id="title">Halaman tidak ditemukan</h1>
+  <p>Alamatnya mungkin keliru atau halaman ini sudah dipindahkan. Periksa kembali tautan yang kamu buka.</p>
+  <nav aria-label="Pilihan untuk melanjutkan">
+    <a href="/">Ke beranda</a>
+    <a href="/dashboard">Buka dasbor</a>
+    <a href="/docs">Panduan</a>
+  </nav>
+</main>
+</body>
+</html>

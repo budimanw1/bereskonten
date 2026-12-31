@@ -1,4 +1,58 @@
 export const accessClient = `
+// Only normal auth entry pages. Do not reinterpret OAuth errors, invitation or recovery URLs.
+(() => {
+  const path=location.pathname.endsWith('/')?location.pathname.slice(0,-1):location.pathname;
+  if (!['/login','/register'].includes(path) || /(?:token|invite|code|state)=/i.test(location.hash)) return;
+  const query=new URLSearchParams(location.search);
+  if (['error','error_description','token','invite','code','state'].some(key=>query.has(key))) return;
+  const split=document.querySelector('.auth-split');
+  if (!split) return;
+  const progress=document.createElement('p');
+  progress.className='session-progress';
+  progress.setAttribute('role','status');
+  progress.textContent='Memeriksa sesi…';
+  split.before(progress);
+  const guard='bk.auth.redirectAt';
+  let controller;
+  function release() {
+    split.hidden=false;
+    progress.hidden=true;
+    const banner=split.querySelector('.banner[role=alert]:not([hidden])');
+    if (banner && banner.hasAttribute('tabindex')) banner.focus();
+  }
+  async function check() {
+    if (navigator.onLine===false) return release();
+    try {
+      const age=Date.now()-Number(sessionStorage.getItem(guard));
+      if (age>=0 && age<5000) return release();
+    } catch {}
+    const current=controller=new AbortController();
+    split.hidden=true;
+    progress.hidden=false;
+    const timeout=setTimeout(()=>current.abort(),2500);
+    try {
+      // This read-only shell is gated by currentUser for HEAD as well as GET.
+      // Manual redirects keep the signed-out 302 distinct from a successful HTML document.
+      const response=await fetch('/dashboard/affiliate',{
+        method:'HEAD',mode:'same-origin',credentials:'same-origin',redirect:'manual',
+        cache:'no-store',referrerPolicy:'no-referrer',signal:current.signal
+      });
+      if (current!==controller) return;
+      if (current.signal.aborted) return release();
+      if (response.status===200 && response.headers.get('content-type')?.startsWith('text/html')) {
+        try {sessionStorage.setItem(guard,String(Date.now()));} catch {}
+        location.replace('/dashboard');
+        return;
+      }
+    } catch { /* A timeout, offline browser or expired session must not block sign-in. */ }
+    finally { clearTimeout(timeout); }
+    if (current===controller) release();
+  }
+  split.hidden=true;
+  document.addEventListener('DOMContentLoaded',check,{once:true});
+  window.addEventListener('pagehide',()=>{controller?.abort();controller=null;release();});
+  window.addEventListener('pageshow',event=>{if(event.persisted) check();});
+})();
 document.addEventListener('DOMContentLoaded', () => {
   const form = document.querySelector('.auth-form');
   if (!form) return;
