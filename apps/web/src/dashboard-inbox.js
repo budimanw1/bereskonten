@@ -60,6 +60,7 @@ function historyPanel(runs,rules,time) {
           ${run.error?`<details><summary>${run.status==='sent'?'Balasan publik gagal':'Detail kendala'}</summary><p>${esc(String(run.error).replace(/(access_token=|Bearer )[^&\s]+/gi,'$1[disembunyikan]'))}</p></details>`:''}</div>
       </li>`;
     }).join('')}</ol>
+    <button type="button" id="ib-clear-runs" class="bk-button" hidden>Atur ulang filter riwayat</button>
     <p class="ib-empty" id="ib-run-empty" role="status" ${runs.length?'hidden':''}>${runs.length?'Tidak ada eksekusi sesuai filter.':'Belum ada eksekusi. Hasil pengiriman akan muncul di sini.'}</p>
   </section>`;
 }
@@ -114,7 +115,7 @@ function dialogs(ws,accounts) {
       <h2 id="ib-confirm-title" class="bk-heading">Hapus aturan?</h2>
       <p id="ib-warning"></p>
       ${hidden('workspace_id',ws)}${hidden('action','delete')}${hidden('id','')}
-      <div class="ib-actions">${button('Batal','data-dismiss autofocus')}<button class="bk-button bk-button--primary">Hapus aturan</button></div>
+      <div class="ib-actions">${button('Batal','data-dismiss autofocus')}<button class="bk-button bk-button--primary bk-destructive">Hapus aturan</button></div>
     </form>
   </dialog>`;
 }

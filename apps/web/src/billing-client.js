@@ -47,7 +47,11 @@ export const billingClient = `
   }
 
   // The session model contains trial dates only. Read the same effective plan as Accounts.
+  let planRequest = 0;
   async function currentPlan() {
+    const ticket = ++planRequest;
+    get('current').textContent = 'Memuat paket…';
+    get('usage').textContent = '';
     try {
       const res = await fetch('/dashboard/accounts?limit=1',{cache:'no-store',mode:'same-origin',redirect:'error'});
       if (!res.ok) throw new Error();
@@ -55,12 +59,14 @@ export const billingClient = `
       doc.innerHTML = await res.text();
       const info = doc.content.querySelector('[data-billing-plan]')?.dataset;
       if (!info?.billingPlan) throw new Error();
+      if (ticket!==planRequest) return;
       get('current').textContent = info.billingPlan;
       get('usage').textContent = info.billingUsage && info.billingLimit ?
         info.billingUsage+' dari '+info.billingLimit+' akun aktif' : '';
     } catch {
+      if (ticket!==planRequest) return;
       get('current').textContent = 'Paket belum dapat dimuat';
-      get('usage').textContent = 'Periksa paket di Akun sosial.';
+      get('usage').textContent = 'Pilih Muat ulang di Riwayat invoice atau periksa Akun sosial.';
     }
   }
 
@@ -156,12 +162,13 @@ export const billingClient = `
     }
     get('more').hidden = rows.length<=limit;
     get('list-state').textContent = !rows.length?'Belum ada invoice. Pilih paket dan periode untuk membuat invoice pertama.':
-      rows.length===100?'Menampilkan hingga 100 invoice terbaru.':'';
+      'Menampilkan '+Math.min(rows.length,limit)+' dari '+rows.length+' invoice'+(rows.length===100?' terbaru (batas tampilan).':'.');
   }
   async function historyList() {
     const seq = ++sequence;
     get('reload').disabled = true;
-    get('list-state').textContent = 'Memuat invoice…';
+    get('list').setAttribute('aria-busy','true');
+    get('list-state').textContent = rows.length?'Memperbarui riwayat invoice…':'Memuat invoice…';
     get('more').hidden = true;
     try {
       const {data} = await request(invoices+'?limit=100');
@@ -174,7 +181,11 @@ export const billingClient = `
       get('list-state').textContent = (err.publicMessage || 'Riwayat belum dapat dimuat. Coba muat ulang.')+
         (rows.length?' Daftar sebelumnya mungkin belum terkini.':'');
     } finally {
-      if (seq===sequence) get('reload').disabled = false;
+      if (seq===sequence) {
+        get('list').removeAttribute('aria-busy');
+        get('reload').disabled = false;
+        get('more').hidden = rows.length<=limit;
+      }
     }
   }
   get('reload').onclick = async ()=>{
@@ -253,7 +264,8 @@ export const billingClient = `
         if (!dialog.open || row!==active || cancelling) return;
         confirmMode(false);
         renderInvoice(row);
-        get('refresh').focus();
+        get('notice').textContent='Waktu pembayaran berakhir. Cek status sebelum membuat invoice lain.';
+        if (document.activeElement===document.body || document.activeElement===dialog) get('refresh').focus();
       },Math.min(remaining+100,2147483647));
     }
   }
@@ -281,8 +293,9 @@ export const billingClient = `
     get('cancel').hidden = true;
     get('refresh').hidden = false;
     get('refresh').disabled = true;
+    get('detail').setAttribute('aria-busy','true');
     get('detail').replaceChildren();
-    if (cancel) get('title').focus();
+    if (cancel || document.activeElement===document.body) get('title').focus();
     get('notice').textContent = cancel?'Membatalkan invoice…':'Memeriksa status…';
     try {
       const {data} = await request(invoices+'/'+encodeURIComponent(id)+(cancel?'/cancel':''),cancel?{}:undefined);
@@ -301,6 +314,7 @@ export const billingClient = `
       if (cancel) historyList();
     } finally {
       if (seq===detailRequest) {
+        get('detail').removeAttribute('aria-busy');
         cancelling = false;
         get('close').disabled = get('refresh').disabled = false;
         if (document.activeElement===document.body || document.activeElement===dialog) get('title').focus();
@@ -316,6 +330,7 @@ export const billingClient = `
   dialog.addEventListener('close',()=>{
     ++detailRequest;
     clearTimeout(timer);
+    get('detail').removeAttribute('aria-busy');
     active = null;
     (opener?.isConnected?opener:get('history')).focus();
   });

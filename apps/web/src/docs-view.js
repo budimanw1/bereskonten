@@ -42,7 +42,7 @@ function cards(ids) {
 function snippet(code,prompt) {
   const label = prompt?'Prompt':code.startsWith('{')?'JSON-RPC':'Contoh';
   return `<div class="sample"><div><span>${label}</span><button type="button" data-copy>Salin</button></div>
-    <pre><code>${esc(code)}</code></pre><span role="status"></span></div>`;
+    <pre tabindex="0" aria-label="Contoh yang dapat disalin"><code>${esc(code)}</code></pre><span role="status"></span></div>`;
 }
 function tools() {
   return `<section id="tools"><h2>${catalog.length} tool MCP</h2>
@@ -95,8 +95,8 @@ export function renderDocs(slug, {readingStyles,readingClient,publicHeader,publi
       </div>${publicFooter}
       <dialog id="finder" aria-labelledby="search-heading">
         <div class="dialog-title"><h2 id="search-heading">Cari panduan</h2><form method="dialog"><button>Tutup</button></form></div>
-        <input type="search" id="term" aria-label="Cari topik, endpoint, atau tool MCP" placeholder="Cari topik, endpoint, atau tool MCP" autofocus>
-        <div id="found" role="status"></div>
+        <input type="search" id="term" aria-describedby="found" aria-label="Cari topik, endpoint, atau tool MCP" placeholder="Cari topik, endpoint, atau tool MCP" autofocus>
+        <div class="search-meta"><span id="found" role="status"></span><button id="clear-search" type="button" hidden>Hapus pencarian</button></div>
         <nav class="results" aria-label="Hasil pencarian">${searchResults()}</nav>
       </dialog>
       <script>${readingClient}

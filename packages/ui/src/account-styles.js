@@ -125,6 +125,9 @@ export const accountClient = String.raw`
     button.addEventListener('click', async () => {
       const target = $(button.dataset.copy);
       const status = $(button.getAttribute('aria-describedby'));
+      if (!target || !status || button.hasAttribute('aria-busy')) return;
+      button.setAttribute('aria-busy','true');
+      status.textContent = 'Menyalin…';
       try {
         await navigator.clipboard.writeText(target.value ?? target.textContent);
         status.textContent = 'Berhasil disalin.';
@@ -138,6 +141,8 @@ export const accountClient = String.raw`
           selection.addRange(range);
         }
         status.textContent = 'Teks sudah dipilih. Gunakan perintah Salin di perangkatmu.';
+      } finally {
+        button.removeAttribute('aria-busy');
       }
     });
   }

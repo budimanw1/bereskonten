@@ -28,7 +28,7 @@ function status(user) {
   return `<section class="bk-card bi-current">
     <div><h2 class="bk-heading">Paket saat ini</h2>
       <strong id="bi-current" role="status">Memuat paket…</strong>
-      <p id="bi-usage"></p><a href="/dashboard/accounts">Lihat akun sosial</a>
+      <p id="bi-usage" role="status"></p><a href="/dashboard/accounts">Lihat akun sosial</a>
     </div>
     <div><h2 class="bk-heading">Masa uji coba</h2>
       <strong>${user.trial_active?'Pro Trial · '+esc(user.trial_days_left)+' hari tersisa':date?'Sudah berakhir':'Tidak aktif'}</strong>
@@ -82,8 +82,8 @@ export function billingView(user={}) {
       <div id="bi-detail"></div>
       <p role="alert" id="bi-problem"></p>
       <div class="bi-row" id="bi-actions">${button('cancel','Batalkan invoice')}${button('refresh','Cek status',true)}</div>
-      <div id="bi-confirm" hidden>
-        <h3>Batalkan invoice ini?</h3>
+      <div id="bi-confirm" role="group" aria-labelledby="bi-cancel-heading" hidden>
+        <h3 id="bi-cancel-heading">Batalkan invoice ini?</h3>
         <p>Jika sudah membayar, kembali dan cek status. Pembatalan melepaskan kuota voucher dan invoice tidak dapat digunakan lagi.</p>
         <div class="bi-row">${button('back','Kembali')}${button('void','Ya, batalkan')}</div>
       </div>

@@ -44,15 +44,20 @@ function table(headers,rows,empty='Belum ada data.') {
   if (!rows.length) return help(empty);
   const tr = el('tr','',...headers.map(label=>el('th','',label)));
   for(const cell of tr.cells) cell.scope='col';
-  return el('div','scroll',el('table','bk-table',el('thead','',tr),el('tbody','',...rows.map(row=>
+  const region = el('div','scroll',el('table','bk-table',el('thead','',tr),el('tbody','',...rows.map(row=>
     el('tr','',...row.map((value,i)=>{
       const cell = el('td','',value??'—');
       cell.dataset.label = headers[i];
       return cell;
     }))))));
+  region.tabIndex=0;
+  region.setAttribute('role','region');
+  region.setAttribute('aria-label','Tabel '+headers.join(', '));
+  return region;
 }
 function bars(title,source,map={}) {
   const entries = Object.entries(source || {}).filter(([,v])=>Number.isFinite(v)).sort((a,b)=>b[1]-a[1]);
+  if (!source) return box(title,help('Rincian belum tersedia. Coba muat ulang.'));
   if (!entries.length) return box(title,help('Belum ada data.'));
   return box(title,...entries.map(([key,value])=>{
     const name = Object.hasOwn(map,key)?map[key]:(/^[a-z0-9_.-]{1,48}$/i.test(key)?safe(key):'Disembunyikan');
@@ -130,6 +135,11 @@ function input(name,maxLength=128) {
 }
 const query = {users:{page:1,limit:20},audit:{page:1,limit:20}};
 let page, revision = 0;
+function resetFilters() {
+  query[page]={page:1,limit:20};
+  setup();
+  loadPage(true);
+}
 function setup() {
   filters.replaceChildren();
   if (!query[page]) return;
@@ -152,10 +162,9 @@ function setup() {
   });
   const apply = button('Terapkan',null,true);
   apply.type='submit';
+  form.setAttribute('aria-label',users?'Filter pengguna':'Filter audit log');
   form.autocomplete='off';
-  form.append(el('div','bk-row',apply,button('Atur ulang',()=>{
-    query[page]={page:1,limit:20};setup();loadPage(true);
-  })));
+  form.append(el('div','bk-row',apply,button('Atur ulang',resetFilters)));
   form.onsubmit = e=>{
     e.preventDefault();
     query[page]={...Object.fromEntries(new FormData(form)),page:1};
@@ -166,6 +175,15 @@ function setup() {
 function list(result) {
   const {data,total,page:index,total_pages:pages} = result;
   const users = page==='users';
+  if (!Array.isArray(data)) throw new Error();
+  if (!data.length) {
+    const filtered = Object.entries(query[page]).some(([key,value])=>
+      !['limit','page','sort','order'].includes(key) && String(value).trim());
+    const heading = users?'Daftar pengguna':'Aktivitas terbaru';
+    if (!filtered) return box(heading,help(users?'Belum ada pengguna.':'Belum ada aktivitas tercatat.'));
+    return box(heading,help('Tidak ada hasil yang cocok. Ubah pencarian atau atur ulang filter.'),
+      button('Atur ulang filter',resetFilters));
+  }
   const move = delta=>{query[page].page=index+delta;loadPage(true);};
   const prev=button('Sebelumnya',()=>move(-1)), next=button('Berikutnya',()=>move(1));
   prev.disabled=index<=1;
@@ -178,14 +196,16 @@ async function loadPage(focus=false) {
   const seq=++revision;
   const params=query[page];
   out.replaceChildren();
-  notice.textContent='Memuat data…';
+  notice.textContent='Memuat '+$('title').textContent.toLowerCase()+'…';
   out.setAttribute('aria-busy','true');
   $('reload').disabled=true;
+  const apply = filters.querySelector('[type=submit]');
+  if (apply) apply.disabled=true;
   try {
     const result=await api(params?(page==='users'?'users':'audit-logs')+'?'+new URLSearchParams(params):'summary');
     if (seq!==revision) return;
     notice.textContent='';
-    if (params && result.page>result.total_pages) {
+    if (params && result.total_pages>0 && result.page>result.total_pages && params.page!==result.total_pages) {
       params.page=result.total_pages;
       return loadPage(focus);
     }
@@ -199,7 +219,8 @@ async function loadPage(focus=false) {
     if (seq===revision) {
       out.removeAttribute('aria-busy');
       $('reload').disabled=false;
-      if(focus && !$('detail').open) out.focus();
+      if (apply) apply.disabled=false;
+      if(focus && !$('detail').open && !filters.contains(document.activeElement)) out.focus();
     }
   }
 }
@@ -208,8 +229,14 @@ function menu(show) {
   $('sidebar').classList.toggle('open',show);
 }
 $('toggle').onclick=()=>menu(!$('sidebar').classList.contains('open'));
-$('sidebar').addEventListener('keydown',e=>{if(e.key==='Escape'){menu(false);$('toggle').focus();}});
+$('sidebar').addEventListener('keydown',e=>{if(e.key==='Escape' && $('sidebar').classList.contains('open')){menu(false);$('toggle').focus();}});
 $('reload').onclick=()=>loadPage(true);
+document.addEventListener('focusin',event=>{
+  if (!$('sidebar').contains(event.target)) menu(false);
+});
+document.addEventListener('pointerdown',event=>{
+  if (!$('sidebar').contains(event.target)) menu(false);
+});
 function navigate() {
   const link = links.find(item=>item.hash===location.hash) || links[0];
   links.forEach(item=>item.removeAttribute('aria-current'));

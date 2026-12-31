@@ -13,6 +13,22 @@ document.addEventListener('DOMContentLoaded', () => {
   back.textContent = '← Kembali ke beranda';
   main.prepend(back);
   const password = document.getElementById('f-password');
+  if (form.getAttribute('action')==='/login' && password) {
+    const link = document.createElement('a');
+    link.href = '/forgot-password';
+    link.textContent = 'Lupa kata sandi?';
+    link.className = 'recover';
+    const header = document.createElement('div');
+    header.className = 'password-heading';
+    const label = form.querySelector('label[for="f-password"]');
+    label.before(header);
+    header.append(label,link);
+  }
+  const email = form.elements.namedItem('email');
+  if (email) {
+    email.autocapitalize='none';
+    email.spellcheck=false;
+  }
   const status = document.createElement('p');
   status.className = 'sr-only';
   status.setAttribute('role','status');
@@ -86,13 +102,21 @@ document.addEventListener('DOMContentLoaded', () => {
     busy.replaceChildren(...original);
     busy.removeAttribute('aria-busy');
     busy.removeAttribute('aria-disabled');
+    form.removeAttribute('aria-busy');
     status.textContent = '';
     busy = null;
   }
   function wait(event, control, message) {
     if (busy) return event.preventDefault();
+    if (!navigator.onLine) {
+      event.preventDefault();
+      networkNote();
+      connection.scrollIntoView({block:'nearest'});
+      return;
+    }
     connection.hidden = true;
     busy = control;
+    if (event.type==='submit') form.setAttribute('aria-busy','true');
     original = Array.from(control.childNodes);
     control.setAttribute('aria-busy', 'true');
     control.setAttribute('aria-disabled', 'true');
@@ -103,9 +127,12 @@ document.addEventListener('DOMContentLoaded', () => {
       connection.hidden = false;
     }, 15000);
   }
-  form.addEventListener('submit', event => wait(event, form.querySelector('[type=submit]'), 'Memproses…'));
+  form.addEventListener('submit',event=>{
+    if (event.defaultPrevented) return;
+    wait(event, form.querySelector('[type=submit]'), form.getAttribute('action')==='/login'?'Sedang masuk…':'Membuat akun…');
+  });
   document.querySelectorAll('[data-leave]').forEach(link => link.addEventListener('click', event => {
-    if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) wait(event, link, 'Menghubungkan…');
+    if (!event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) wait(event, link, 'Menghubungkan…');
   }));
   window.addEventListener('pageshow', () => { restore(); networkNote(); });
   window.addEventListener('pagehide', () => {

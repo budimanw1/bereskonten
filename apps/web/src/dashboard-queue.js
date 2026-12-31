@@ -6,7 +6,7 @@ const platforms = {
   linkedin:'LinkedIn', youtube:'YouTube', pinterest:'Pinterest', telegram:'Telegram',
   x:'X', discord:'Discord'
 };
-const format = n => Number(n || 0).toLocaleString('id-ID');
+const format = n => n == null ? '—' : Number(n).toLocaleString('id-ID');
 const statusText = (key, labels) => Object.hasOwn(labels,key) ? labels[key] : key || 'Belum diketahui';
 
 function targetRow(target, labels) {
@@ -56,7 +56,7 @@ export function queue(model, labels, time) {
     ${number<pages?`<a class="bk-button" rel="next" href="${url(number+1)}">Berikutnya ${icon('right')}</a>`:''}</nav>` : '';
   let body;
   if (error || number>pages || (!posts.length && queueCounts[view]>0)) {
-    body = `<div class="q-empty" role="alert"><p>${esc(error || 'Daftar pada halaman ini tidak tersedia.')}</p>
+    body = `<div class="q-empty" role="alert"><p>${esc(error || 'Halaman ini tidak lagi tersedia. Kembali ke halaman pertama untuk melihat antrean terbaru.')}</p>
       <a class="bk-button" href="${url(1)}">Muat halaman pertama</a></div>`;
   } else if (!posts.length) {
     body = `<div class="q-empty">${icon(history?'clock':'calendar')}

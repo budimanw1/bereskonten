@@ -1,8 +1,9 @@
 import { renderDocs } from './docs-view.js';
-import { tokens, accessibility, publicBrand, wordmarkStyles, escapeUI as esc } from '../../../packages/ui/src/ui-system.js';
+import { publicPalette, tokens, accessibility, publicBrand, wordmarkStyles, escapeUI as esc } from '../../../packages/ui/src/ui-system.js';
 
 export const readingStyles = `
 ${tokens}
+${publicPalette}
 ${accessibility}
 ${wordmarkStyles}
 *{box-sizing:border-box}
@@ -19,11 +20,14 @@ a:hover{text-decoration-thickness:2px}
 .public-links{margin-left:auto;font-size:.925rem;font-weight:600}
 .public-links a,footer a{color:var(--bk-navy);display:inline-flex;align-items:center;min-height:2.75rem;text-decoration:none}
 .public-links a:hover,footer a:hover,.public-links a[aria-current]{color:var(--bk-action);text-decoration:underline}
-a.cta,a.cta:hover{background:var(--bk-action);color:white;border-radius:var(--bk-field);padding:.55rem 1rem;text-decoration:none;font-weight:700}
+a.cta,a.cta:hover{min-height:2.75rem;display:inline-flex;align-items:center;background:var(--bk-action);color:white;border-radius:var(--bk-field);padding:.55rem 1rem;text-decoration:none;font-weight:700}
 a.cta:hover{background:var(--bk-hover)}
 .reading{display:grid;grid-template-columns:minmax(15rem,18rem) minmax(0,1fr);gap:var(--bk-space);align-items:start;margin-block:clamp(1rem,3vw,2.25rem)}
 .reading main,.doc-list,dialog{background:white;border:1px solid var(--bk-line);border-radius:var(--bk-radius);padding:clamp(1rem,3.5vw,2.75rem);box-shadow:var(--bk-shadow)}
-.reading main{color:#2a3954}
+.reading main{color:#2a3954;overflow-wrap:anywhere}
+.doc-list nav a:focus-visible{outline-offset:-2px}
+.reading main section:target{border-top-color:var(--bk-action)}
+.next-links a{min-width:0;overflow-wrap:anywhere}
 .reading main p,.reading main section{max-width:72ch}
 .reading h1,.reading h2{color:var(--bk-navy);line-height:1.22;letter-spacing:-.035em;text-wrap:balance}
 .reading h1{font-size:clamp(1.7rem,4vw,2.4rem);margin:.35rem 0 1rem}
@@ -37,7 +41,7 @@ a.cta:hover{background:var(--bk-hover)}
 .doc-list{padding:1rem;position:sticky;top:1rem;max-height:calc(100dvh - 2rem);overflow:auto;scroll-padding-block:1rem}
 .doc-list ol{list-style:none;padding:0;margin:0}
 .doc-list h2{margin:1rem .6rem .4rem;letter-spacing:0}
-.doc-list a,.results a{display:block;min-height:2.55rem;padding:.5rem .65rem;line-height:1.5;font-size:.94rem;color:var(--bk-navy);border-radius:9px;text-decoration:none}
+.doc-list a,.results a{display:block;min-height:2.75rem;padding:.5rem .65rem;line-height:1.5;font-size:.94rem;color:var(--bk-navy);border-radius:9px;text-decoration:none}
 .doc-list a:hover,.results a:hover{background:var(--bk-page);text-decoration:underline}
 .doc-list a[aria-current]{background:var(--bk-tint);box-shadow:inset 3px 0 var(--bk-action);color:var(--bk-action);font-weight:700}
 summary{cursor:pointer;font-weight:700;padding:.5rem;min-height:44px}
@@ -74,8 +78,11 @@ code{font-size:.92em;background:var(--bk-page);padding:.12rem .35rem;border-radi
 }
 @media(max-width:510px){
   .public-links{font-size:.875rem;gap:.25rem 1rem}
-  .public-links a{min-height:2.25rem}
+  .public-links a{min-height:2.75rem}
   .public-links .cta{min-height:44px}
+  .public-links{width:100%;gap:.25rem .75rem}
+  .reading main{padding:1rem}
+  .reading main section{scroll-margin-top:1rem}
   footer b{width:100%}
 }
 @media print{.public-bar,.doc-list,.page-tools,.next-links,footer,.skip{display:none}.reading{display:block;width:100%}.reading main{border:none;box-shadow:none}}
@@ -105,6 +112,12 @@ export const readingClient = `
   const contents = document.querySelector('.doc-list details');
   function adjustContents(){ contents.open = !compact.matches; }
   adjustContents();
+  contents.querySelector('nav').addEventListener('click',event=>{
+    const link=event.target.closest('a');
+    if (!link || !compact.matches || !link.getAttribute('href').startsWith('#')) return;
+    const target=document.getElementById(link.hash.slice(1));
+    if (target) { contents.open=false; target.focus(); }
+  });
   compact.addEventListener('change', adjustContents);
 `;
 

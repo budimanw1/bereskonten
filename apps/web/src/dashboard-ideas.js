@@ -39,7 +39,7 @@ function column(col,index) {
 }
 
 export function ideas({board,destinations=[],error,ok,ideaResult}) {
-  if (error || !board) return `<div class="bk-ui bk-card bk-stack">
+  if (error || !Array.isArray(board?.columns) || board.columns.some(col=>!Array.isArray(col.ideas))) return `<div class="bk-ui bk-card bk-stack">
     <p role="alert">${esc(error || 'Papan ide belum dapat dimuat.')}</p>
     <a href="/dashboard/ideas" class="bk-button">Kembali ke papan</a></div>`;
   const {columns,workspace_id:ws}=board;
@@ -49,12 +49,14 @@ export function ideas({board,destinations=[],error,ok,ideaResult}) {
     <div class="idea-tools">
       <label class="bk-field">Cari ide<input class="bk-input" type="search" id="idea-search" placeholder="Cari berdasarkan isi ide"></label>
       <label class="bk-field">Kolom<select class="bk-input" id="idea-filter"><option value="">Semua kolom</option>${options}</select></label>
+      <button class="bk-button" type="button" id="idea-reset" hidden>Atur ulang filter</button>
       <span class="bk-help" role="status" id="idea-total">${total} ide</span>
       ${button('column','Tambah kolom')}
       ${button('add',icon('plus')+' Tambah ide','bk-button--primary')}
     </div>
     ${ok && Object.hasOwn(messages,ideaResult) ? `<div class="idea-notice" role="status">${icon('check')} ${messages[ideaResult]}
       ${ideaResult==='draft'?'<a href="/dashboard/queue?view=scheduled">Buka antrean</a>':''}</div>` : ''}
+    ${columns.length<2?`<p class="bk-help">${columns.length?'Tambahkan kolom lain untuk memindahkan ide.':'Belum ada kolom. Pilih Tambah kolom untuk mulai menyusun ide.'}</p>`:''}
     <div class="idea-board">${columns.map(column).join('')}</div>
     <dialog class="bk-modal" id="idea-dialog" aria-labelledby="idea-title">
       <div class="idea-head"><h2 id="idea-title" class="bk-heading"></h2>
@@ -63,7 +65,7 @@ export function ideas({board,destinations=[],error,ok,ideaResult}) {
         <input type="hidden" name="workspace_id" value="${esc(ws)}">
         <input type="hidden" name="action"><input type="hidden" name="id">
         <p id="idea-note" class="bk-help"></p>
-        <label class="bk-field" data-for="column">Nama kolom<input class="bk-input" name="name" maxlength="60" required></label>
+        <label class="bk-field" data-for="column">Nama kolom (wajib)<input class="bk-input" name="name" maxlength="60" required></label>
         <label class="bk-field" data-for="add edit draft"><span id="idea-label">Isi ide</span>
           <textarea required rows="6" class="bk-input" name="text" maxlength="5000" aria-describedby="idea-length"></textarea>
           <small class="bk-help" id="idea-length"></small>

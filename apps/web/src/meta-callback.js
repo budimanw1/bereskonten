@@ -1,4 +1,4 @@
-import { tokens, accessibility, wordmarkStyles, publicBrand } from '../../../packages/ui/src/ui-system.js';
+import { publicPalette, tokens, accessibility, wordmarkStyles, publicBrand } from '../../../packages/ui/src/ui-system.js';
 // Halaman callback Meta — hasil enhance ChatGPT (6.3 Astra High), dipasang Arya.
 // Dipanggil metaCallbackPage({ ok: true, destinations }) / ({ ok: false, error }).
 export function metaCallbackPage({ ok, destinations = [], error, platform = 'Meta', retryUrl } = {}) {
@@ -60,7 +60,7 @@ export function metaCallbackPage({ ok, destinations = [], error, platform = 'Met
         : '<li>Buka pengaturan akun di dashboard.</li><li>Periksa akun yang tersedia untuk dihubungkan.</li><li>Hubungkan ulang Meta jika akun belum muncul.</li>'}</ol>
     </section>
     <nav class="actions" aria-label="Navigasi utama">
-      <a class="button primary" href="${URLS.dashboard}">Ke dashboard ${icons.arrow}</a>
+      <a class="button primary" href="${URLS.dashboard}">Ke dasbor ${icons.arrow}</a>
       ${accounts.length ? '' : `<a class="button secondary" href="${URLS.meta}">${icons.retry} Hubungkan ulang Meta</a>`}
     </nav>
     <section class="connect" aria-labelledby="connect-title">
@@ -84,7 +84,7 @@ export function metaCallbackPage({ ok, destinations = [], error, platform = 'Met
     </section>
     <nav class="actions" aria-label="Pilihan tindakan">
       <a class="button primary" href="${esc(retry)}">${icons.retry} Coba lagi</a>
-      <a class="button secondary" href="${URLS.dashboard}">Ke dashboard</a>
+      <a class="button secondary" href="${URLS.dashboard}">Ke dasbor</a>
     </nav>`;
 
   return `<!DOCTYPE html>
@@ -93,7 +93,7 @@ export function metaCallbackPage({ ok, destinations = [], error, platform = 'Met
 <meta name="theme-color" content="#1C2C50"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer">
 <title>${esc(title)} | BeresKonten</title>
 <style>
-${tokens}
+${tokens}${publicPalette}
 ${accessibility}
 ${wordmarkStyles}
 :root{color-scheme:light;--navy:#1C2C50;--navy-hover:#12203e;--pink:#EC4380;--background:#f5f7fb;--muted:#52617a;--border:#e0e6ef;--green:#10734c;--green-soft:#e8f8ef;--red:#b42336;--red-soft:#fff0f2;--radius:16px}
@@ -152,7 +152,10 @@ h2{font-size:15px;font-weight:700}
 @media(prefers-reduced-motion:reduce){.button{transition:none}.button:hover,.button:active{transform:none}}
 .button.primary{background:var(--bk-action);color:white}
 .button.primary:hover{background:var(--bk-hover)}
-.panel{border-radius:var(--bk-radius)}
+.panel{border-radius:var(--bk-radius);overflow-wrap:anywhere}
+.button{border-radius:var(--bk-field);max-width:100%;text-align:center}
+@media(max-width:42rem){.social-buttons{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:22rem){.account-card{grid-template-columns:minmax(0,1fr)}.account-card .badge{grid-column:1}}
 header.brand .bk-brand{font-size:1.3rem}
 </style></head>
 <body><div class="page">

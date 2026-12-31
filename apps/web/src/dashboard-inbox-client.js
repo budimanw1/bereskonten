@@ -41,8 +41,20 @@ export const inboxClient = String.raw`
         ($('result').value && row.dataset.status!==$('result').value));
     }
     $('run-empty').hidden=rows.some(row=>!row.hidden);
+    $('clear-runs').hidden=!$('run-rule').value && !$('result').value;
   };
-  $('refresh').onclick=()=>location.reload();
+  $('clear-runs').onclick=()=>{
+    $('run-rule').value=$('result').value='';
+    $('result').onchange();
+    $('run-rule').focus();
+  };
+  const refreshLabel=Array.from($('refresh').childNodes);
+  $('refresh').onclick=()=>{
+    if ($('refresh').hasAttribute('aria-busy')) return;
+    $('refresh').setAttribute('aria-busy','true');
+    $('refresh').textContent='Memuat…';
+    location.reload();
+  };
 
   for (const dialog of [editor,confirmDialog]) {
     for (const b of dialog.querySelectorAll('[data-dismiss]')) b.onclick=()=>dialog.close();
@@ -79,7 +91,10 @@ export const inboxClient = String.raw`
       !count?'Belum ada akun '+names[platform.value]+'. Hubungkan akun untuk menjalankan aturan.':
       !account.value?'Berlaku untuk semua akun '+names[platform.value]+' dalam workspace ini.':'Hanya berlaku pada akun yang dipilih.';
   }
-  platform.onchange=()=>accountOptions('');
+  platform.onchange=()=>{
+    accountOptions('');
+    account.dispatchEvent(new Event('input',{bubbles:true}));
+  };
   account.onchange=()=>accountOptions(account.value);
   function hint() {
     $('hint').textContent=statusHints[field('match_type').value]+' Huruf besar dan kecil dianggap sama.';
@@ -181,12 +196,6 @@ export const inboxClient = String.raw`
     if(current.getAttribute('aria-busy')==='true' || (current===form && !validateMessage())) {
       e.preventDefault(); return;
     }
-    if(e.defaultPrevented) return;
-    current.setAttribute('aria-busy','true');
-    if(e.submitter) {
-      e.submitter.dataset.original=e.submitter.textContent;
-      e.submitter.textContent='Memproses…';
-    }
   });
   // The dashboard converts an empty string to null (keep old reply).
   // A single space is trimmed to an empty reply by the existing update handler.
@@ -195,8 +204,10 @@ export const inboxClient = String.raw`
     e.formData.set('post_id',String(e.formData.get('post_id') || '').trim());
   });
   window.addEventListener('pageshow',()=>{
-    root.querySelectorAll('form[aria-busy]').forEach(f=>f.removeAttribute('aria-busy'));
-    root.querySelectorAll('[data-original]').forEach(b=>{b.textContent=b.dataset.original;delete b.dataset.original;});
+    $('refresh').removeAttribute('aria-busy');
+    $('refresh').replaceChildren(...refreshLabel);
+    filterRules();
+    $('result').onchange();
   });
 })();
 `;

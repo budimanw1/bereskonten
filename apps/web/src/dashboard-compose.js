@@ -33,7 +33,7 @@ function queueInfo(slot,times,message) {
 export function compose({destinations=[], slot, times, queueMessage, error}) {
   if (error || !destinations.length) return `<section class="bk-ui bk-card bk-stack">
     <h2 class="bk-heading">${error?'Editor belum dapat dimuat':'Belum ada akun yang dapat dipilih'}</h2>
-    <p>Periksa koneksi akun sosial atau muat ulang halaman ini.</p>
+    <p${error?' role="alert"':''}>${error?'Periksa koneksi internet dan muat ulang editor.':'Hubungkan akun sosial untuk mulai menyusun post.'}</p>
     <div class="bk-row"><a class="bk-button bk-button--primary" href="/dashboard/accounts">Periksa akun sosial</a>
     <a class="bk-button" href="/dashboard/compose">Muat ulang</a></div></section>`;
 
@@ -45,7 +45,7 @@ export function compose({destinations=[], slot, times, queueMessage, error}) {
           <span class="cp-count" id="cp-total" role="status">0 dipilih</span></div>
         ${destinations.length>6?'<input type="search" id="cp-find" class="bk-input" aria-label="Cari akun atau platform" placeholder="Cari akun atau platform">':''}
         <div class="cp-targets" role="group" aria-labelledby="cp-targets">${destinations.map(target).join('')}</div>
-        <p class="bk-help" id="cp-none" hidden>Tidak ada akun yang cocok. Coba kata lain.</p>
+        <div class="bk-help" id="cp-none" hidden><span role="status">Tidak ada akun yang cocok.</span> <button class="bk-button" type="button" id="cp-clear">Hapus pencarian</button></div>
       </section>
       <section class="bk-card cp-box cp-content" aria-labelledby="cp-write">
         <div class="cp-between"><h2 class="bk-heading" id="cp-write">Konten</h2>

@@ -8,6 +8,7 @@ const PRIVACY_EFFECTIVE = '31 Desember 2026';
 
 function legalPage({ title, intro, sections, effective = EFFECTIVE }) {
   const toc = sections.map(([id, heading]) => `<li><a href="#${id}">${heading}</a></li>`).join('');
+  const other = title === 'Syarat Layanan' ? '<a href="/privacy">Kebijakan Privasi</a>' : '<a href="/terms">Syarat Layanan</a>';
   const body = sections.map(([id, heading, html]) => `<section id="${id}" tabindex="-1" aria-labelledby="title-${id}"><h2 id="title-${id}">${heading}</h2>${html}</section>`).join('');
   return `<!doctype html><html lang="id"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -27,7 +28,7 @@ function legalPage({ title, intro, sections, effective = EFFECTIVE }) {
     <p class="effective">Berlaku sejak ${effective}</p>
     <p class="intro">${intro}</p>
     ${body}
-    <div class="page-tools"><a href="#utama">Kembali ke atas</a><a href="/terms">Syarat Layanan</a><a href="/privacy">Kebijakan Privasi</a></div>
+    <nav class="page-tools" aria-label="Navigasi dokumen"><a href="#utama">Kembali ke atas</a>${other}<a href="/docs">Panduan</a></nav>
   </main>
 </div>
 ${publicFooter}

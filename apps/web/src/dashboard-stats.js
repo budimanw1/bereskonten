@@ -66,9 +66,12 @@ export function stats({statsFilter:f,statsPosts,destinations=[],error},statuses,
   const scoped=Boolean(f.platform || f.account);
   const rowsByAccount=new Map(accounts.map(a=>[a.id,[]]));
   const posts=[], rows=[];
+  let incomplete=false;
   for(const post of statsPosts) {
-    const targets=post.deliveries.filter(d=>visible.has(d.destination_id) && d.platform);
-    const ids=[...new Set([...post.destination_ids,...targets.map(d=>d.destination_id)])].filter(id=>visible.has(id));
+    if (!post) { incomplete=true; continue; }
+    if (!Array.isArray(post.deliveries) || !Array.isArray(post.destination_ids)) incomplete=true;
+    const targets=(Array.isArray(post.deliveries)?post.deliveries:[]).filter(d=>d && visible.has(d.destination_id) && d.platform);
+    const ids=[...new Set([...(Array.isArray(post.destination_ids)?post.destination_ids:[]),...targets.map(d=>d.destination_id)])].filter(id=>visible.has(id));
     if(scoped && !ids.length) continue;
     for(const d of targets) {
       rowsByAccount.get(d.destination_id).push(d);
@@ -78,6 +81,7 @@ export function stats({statsFilter:f,statsPosts,destinations=[],error},statuses,
   }
   const intro=`<div class="bk-ui bk-stack bk-stats">
     ${filters(destinations,f,reset)}
+    ${incomplete?'<p role="status">Sebagian data tujuan atau pengiriman belum tersedia. Ringkasan hanya mencakup catatan yang diterima.</p>':''}
     <div class="st-context"><strong>${fmt(f.start)} – ${fmt(f.today)} · WIB</strong>
       ${help('Berdasarkan tanggal jadwal atau tanggal dibuat jika tidak dijadwalkan. Satu post dapat memiliki beberapa pengiriman.')}</div>
     <script>${statsClient}</script>`;

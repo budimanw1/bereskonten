@@ -63,8 +63,8 @@ export const inboxStyles = `
   font-weight:var(--font-weight-bk-medium); border-radius:var(--radius-bk-control);
   background:var(--color-bk-page); max-width:100%;
 }
-.bk-inbox .ib-badge.good { color:var(--color-bk-success); background:color-mix(in srgb,var(--color-bk-success) 9%,white); }
-.bk-inbox .ib-badge.bad { color:var(--color-bk-danger); background:color-mix(in srgb,var(--color-bk-danger) 8%,white); }
+.bk-inbox .ib-badge.good { color:var(--color-bk-success); background:color-mix(in srgb,var(--color-bk-success) 9%,var(--color-bk-surface)); }
+.bk-inbox .ib-badge.bad { color:var(--color-bk-danger); background:color-mix(in srgb,var(--color-bk-danger) 8%,var(--color-bk-surface)); }
 .bk-inbox .ib-empty { text-align:center; border-top:var(--ib-line); color:var(--color-bk-muted); }
 .bk-inbox .ib-empty button { margin:var(--spacing-bk-sm); }
 .bk-inbox .bk-button { font-size:var(--text-bk-body); line-height:var(--text-bk-body--line-height); }
@@ -106,4 +106,6 @@ html:has(.bk-inbox dialog[open]) { overflow:hidden; }
   #ib-editor { width:100%; max-width:100%; }
   #ib-form .ib-save button { flex:auto; }
 }
+#ib-clear-runs{margin:.5rem var(--ib-pad)}
+@media(max-height:30rem){#ib-editor .ib-modal-head{position:static}}
 `;

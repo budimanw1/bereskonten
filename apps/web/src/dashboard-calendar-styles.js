@@ -47,4 +47,11 @@ html:has(.bk-calendar dialog[open]){overflow:hidden}
   .bk-calendar .cal-switch{width:100%}
   #cal-grid>b{font-size:var(--text-bk-badge)}
 }
+#cal-grid{overflow-x:auto;overscroll-behavior-inline:contain;scroll-padding:.5rem}
+#cal-grid :focus-visible{outline-offset:-3px!important}
+@container calendar (width < 21rem){
+  #cal-grid{grid-template-columns:repeat(7,minmax(2.75rem,1fr))}
+  #cal-grid>b{padding-inline:0}
+  #cal-grid .cal-cell{min-width:0}
+}
 `;

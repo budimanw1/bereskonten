@@ -76,4 +76,8 @@ export const overviewStyles = `
   .bk-overview .bk-row .bk-button { flex: 1 1 100%; }
   .bk-overview .ov-warning a { margin-left: 0; }
 }
+#buat-post{scroll-margin-block-start:5rem}
+#buat-post:target{border-color:var(--bk-action);box-shadow:inset 3px 0 var(--bk-action)}
+.bk-overview details[open] ul{max-height:16rem;overflow-y:auto;scroll-padding-block:.5rem}
+.bk-overview details summary{font-weight:500;color:var(--bk-action)}
 `;
