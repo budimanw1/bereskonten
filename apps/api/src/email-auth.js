@@ -7,6 +7,8 @@
 import { ensureAuthTables, createSession, loginPage, currentUser } from './google-auth.js';
 import { A11Y_CSS } from '../../../packages/ui/src/a11y-css.js';
 import { AUTH_CSS, AUTH_BRAND_HTML, GOOGLE_G } from '../../../packages/ui/src/auth-css.js';
+import { sendVerifyEmail, emailProviderStatus } from './email-provider.js';
+import { claimTrial, requestIp } from './trial-guard.js';
 
 const TRIAL_DAYS = 14;
 const SESSION_DAYS = 30;
@@ -64,21 +66,10 @@ async function issueVerifyToken(env, userId) {
 }
 // Mengembalikan true hanya bila email benar-benar terkirim lewat provider.
 async function sendVerificationEmail(env, request, url, email, name, token) {
-  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return false;
   const host = request.headers.get('x-forwarded-host') || url.host;
   const link = `https://${host}/verify-email#token=${token}`;
-  try {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        from: env.EMAIL_FROM, to: [email],
-        subject: 'Konfirmasi email BeresKonten kamu',
-        text: `Halo ${name || ''},\n\nKlik link ini untuk mengaktifkan akun BeresKonten kamu (berlaku ${VERIFY_HOURS} jam):\n${link}\n\nKalau kamu tidak merasa mendaftar, abaikan email ini.`,
-      }),
-    });
-    return res.ok;
-  } catch { return false; }
+  const result = await sendVerifyEmail(env, { to: email, name, link, expiresHours: VERIFY_HOURS });
+  return result.ok;
 }
 
 function authCard({ title, sub, inner, split = false }) {
@@ -184,7 +175,7 @@ export async function handleEmailAuth(request, env, url, path) {
     } else {
       userId = crypto.randomUUID();
       const nowIso = new Date().toISOString();
-      const trialEndsAt = new Date(Date.now() + TRIAL_DAYS * 86400000).toISOString();
+      const trialEndsAt = await claimTrial(env, { userId, email, ip: requestIp(request), days: TRIAL_DAYS });
       await env.DB.prepare(`INSERT INTO users (id, email, name, picture, provider, password_hash, trial_ends_at, email_verified_at, created_at, updated_at)
         VALUES (?, ?, ?, '', 'email', ?, ?, NULL, ?, ?)`)
         .bind(userId, email, name, await hashPassword(password), trialEndsAt, nowIso, nowIso).run();
@@ -205,7 +196,7 @@ export async function handleEmailAuth(request, env, url, path) {
     const ok = user?.password_hash ? await verifyPassword(password, user.password_hash) : false;
     if (!ok) return html(loginPage({ message: 'Email atau kata sandi salah. Coba lagi, ya.' }), 401);
     if (!user.email_verified_at) {
-      return html(checkEmailPage({ email, sent: Boolean(env.RESEND_API_KEY && env.EMAIL_FROM), message: 'Email kamu belum terkonfirmasi, jadi belum bisa masuk. Selesaikan konfirmasi dulu, ya.' }),
+      return html(checkEmailPage({ email, sent: emailProviderStatus(env).configured, message: 'Email kamu belum terkonfirmasi, jadi belum bisa masuk. Selesaikan konfirmasi dulu, ya.' }),
         403, { 'set-cookie': pendingCookie(email) });
     }
     const sessionId = await createSession(env, user.id);
@@ -214,7 +205,7 @@ export async function handleEmailAuth(request, env, url, path) {
 
   if (path === '/check-email' && method === 'GET') {
     const email = pendingEmail(request);
-    return html(checkEmailPage({ email: email || 'email kamu', sent: Boolean(env.RESEND_API_KEY && env.EMAIL_FROM) }));
+    return html(checkEmailPage({ email: email || 'email kamu', sent: emailProviderStatus(env).configured }));
   }
 
   if (path === '/check-email/resend' && method === 'POST') {

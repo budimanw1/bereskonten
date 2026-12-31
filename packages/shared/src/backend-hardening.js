@@ -358,6 +358,7 @@ export const WORKSPACE_PERMISSIONS = Object.freeze({
     'accounts:read', 'accounts:connect', 'accounts:disconnect',
     'posts:read', 'posts:create', 'posts:update', 'posts:delete', 'posts:publish',
     'automations:manage', 'api_keys:manage', 'billing:manage',
+    'ideas:manage', 'links:manage', 'media:manage',
   ]),
   admin: Object.freeze([
     'workspace:read', 'workspace:update',
@@ -365,10 +366,12 @@ export const WORKSPACE_PERMISSIONS = Object.freeze({
     'accounts:read', 'accounts:connect', 'accounts:disconnect',
     'posts:read', 'posts:create', 'posts:update', 'posts:delete', 'posts:publish',
     'automations:manage', 'api_keys:manage',
+    'ideas:manage', 'links:manage', 'media:manage',
   ]),
   member: Object.freeze([
     'workspace:read', 'members:read', 'accounts:read',
     'posts:read', 'posts:create', 'posts:update', 'posts:publish',
+    'ideas:manage', 'links:manage', 'media:manage',
   ]),
 });
 

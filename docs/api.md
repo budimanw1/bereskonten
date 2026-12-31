@@ -104,3 +104,20 @@ curl "localhost:3210/v1/shopee/products/<id>/stats?days=30" -H "Authorization: B
 - Error internal dicatat tersanitasi; `GET /v1/errors` butuh scope `admin`.
 - Operasi secret, email, R2, backup/restore: `docs/backend-operations.md`.
 - Migrasi monorepo tahap shim: `docs/monorepo-migration.md`.
+
+## MCP, role workspace, dan header keamanan
+
+- MCP menyediakan 119 tools; daftar lengkap ada di `docs/mcp-tools.md`.
+- Role workspace: owner semua izin; admin operasional termasuk undang/hapus
+  member dan otomasi, tetapi tidak billing, hapus workspace, atau kelola
+  admin lain; member membaca serta membuat/mengubah/menerbitkan post, ide,
+  tautan, dan media, tetapi tidak menghapus post, mengelola akun/otomasi,
+  API key, anggota, atau billing. Pemeriksaan dilakukan di gerbang route
+  backend berdasarkan workspace eksplisit atau workspace resource.
+- Semua respons Worker membawa CSP, `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, Referrer-Policy, Permissions-Policy, dan HSTS
+  pada HTTPS. CORS API/MCP hanya untuk origin BeresKonten dan origin yang
+  didaftarkan operator lewat `CORS_ALLOWED_ORIGINS` (pisah koma), bukan `*`.
+- Pro Trial hanya sekali per email ternormalisasi/akun Google. Email sekali
+  pakai tidak menerima trial dan satu IP dibatasi tiga trial per 30 hari;
+  akun tetap dapat dibuat sebagai Gratis. Klaim disimpan sebagai hash.

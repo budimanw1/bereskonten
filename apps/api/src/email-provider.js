@@ -35,10 +35,11 @@
 // Body error mentah dari provider tidak diteruskan (bisa memuat echo input);
 // yang diteruskan hanya status HTTP dan kode generik.
 
-export const EMAIL_PROVIDERS = ['resend', 'mailchannels', 'webhook'];
+export const EMAIL_PROVIDERS = ['resend', 'brevo', 'mailchannels', 'webhook'];
 
 const RESEND_ENDPOINT = 'https://api.resend.com/emails';
 const MAILCHANNELS_ENDPOINT = 'https://api.mailchannels.net/tx/v1/send';
+const BREVO_ENDPOINT = 'https://api.brevo.com/v3/smtp/email';
 
 const DEFAULT_TIMEOUT_MS = 8000;
 const MAX_TIMEOUT_MS = 30000;
@@ -102,6 +103,13 @@ function providerReadiness(env) {
         ...(from ? [] : ['EMAIL_FROM']),
       ],
     },
+    brevo: {
+      configured: has(env, 'BREVO_API_KEY') && Boolean(from),
+      missing: [
+        ...(has(env, 'BREVO_API_KEY') ? [] : ['BREVO_API_KEY']),
+        ...(from ? [] : ['EMAIL_FROM']),
+      ],
+    },
     mailchannels: {
       configured: has(env, 'MAILCHANNELS_API_KEY') && Boolean(from)
         && (dkimParts.length === 0 || dkimParts.length === 3),
@@ -132,6 +140,7 @@ function selectedProvider(env, readiness) {
   if (EMAIL_PROVIDERS.includes(choice)) return choice;
   if (choice && choice !== 'auto') return null; // pilihan tak dikenal: jangan menebak
   if (readiness.resend.configured) return 'resend';
+  if (readiness.brevo.configured) return 'brevo';
   if (readiness.webhook.configured) return 'webhook';
   return null;
 }
@@ -232,6 +241,26 @@ function buildRequest(env, provider, msg, idempotencyKey) {
       },
     };
   }
+  if (provider === 'brevo') {
+    return {
+      url: BREVO_ENDPOINT,
+      headers: {
+        'api-key': env.BREVO_API_KEY,
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: {
+        sender: { email: msg.from.email, ...(msg.from.name ? { name: msg.from.name } : {}) },
+        to: msg.to.map(({ email, name }) => ({ email, ...(name ? { name } : {}) })),
+        subject: msg.subject,
+        ...(msg.text ? { textContent: msg.text } : {}),
+        ...(msg.html ? { htmlContent: msg.html } : {}),
+        ...(msg.replyTo ? { replyTo: { email: msg.replyTo.email, ...(msg.replyTo.name ? { name: msg.replyTo.name } : {}) } } : {}),
+        ...(Object.keys(msg.headers).length ? { headers: msg.headers } : {}),
+        ...(msg.tags.length ? { tags: msg.tags.map((t) => t.value) } : {}),
+      },
+    };
+  }
   if (provider === 'mailchannels') {
     const dkim = has(env, 'MAILCHANNELS_DKIM_DOMAIN')
       && has(env, 'MAILCHANNELS_DKIM_SELECTOR')
@@ -309,7 +338,7 @@ function retryDelayMs(attempt, response, random) {
 async function readProviderId(response) {
   try {
     const data = await response.clone().json();
-    const id = data?.id || data?.message_id || data?.messageId || null;
+    const id = data?.id || data?.message_id || data?.messageId || data?.messageIds?.[0] || null;
     return typeof id === 'string' && id.length <= 200 ? id : null;
   } catch {
     return null;

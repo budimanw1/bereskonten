@@ -41,6 +41,9 @@ import {
   deleteShopeeCredentials, shopeeProductOffers, shopeeGenerateShortLink,
   importShopeeOffer, shopeeConversionReport,
 } from './shopee-affiliate.js';
+import { corsPreflight, withSecurityHeaders } from './http-security.js';
+import { permissionForRoute, RESOURCE_TABLES } from './route-permissions.js';
+import { canWorkspaceRole } from '../../../packages/shared/src/backend-hardening.js';
 import { CONNECT_PLATFORMS, createConnectLink, listConnectLinks, revokeConnectLink, resolveConnectToken, startConnectAttempt, connectContext, completeConnectAttempt, failConnectAttempt, connectPage, CONNECT_COOKIE_CLEAR, ensureConnectLinkSchema } from './connect-links.js';
 const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'facebook', 'x', 'pinterest', 'linkedin', 'discord'];
 const MAX_RETRIES = 3;
@@ -717,11 +720,79 @@ async function pollAutomations(env, { ownerUserId = null, platform = null, desti
   return { checked_comments: checked, outcomes, errors };
 }
 
-async function handleRequest(request, env) {
+async function routeActorId(env, request) {
+  const sessionUser = await currentUser(env, request).catch(() => null);
+  if (sessionUser?.id) return sessionUser.id;
+  const auth = request.headers.get('authorization') || '';
+  const key = auth.replace(/^Bearer\s+/i, '').trim();
+  if (!key) return null;
+  const row = await env.DB.prepare('SELECT user_id, revoked_at, expires_at FROM api_keys WHERE key_hash = ?')
+    .bind(await sha256(key)).first().catch(() => null);
+  if (!row?.user_id || row.revoked_at) return null;
+  if (row.expires_at && new Date(row.expires_at).getTime() <= Date.now()) return null;
+  return row.user_id;
+}
+
+async function workspaceRoleFor(env, userId, workspaceId) {
+  if (!workspaceId || workspaceId === 'main') return 'owner';
+  const ws = await env.DB.prepare('SELECT user_id FROM workspaces WHERE id = ?')
+    .bind(workspaceId).first().catch(() => null);
+  if (!ws) return null;
+  if (ws.user_id === userId) return 'owner';
+  const member = await env.DB.prepare(
+    'SELECT role FROM workspace_members WHERE workspace_id = ? AND user_id = ?'
+  ).bind(workspaceId, userId).first().catch(() => null);
+  return member?.role || null;
+}
+
+async function enforceWorkspaceRoute(env, request, url, path) {
+  const permission = permissionForRoute(request.method, path);
+  if (!permission) return null;
+  // Billing/API key adalah milik akun/workspace owner; route tanpa workspace
+  // eksplisit tetap diperiksa modulnya. Gerbang ini fokus workspace bersama.
+  let workspaceId = url.searchParams.get('workspace_id');
+  let payload = {};
+  if (!workspaceId && ['POST', 'PATCH', 'PUT', 'DELETE'].includes(request.method)) {
+    const type = request.headers.get('content-type') || '';
+    try {
+      if (type.includes('application/json')) payload = await request.clone().json();
+      else if (type.includes('form')) {
+        const form = await request.clone().formData();
+        payload = Object.fromEntries(form.entries());
+      }
+    } catch { payload = {}; }
+    workspaceId = payload.workspace_id || payload.workspaceId || null;
+  }
+  const wsMatch = path.match(/^\/v1\/workspaces\/([^/]+)/);
+  if (!workspaceId && wsMatch && wsMatch[1] !== 'main') workspaceId = decodeURIComponent(wsMatch[1]);
+  if (!workspaceId) {
+    for (const [pattern, table] of RESOURCE_TABLES) {
+      const match = path.match(pattern);
+      if (!match) continue;
+      const row = await env.DB.prepare(`SELECT workspace_id, user_id FROM ${table} WHERE id = ?`)
+        .bind(decodeURIComponent(match[1])).first().catch(() => null);
+      workspaceId = row?.workspace_id || null;
+      break;
+    }
+  }
+  if (!workspaceId || workspaceId === 'main') return null;
+  const userId = await routeActorId(env, request);
+  if (!userId) return null; // auth route utama yang menolak 401
+  const role = await workspaceRoleFor(env, userId, workspaceId);
+  if (!role) return fail(403, 'not_workspace_member', 'Kamu bukan anggota workspace ini');
+  if (!canWorkspaceRole(role, permission)) {
+    return fail(403, 'forbidden', `Role ${role} tidak boleh melakukan ${permission}`);
+  }
+  return null;
+}
+
+async function handleRequestInner(request, env) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/$/, '') || '/';
     const method = request.method;
     try {
+      const roleDenied = await enforceWorkspaceRoute(env, request, url, path);
+      if (roleDenied) return roleDenied;
       // Gerbang sesi utama: dashboard dan welcome HANYA untuk user login
       // Google/email dengan baris sesi valid di tabel sessions. Cookie
       // koneksi platform (bk_tiktok_conn, atau bk_session lama berisi ID
@@ -2543,6 +2614,13 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       await recordError(env,{message:err.message,code:err.code||'internal_error',route:method+' '+path,status:500}).catch(()=>{});
       return fail(500, 'internal_error', err.message);
     }
+}
+
+async function handleRequest(request, env) {
+  const preflight = corsPreflight(request, env);
+  if (preflight) return withSecurityHeaders(request, preflight, env);
+  const response = await handleRequestInner(request, env);
+  return withSecurityHeaders(request, response, env);
 }
 
 export default {

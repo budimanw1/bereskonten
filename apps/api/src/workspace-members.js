@@ -5,6 +5,7 @@
 // Email undangan dikirim lewat Resend bila RESEND_API_KEY + EMAIL_FROM ada;
 // bila belum, tautan undangan dikembalikan untuk dibagikan manual.
 import { ensureWorkspaceSchema, ensureMainWorkspace } from './workspaces.js';
+import { sendInviteEmail as sendInviteTemplate } from './email-provider.js';
 
 export const MEMBER_ROLES = ['owner', 'admin', 'member'];
 const INVITE_DAYS = 7;
@@ -103,7 +104,7 @@ export async function listMembers(env, user, workspaceId) {
       ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, m.created_at`
   ).bind(ws.id).all();
   let invites = [];
-  if (role === 'owner') {
+  if (role === 'owner' || role === 'admin') {
     await env.DB.prepare(
       "UPDATE workspace_invites SET status = 'expired' WHERE workspace_id = ? AND status = 'pending' AND expires_at < ?"
     ).bind(ws.id, nowIso()).run();
@@ -125,29 +126,24 @@ export async function listMembers(env, user, workspaceId) {
 }
 
 async function sendInviteEmail(env, origin, email, workspaceName, inviterName, link) {
-  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return false;
-  try {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        from: env.EMAIL_FROM, to: [email],
-        subject: `Undangan bergabung ke workspace ${workspaceName} di BeresKonten`,
-        text: `Halo,\n\n${inviterName || 'Pemilik workspace'} mengundang kamu bergabung ke workspace "${workspaceName}" di BeresKonten.\n\nBuka tautan ini, masuk dengan email ${email}, lalu terima undangannya (berlaku ${INVITE_DAYS} hari):\n${link}\n\nKalau kamu tidak mengenal pengundangnya, abaikan email ini.`,
-      }),
-    });
-    return res.ok;
-  } catch { return false; }
+  const result = await sendInviteTemplate(env, {
+    to: email, link, workspaceName, inviterName, email, expiresDays: INVITE_DAYS,
+  });
+  return result.ok;
 }
 
 export async function inviteMember(env, user, { workspaceId, email, role, origin } = {}) {
-  const ws = await ownedWorkspace(env, user.id, workspaceId);
-  await ensureOwnerMember(env, ws, user);
+  const { ws, role: actorRole } = await memberWorkspace(env, user.id, workspaceId);
+  if (!['owner', 'admin'].includes(actorRole)) throw fail(403, 'forbidden', 'Hanya owner/admin yang bisa mengundang anggota');
+  if (actorRole === 'owner') await ensureOwnerMember(env, ws, user);
   const cleanEmail = normalizeEmail(email);
   if (!validEmail(cleanEmail)) throw fail(400, 'invalid_email', 'Email undangan tidak valid');
   const cleanRole = String(role || 'member').trim().toLowerCase();
   if (!['admin', 'member'].includes(cleanRole)) {
     throw fail(400, 'invalid_role', 'Peran undangan harus admin atau member');
+  }
+  if (actorRole === 'admin' && cleanRole !== 'member') {
+    throw fail(403, 'forbidden', 'Admin hanya bisa mengundang member; undang admin harus oleh owner');
   }
   if (cleanEmail === normalizeEmail(user.email)) {
     throw fail(400, 'already_owner', 'Email itu milikmu sendiri sebagai pemilik workspace');
@@ -182,7 +178,8 @@ export async function inviteMember(env, user, { workspaceId, email, role, origin
 }
 
 export async function revokeInvite(env, user, workspaceId, inviteId) {
-  const ws = await ownedWorkspace(env, user.id, workspaceId);
+  const { ws, role } = await memberWorkspace(env, user.id, workspaceId);
+  if (!['owner', 'admin'].includes(role)) throw fail(403, 'forbidden', 'Hanya owner/admin yang bisa mencabut undangan');
   const res = await env.DB.prepare(
     "UPDATE workspace_invites SET status = 'revoked' WHERE id = ? AND workspace_id = ? AND status = 'pending'"
   ).bind(inviteId, ws.id).run();
@@ -191,13 +188,17 @@ export async function revokeInvite(env, user, workspaceId, inviteId) {
 }
 
 export async function removeMember(env, user, workspaceId, memberId) {
-  const ws = await ownedWorkspace(env, user.id, workspaceId);
+  const { ws, role } = await memberWorkspace(env, user.id, workspaceId);
+  if (!['owner', 'admin'].includes(role)) throw fail(403, 'forbidden', 'Hanya owner/admin yang bisa mengeluarkan anggota');
   const m = await env.DB.prepare(
     'SELECT * FROM workspace_members WHERE id = ? AND workspace_id = ?'
   ).bind(memberId, ws.id).first();
   if (!m) throw fail(404, 'member_not_found', 'Anggota tidak ditemukan');
   if (m.role === 'owner' || m.user_id === ws.user_id) {
     throw fail(400, 'cannot_remove_owner', 'Pemilik workspace tidak bisa dikeluarkan');
+  }
+  if (role === 'admin' && m.role !== 'member') {
+    throw fail(403, 'forbidden', 'Admin hanya bisa mengeluarkan member; mengeluarkan admin harus oleh owner');
   }
   await env.DB.prepare('DELETE FROM workspace_members WHERE id = ?').bind(memberId).run();
   return { ok: true, removed_member_id: memberId, email: m.email };

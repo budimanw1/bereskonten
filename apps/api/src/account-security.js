@@ -26,6 +26,7 @@
 import { ensureAuthTables, currentUser } from './google-auth.js';
 import { A11Y_CSS } from '../../../packages/ui/src/a11y-css.js';
 import { AUTH_CSS } from '../../../packages/ui/src/auth-css.js';
+import { sendResetEmail as sendResetTemplate, emailProviderStatus } from './email-provider.js';
 
 const RESET_MINUTES = 60; // kedaluwarsa token reset: 1 jam
 const RESET_THROTTLE_SECONDS = 60; // jeda minimal antar permintaan reset per akun
@@ -38,7 +39,7 @@ const b64url = (bytes) => b64(bytes).replace(/\+/g, '-').replace(/\//g, '_').rep
 const hex = (bytes) => [...bytes].map((x) => x.toString(16).padStart(2, '0')).join('');
 const nowIso = () => new Date().toISOString();
 const validEmail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) && e.length <= 254;
-const emailDeliveryActive = (env) => Boolean(env.RESEND_API_KEY && env.EMAIL_FROM);
+const emailDeliveryActive = (env) => emailProviderStatus(env).configured;
 const wantsJson = (request) =>
   (request.headers.get('content-type') || '').includes('application/json') ||
   (request.headers.get('accept') || '').includes('application/json');
@@ -152,21 +153,10 @@ export function resetPasswordPage() {
 
 // Mengembalikan true hanya bila email benar-benar terkirim lewat provider.
 async function sendResetEmail(env, request, url, email, name, token) {
-  if (!emailDeliveryActive(env)) return false;
   const host = request.headers.get('x-forwarded-host') || url.host;
   const link = `https://${host}/reset-password#token=${token}`;
-  try {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        from: env.EMAIL_FROM, to: [email],
-        subject: 'Reset kata sandi BeresKonten kamu',
-        text: `Halo ${name || ''},\n\nKlik link ini untuk membuat kata sandi baru BeresKonten kamu (berlaku ${RESET_MINUTES} menit, hanya bisa dipakai sekali):\n${link}\n\nSetelah kata sandi diganti, semua sesi lama kamu akan dicabut.\nKalau kamu tidak meminta reset ini, abaikan email ini — kata sandimu tidak berubah.`,
-      }),
-    });
-    return res.ok;
-  } catch { return false; }
+  const result = await sendResetTemplate(env, { to: email, name, link, expiresMinutes: RESET_MINUTES });
+  return result.ok;
 }
 
 async function handleForgotPassword(request, env, url) {

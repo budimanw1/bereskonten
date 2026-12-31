@@ -5,6 +5,7 @@
 
 import { A11Y_CSS } from '../../../packages/ui/src/a11y-css.js';
 import { AUTH_CSS, AUTH_BRAND_HTML, GOOGLE_G } from '../../../packages/ui/src/auth-css.js';
+import { claimTrial, requestIp } from './trial-guard.js';
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GOOGLE_USERINFO_URL = 'https://openidconnect.googleapis.com/v1/userinfo';
@@ -78,7 +79,7 @@ export async function ensureAuthTables(env) {
   }
 }
 
-async function upsertGoogleUser(env, profile) {
+async function upsertGoogleUser(env, profile, request = null) {
   await ensureAuthTables(env);
   const nowIso = new Date().toISOString();
   const bySub = profile.sub
@@ -94,7 +95,7 @@ async function upsertGoogleUser(env, profile) {
     return existing.id;
   }
   const id = crypto.randomUUID();
-  const trialEndsAt = new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  const trialEndsAt = await claimTrial(env, { userId: id, email: profile.email, googleSub: profile.sub, ip: requestIp(request), days: TRIAL_DAYS });
   await env.DB.prepare('INSERT INTO users (id, email, name, picture, provider, google_sub, google_email, google_connected_at, trial_ends_at, email_verified_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .bind(id, profile.email, profile.name || '', profile.picture || '', 'google', profile.sub || null, profile.email, nowIso, trialEndsAt, nowIso, nowIso, nowIso).run();
   return id;
@@ -188,7 +189,7 @@ export async function handleGoogleAuth(request, env, url, path) {
       // Sengaja TIDAK membuat sesi baru dan TIDAK menyentuh bk_session.
       return back('ok=google-connected');
     }
-    const userId = await upsertGoogleUser(env, profile);
+    const userId = await upsertGoogleUser(env, profile, request);
     const sessionId = await createSession(env, userId);
     const headers = new Headers({ location: '/dashboard' });
     headers.append('set-cookie', `bk_session=${sessionId}; Path=/; Max-Age=${SESSION_DAYS * 24 * 60 * 60}; HttpOnly; Secure; SameSite=Lax`);

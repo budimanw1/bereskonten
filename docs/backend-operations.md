@@ -119,12 +119,13 @@ mengklaim terkirim bila provider belum terkonfigurasi
 | Provider | Kapan dipilih | Env wajib | Env opsional |
 |---|---|---|---|
 | Resend (utama) | Otomatis bila terkonfigurasi | `RESEND_API_KEY`, `EMAIL_FROM` | — |
+| Brevo (cadangan tanpa kartu) | Otomatis bila Resend tidak ada | `BREVO_API_KEY`, `EMAIL_FROM` | — |
 | Webhook generik | Otomatis bila Resend tidak ada dan URL terpasang | `EMAIL_WEBHOOK_URL` (https) | `EMAIL_WEBHOOK_SECRET` |
 | MailChannels | Hanya bila `EMAIL_PROVIDER=mailchannels` | `MAILCHANNELS_API_KEY`, `EMAIL_FROM` | Trio DKIM di bawah |
 | Mati | `EMAIL_PROVIDER=none` | — | — |
 
 `EMAIL_PROVIDER=resend|mailchannels|webhook|none` memaksa pilihan;
-kosong/`auto` berarti Resend → webhook → tidak terkonfigurasi. MailChannels
+kosong/`auto` berarti Resend → Brevo → webhook → tidak terkonfigurasi. MailChannels
 sengaja tidak dipilih otomatis hanya karena `EMAIL_FROM` ada, supaya
 perilaku "email belum aktif" tidak berubah diam-diam.
 
@@ -348,3 +349,36 @@ penyebabnya jelas.
 - [ ] Webhook: verifikasi Meta hijau, satu event uji tercatat.
 - [ ] Restore drill terakhir tidak lebih tua dari sebulan.
 - [ ] Alert uptime/log/cron masih aktif setelah perubahan.
+
+
+## 8. Email gratis tanpa kartu dan konfigurasi aman
+
+Pilihan utama tetap Resend Free: 3.000 email/bulan, maks. 100/hari, tanpa
+kartu, tetapi pengiriman produksi membutuhkan domain sendiri yang DNS-nya
+bisa diatur untuk SPF/DKIM/DMARC. `bereskonten.pages.dev` bukan domain yang
+DNS-nya kita kendalikan, jadi jangan mengarang `EMAIL_FROM` dari domain itu.
+Cadangan Brevo Free: 300 email/hari, tanpa kartu, API transaksional tersedia,
+tetapi akun harus disetujui Brevo dan sender/domain tetap harus diverifikasi;
+email gratis dapat membawa penanda Brevo. MailerSend tidak dipilih karena
+paket gratisnya meminta kartu. Cloudflare Email Sending gratis hanya untuk
+alamat tujuan terverifikasi milik akun, bukan pengguna umum; kirim ke semua
+pengguna membutuhkan Workers Paid.
+
+Urutan aktivasi yang aman:
+
+1. Siapkan domain sendiri dan arahkan DNS ke Cloudflare.
+2. Buat akun Resend Free tanpa kartu, tambahkan domain, pasang record
+   SPF/DKIM/DMARC persis dari dashboard Resend, tunggu status verified.
+3. Buat API key khusus sending access. Pasang sebagai secret Worker
+   `RESEND_API_KEY`; pasang `EMAIL_FROM` sebagai variabel/secret konfigurasi
+   dengan alamat pada domain terverifikasi. Jangan tempel nilai key di repo,
+   chat, screenshot, atau log.
+4. Bila memakai Brevo, buat sender/domain, tunggu persetujuan, lalu pasang
+   `BREVO_API_KEY` sebagai secret dan `EMAIL_FROM` yang sama terverifikasi.
+   Adapter memilih Resend lebih dulu, lalu Brevo.
+5. Periksa `/health/ready`: `email_configured` harus true tanpa menampilkan
+   secret. Kirim uji verify/reset/invite ke alamat milik operator dan periksa
+   SPF/DKIM/DMARC pass sebelum membuka pendaftaran umum.
+
+Sampai langkah domain dan key selesai, email memang belum aktif dan halaman
+auth harus tetap jujur menyatakan itu.

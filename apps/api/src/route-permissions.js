@@ -1,0 +1,54 @@
+// Pemetaan route -> izin workspace. Dipakai gerbang pusat di index.js;
+// modul domain tetap memeriksa kepemilikan datanya sendiri.
+export function permissionForRoute(method, path) {
+  const m = String(method || 'GET').toUpperCase();
+  const write = m !== 'GET' && m !== 'HEAD' && m !== 'OPTIONS';
+  if (/^\/v1\/billing\//.test(path) || path === '/dashboard/billing') return 'billing:manage';
+  if (/^\/v1\/api-keys/.test(path) || path.startsWith('/dashboard/api-key')) return write ? 'api_keys:manage' : 'workspace:read';
+  if (/\/members|\/invites/.test(path) || path === '/dashboard/members') {
+    return write ? 'members:invite' : 'members:read';
+  }
+  if (/^\/v1\/connect-links/.test(path) || path.includes('/connect-link')) {
+    return write ? 'accounts:connect' : 'accounts:read';
+  }
+  if (/^\/v1\/accounts/.test(path) || /^\/v1\/destinations/.test(path) || path === '/dashboard/accounts') {
+    if (!write) return 'accounts:read';
+    return m === 'DELETE' || path.includes('disconnect') ? 'accounts:disconnect' : 'accounts:connect';
+  }
+  if (/^\/v1\/automations/.test(path) || path === '/dashboard/inbox') {
+    return write ? 'automations:manage' : 'workspace:read';
+  }
+  if (/^\/v1\/ideas/.test(path) || /^\/v1\/idea-columns/.test(path) || path === '/dashboard/ideas') {
+    return write ? 'ideas:manage' : 'workspace:read';
+  }
+  if (/^\/v1\/links/.test(path) || path === '/dashboard/links') {
+    return write ? 'links:manage' : 'workspace:read';
+  }
+  if (/^\/v1\/media/.test(path)) return write ? 'media:manage' : 'workspace:read';
+  if (/^\/v1\/shopee\//.test(path)) return write ? 'links:manage' : 'workspace:read';
+  if (/^\/v1\/posts/.test(path) || /^\/v1\/deliveries/.test(path) || path === '/v1/pinterest/affiliate-pins') {
+    if (!write) return 'posts:read';
+    if (m === 'DELETE') return 'posts:delete';
+    if (/\/(publish-now|schedule|cancel|retry|mark-done)$/.test(path)) return 'posts:publish';
+    if (m === 'PATCH') return 'posts:update';
+    return 'posts:create';
+  }
+  if (/^\/v1\/workspaces/.test(path) || path === '/dashboard/workspaces') {
+    return write ? 'workspace:update' : 'workspace:read';
+  }
+  if (path === '/dashboard/settings' || path.startsWith('/dashboard/settings/')) {
+    return write ? 'workspace:update' : 'workspace:read';
+  }
+  return null;
+}
+
+export const RESOURCE_TABLES = [
+  [/^\/v1\/posts\/([^/]+)/, 'posts'],
+  [/^\/v1\/destinations\/([^/]+)/, 'destinations'],
+  [/^\/v1\/accounts\/([^/]+)/, 'destinations'],
+  [/^\/v1\/ideas\/([^/]+)/, 'ideas'],
+  [/^\/v1\/links\/([^/]+)/, 'links'],
+  [/^\/v1\/automations\/([^/]+)/, 'automations'],
+  [/^\/v1\/media\/([^/]+)/, 'media_assets'],
+  [/^\/v1\/shopee\/products\/([^/]+)/, 'affiliate_products'],
+];
