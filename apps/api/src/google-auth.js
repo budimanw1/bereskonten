@@ -1,0 +1,239 @@
+// Login Google (Gmail) BeresKonten — halaman masuk + OAuth + sesi.
+// Dipakai index.js lewat handleGoogleAuth(request, env, url, path):
+// mengembalikan Response untuk /login dan /auth/google/*, atau null kalau bukan rute ini.
+// Butuh secret Cloudflare GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET.
+
+import { A11Y_CSS } from '../../../packages/ui/src/a11y-css.js';
+import { AUTH_CSS, AUTH_BRAND_HTML, GOOGLE_G } from '../../../packages/ui/src/auth-css.js';
+const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
+const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const GOOGLE_USERINFO_URL = 'https://openidconnect.googleapis.com/v1/userinfo';
+const TRIAL_DAYS = 14;
+const SESSION_DAYS = 30;
+
+const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+
+
+export function loginPage({ message = '' } = {}) {
+  const banner = message
+    ? `<p class="banner" role="alert">${esc(message)}</p>`
+    : '';
+  return `<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Masuk | BeresKonten</title>
+<meta name="description" content="Masuk ke BeresKonten dengan Google atau email. Konten tayang, urusan beres.">
+<link rel="icon" href="/favicon.ico"><style>${A11Y_CSS}\n${AUTH_CSS}</style>
+</head>
+<body>
+  <div class="auth-split">${AUTH_BRAND_HTML}
+  <main class="card">
+    <h1>Masuk ke BeresKonten</h1>
+    <p class="sub">Lanjutkan mengelola jadwal dan akunmu.</p>
+    ${banner}
+    <a class="google-btn" href="/auth/google/start">${GOOGLE_G}Masuk dengan Google</a>
+    <p class="divider">atau pakai email</p>
+    <form class="auth-form" method="post" action="/login">
+      <div class="field"><label for="f-email">Email</label><input id="f-email" name="email" type="email" required autocomplete="email"></div>
+      <div class="field"><label for="f-password">Kata sandi</label><input id="f-password" name="password" type="password" required autocomplete="current-password"></div>
+      <button class="btn" type="submit">Masuk</button>
+    </form>
+    <p class="trial switch">Belum punya akun? <a href="/register">Daftar gratis</a></p>
+    <div class="auth-foot"><a class="back" href="/">&larr; Kembali ke beranda</a>
+    <p class="legal">Dengan masuk, kamu menyetujui <a href="/terms">Syarat Layanan</a> dan <a href="/privacy">Kebijakan Privasi</a> BeresKonten.</p></div>
+  </main></div>
+</body>
+</html>`;
+}
+
+function redirectUri(request, url) {
+  const host = request.headers.get('x-forwarded-host') || url.host;
+  return 'https://' + host + '/auth/google/callback';
+}
+
+function googleConfigured(env) {
+  return Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
+}
+
+const NOT_CONFIGURED = 'Login Google belum dikonfigurasi di server BeresKonten (GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET belum diset), jadi tombol ini belum bisa dipakai. Coba lagi nanti, ya.';
+
+function htmlResponse(body, status = 200) {
+  return new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8' } });
+}
+
+export async function ensureAuthTables(env) {
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY, email TEXT UNIQUE, name TEXT, picture TEXT, provider TEXT,
+    trial_ends_at TEXT, created_at TEXT, updated_at TEXT)`).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY, user_id TEXT, expires_at TEXT, created_at TEXT)`).run();
+  // Migrasi aman kolom auth email: tambah hanya yang belum ada.
+  const cols = await env.DB.prepare('PRAGMA table_info(users)').all().catch(() => ({ results: [] }));
+  const have = new Set((cols.results || []).map((c) => c.name));
+  for (const [name, type] of [['password_hash','TEXT'],['email_verified_at','TEXT'],['verify_token_hash','TEXT'],['verify_token_expires_at','TEXT'],['account_type','TEXT'],['onboarded_at','TEXT'],['mode',"TEXT NOT NULL DEFAULT 'creator'"],['timezone',"TEXT NOT NULL DEFAULT 'Asia/Jakarta'"],['preferences_json','TEXT'],['google_sub','TEXT'],['google_email','TEXT'],['google_connected_at','TEXT']]) {
+    if (!have.has(name)) await env.DB.prepare(`ALTER TABLE users ADD COLUMN ${name} ${type}`).run().catch(() => {});
+  }
+}
+
+async function upsertGoogleUser(env, profile) {
+  await ensureAuthTables(env);
+  const nowIso = new Date().toISOString();
+  const bySub = profile.sub
+    ? await env.DB.prepare('SELECT id, provider, password_hash FROM users WHERE google_sub = ?').bind(profile.sub).first().catch(() => null)
+    : null;
+  const existing = bySub || await env.DB.prepare('SELECT id, provider, password_hash FROM users WHERE email = ?').bind(profile.email).first();
+  if (existing) {
+    // Akun email yang sudah menautkan Google tetap provider email + kata
+    // sandinya; login Google hanya jalan masuk tambahan, bukan pengganti.
+    const provider = existing.password_hash ? (existing.provider || 'email') : 'google';
+    await env.DB.prepare('UPDATE users SET name = COALESCE(NULLIF(name, \'\'), ?), picture = COALESCE(NULLIF(picture, \'\'), ?), provider = ?, google_sub = COALESCE(google_sub, ?), google_email = COALESCE(google_email, ?), google_connected_at = COALESCE(google_connected_at, ?), email_verified_at = COALESCE(email_verified_at, ?), updated_at = ? WHERE id = ?')
+      .bind(profile.name || '', profile.picture || '', provider, profile.sub || null, profile.email, nowIso, nowIso, nowIso, existing.id).run();
+    return existing.id;
+  }
+  const id = crypto.randomUUID();
+  const trialEndsAt = new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  await env.DB.prepare('INSERT INTO users (id, email, name, picture, provider, google_sub, google_email, google_connected_at, trial_ends_at, email_verified_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(id, profile.email, profile.name || '', profile.picture || '', 'google', profile.sub || null, profile.email, nowIso, trialEndsAt, nowIso, nowIso, nowIso).run();
+  return id;
+}
+
+export async function createSession(env, userId) {
+  const id = crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  await env.DB.prepare('INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
+    .bind(id, userId, expiresAt, new Date().toISOString()).run();
+  return id;
+}
+
+export async function handleGoogleAuth(request, env, url, path) {
+  if (path === '/login') {
+    const message = url.searchParams.get('error') || (googleConfigured(env) ? '' : NOT_CONFIGURED);
+    return htmlResponse(loginPage({ message }));
+  }
+
+  if (path === '/auth/google/start' || path === '/auth/google/connect') {
+    if (!googleConfigured(env)) return htmlResponse(loginPage({ message: NOT_CONFIGURED }));
+    // intent=connect: user yang sudah login menautkan Google ke akunnya.
+    // Sesi utama tidak diganti; callback kembali ke pengaturan.
+    const connect = path === '/auth/google/connect' || url.searchParams.get('intent') === 'connect';
+    if (connect && !(await currentUser(env, request))) {
+      return new Response(null, { status: 302, headers: { location: '/login' } });
+    }
+    const state = (connect ? 'connect:' : '') + crypto.randomUUID();
+    const authUrl = GOOGLE_AUTH_URL + '?' + new URLSearchParams({
+      client_id: env.GOOGLE_CLIENT_ID,
+      redirect_uri: redirectUri(request, url),
+      response_type: 'code',
+      scope: 'openid email profile',
+      state,
+      prompt: 'select_account',
+    }).toString();
+    return new Response(null, {
+      status: 302,
+      headers: {
+        location: authUrl,
+        'set-cookie': `bk_oauth_state=${state}; Path=/auth/google; Max-Age=600; HttpOnly; Secure; SameSite=Lax`,
+      },
+    });
+  }
+
+  if (path === '/auth/google/callback') {
+    const fail = (message) => htmlResponse(loginPage({ message }), 400);
+    if (!googleConfigured(env)) return htmlResponse(loginPage({ message: NOT_CONFIGURED }));
+    if (url.searchParams.get('error')) return fail('Login Google dibatalkan atau ditolak. Kamu bisa coba lagi kapan saja.');
+    const code = url.searchParams.get('code');
+    if (!code) return fail('Kode dari Google tidak ada. Coba masuk lagi dari tombol di bawah.');
+    const cookieState = ((request.headers.get('cookie') || '').match(/bk_oauth_state=((?:connect:)?[0-9a-f-]{36})/) || [])[1];
+    if (cookieState && url.searchParams.get('state') !== cookieState) {
+      return fail('Sesi login tidak cocok, mungkin kedaluwarsa. Coba masuk lagi.');
+    }
+
+    const tokenRes = await fetch(GOOGLE_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code,
+        client_id: env.GOOGLE_CLIENT_ID,
+        client_secret: env.GOOGLE_CLIENT_SECRET,
+        redirect_uri: redirectUri(request, url),
+        grant_type: 'authorization_code',
+      }),
+    });
+    const token = await tokenRes.json().catch(() => ({}));
+    if (!token.access_token) return fail('Google menolak kode login ini. Coba masuk lagi.');
+
+    const profileRes = await fetch(GOOGLE_USERINFO_URL, {
+      headers: { authorization: 'Bearer ' + token.access_token },
+    });
+    const profile = await profileRes.json().catch(() => ({}));
+    if (!profile.email) return fail('Profil Google tidak memuat email, jadi akun BeresKonten belum bisa dibuat.');
+
+    if (String(url.searchParams.get('state') || '').startsWith('connect:')) {
+      const me = await currentUser(env, request);
+      const back = (q) => new Response(null, { status: 302, headers: { location: '/dashboard/settings?' + q, 'set-cookie': 'bk_oauth_state=; Path=/auth/google; Max-Age=0; HttpOnly; Secure; SameSite=Lax' } });
+      if (!me) return back('error=' + encodeURIComponent('Sesi utama berakhir sebelum Google tersambung. Masuk lagi lalu ulangi.'));
+      await ensureAuthTables(env);
+      const clash = await env.DB.prepare('SELECT id FROM users WHERE id != ? AND (google_sub = ? OR email = ? OR google_email = ?)')
+        .bind(me.id, profile.sub || '', profile.email, profile.email).first().catch(() => null);
+      if (clash) return back('error=' + encodeURIComponent('Akun Google ini sudah terhubung ke akun BeresKonten lain.'));
+      const nowIso = new Date().toISOString();
+      await env.DB.prepare(`UPDATE users SET google_sub = ?, google_email = ?, google_connected_at = ?,
+          picture = COALESCE(NULLIF(picture, ''), ?),
+          email_verified_at = CASE WHEN email = ? THEN COALESCE(email_verified_at, ?) ELSE email_verified_at END,
+          updated_at = ? WHERE id = ?`)
+        .bind(profile.sub || null, profile.email, nowIso, profile.picture || '', profile.email, nowIso, nowIso, me.id).run();
+      // Sengaja TIDAK membuat sesi baru dan TIDAK menyentuh bk_session.
+      return back('ok=google-connected');
+    }
+    const userId = await upsertGoogleUser(env, profile);
+    const sessionId = await createSession(env, userId);
+    const headers = new Headers({ location: '/dashboard' });
+    headers.append('set-cookie', `bk_session=${sessionId}; Path=/; Max-Age=${SESSION_DAYS * 24 * 60 * 60}; HttpOnly; Secure; SameSite=Lax`);
+    headers.append('set-cookie', 'bk_oauth_state=; Path=/auth/google; Max-Age=0; HttpOnly; Secure; SameSite=Lax');
+    return new Response(null, { status: 302, headers });
+  }
+
+  return null;
+}
+
+// --- Sesi login (cookie bk_session -> sessions -> users) ---
+export function sessionIdFromRequest(request) {
+  return ((request.headers.get('cookie') || '').match(/bk_session=([0-9a-f-]{36})/) || [])[1] || null;
+}
+
+export async function currentUser(env, request) {
+  const sessionId = sessionIdFromRequest(request);
+  if (!sessionId) return null;
+  try {
+    await ensureAuthTables(env);
+    const row = await env.DB.prepare(
+      `SELECT u.id, u.email, u.name, u.picture, u.provider, u.trial_ends_at, u.email_verified_at, u.account_type, u.onboarded_at, u.created_at, u.mode, u.timezone, u.google_email, u.google_connected_at, (u.password_hash IS NOT NULL) AS has_password,
+              s.expires_at AS session_expires_at
+       FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?`
+    ).bind(sessionId).first();
+    if (!row) return null;
+    if (row.session_expires_at && new Date(row.session_expires_at).getTime() <= Date.now()) {
+      await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(sessionId).run().catch(() => {});
+      return null;
+    }
+    const trialMs = row.trial_ends_at ? new Date(row.trial_ends_at).getTime() - Date.now() : 0;
+    return { ...row, session_id: sessionId, trial_days_left: Math.max(0, Math.ceil(trialMs / 86400000)), trial_active: trialMs > 0 };
+  } catch (e) { return null; }
+}
+
+export async function destroySession(env, request) {
+  const sessionId = sessionIdFromRequest(request);
+  if (sessionId) { try { await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(sessionId).run(); } catch (e) {} }
+}
+
+export function userProfileHtml(user) {
+  if (!user) return '';
+  const trial = user.trial_active
+    ? `Pro Trial · sisa <b>${user.trial_days_left} hari</b>`
+    : 'Pro Trial sudah berakhir';
+  const pic = user.picture ? `<img src="${esc(user.picture)}" alt="Foto profil ${esc(user.name || user.email)}" width="40" height="40" style="border-radius:50%;object-fit:cover;flex:none">` : '';
+  return `<div style="display:flex;align-items:center;gap:12px;background:#fff;border:1px solid #e1e6ef;border-radius:16px;padding:12px 16px;margin:0 0 16px;font:14px system-ui;color:#1C2C50">${pic}<div style="min-width:0"><b>${esc(user.name || user.email)}</b><br><span style="color:#47566e">${esc(user.email)}</span><br><span style="color:#bc215b">${trial}</span></div><a href="/auth/logout" style="margin-left:auto;font-weight:650;color:#bc215b;display:inline-flex;align-items:center;min-height:44px;padding:0 8px">Keluar</a></div>`;
+}

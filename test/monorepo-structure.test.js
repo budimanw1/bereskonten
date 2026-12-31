@@ -1,4 +1,4 @@
-// Migrasi monorepo tahap 2-3: modul fisik di apps/packages, path lama shim.
+// Migrasi monorepo tahap 2-4: modul fisik di apps/packages, path lama shim.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
@@ -25,9 +25,21 @@ const physical = [
   'apps/api/src/ideas.js',
   'apps/api/src/links.js',
   'apps/api/src/automations.js',
+  'apps/api/src/connect-links.js',
+  'apps/api/src/profile-prefs.js',
+  'apps/api/src/media-storage.js',
+  'apps/api/src/email-provider.js',
+  'apps/api/src/account-security.js',
+  'apps/api/src/admin.js',
+  'apps/api/src/linkedin.js',
+  'apps/api/src/pinterest.js',
+  'apps/api/src/shopee-affiliate.js',
+  'apps/api/src/google-auth.js',
+  'apps/api/src/email-auth.js',
+  'apps/api/src/qris-payments.js',
 ];
 
-test('modul fisik tahap 2-3 ada di apps/packages dan shim lama menunjuk ke sana', () => {
+test('modul fisik tahap 2-4 ada di apps/packages dan shim lama menunjuk ke sana', () => {
   for (const path of physical) {
     assert.ok(existsSync(new URL(`../${path}`, import.meta.url)), path);
     const name = path.split('/').pop();
