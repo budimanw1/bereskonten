@@ -1,8 +1,10 @@
-// Scoped to sign in, registration and welcome. Verification keeps its compact card.
+import { publicPalette } from './ui-system.js';
+// Only auth and welcome documents include this stylesheet.
 export const accessStyles = `
-body:has(.auth-split,#wiz){
-  --bk-navy:#14213d;--bk-ink:#14213d;--bk-action:#a3164f;--bk-hover:#82113f;
-  --bk-muted:#4a5568;--bk-line:#e2e6ed;--bk-page:#f6f7fa;--bk-field:.5rem;
+${publicPalette}
+html{font-size:100%}
+body{
+  --bk-field:.5rem;
   --bk-pink-btn:var(--bk-action);--bk-pink-btn-hover:var(--bk-hover);
   grid-template-columns:minmax(0,1fr)
 }
@@ -64,7 +66,30 @@ main.card:has(#wiz) .legal{border-top:1px solid var(--bk-line);padding-top:.875r
 #wiz .google{overflow-wrap:anywhere}
 #wiz progress{margin-bottom:.875rem}
 #wiz .step-back:hover{text-decoration-thickness:2px}
-.step-meta{display:flex;align-items:center;gap:1rem;color:var(--bk-muted);font-size:.8125rem;font-weight:600}
+#wiz [data-step]{scroll-margin-top:1rem}
+#wiz h2:focus-visible{outline-offset:4px}
+#wiz label input[type=radio]{grid-row:1/span 2;align-self:center;margin:0}
+#wiz label b,#wiz label span{grid-column:2;min-width:0;overflow-wrap:anywhere}
+#wiz label:has(:checked) b{color:var(--bk-action)}
+#wiz [data-step="2"] .google{margin-top:.75rem}
+#wiz [data-step="3"] .btn.ghost{margin-top:.625rem}
+#wiz :is(.step-back,.google,.btn):focus-visible{outline-offset:3px}
+@media(scripting:none){
+  #wiz [data-step][hidden]{display:block!important}
+  #wiz [data-next],#wiz [data-back],.auth-split .skip{display:none}
+}
+.password-heading{display:flex;align-items:center;justify-content:space-between;gap:.25rem .75rem;flex-wrap:wrap}
+.password-heading .recover{display:inline-flex;align-items:center;min-height:2.75rem;font-size:.8125rem;color:var(--bk-muted);font-weight:500}
+.card:not(.auth-split .card) :is(.field,input:not([type=radio]),.auth-form){min-width:0;max-width:100%}
+.card .banner{overflow-wrap:anywhere}
+.card .switch a,.card .links a{min-height:2.75rem}
+@media(max-width:36rem){
+  body main.card .field{grid-template-columns:minmax(0,1fr)}
+  .card input:not([type=radio]){font-size:1rem}
+  #wiz label{padding:.75rem;gap:.25rem .625rem}
+  #wiz .btn{min-height:3rem}
+}
+@media(forced-colors:active){#wiz label:has(:checked){outline:2px solid Highlight}}
 #wiz progress{flex:1;min-width:0}
 #wiz h2{margin:1.25rem 0 .75rem;font-size:1.125rem;text-wrap:balance}
 #wiz p{font-size:.9375rem;color:var(--bk-muted)}

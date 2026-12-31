@@ -30,7 +30,7 @@ export const calendarClient = String.raw`
   restore(account,'account');
   function filterOptions() {
     for (const option of account.options) {
-      option.hidden = Boolean(option.value && platform.value && option.dataset.platform!==platform.value);
+      option.disabled = option.hidden = Boolean(option.value && platform.value && option.dataset.platform!==platform.value);
       if (option.hidden && option.selected) account.value='';
     }
   }
@@ -52,7 +52,7 @@ export const calendarClient = String.raw`
     if (pos<0) throw Error();
     const json = html.slice(pos+start.length).split('<'+'/script>')[0];
     const result = JSON.parse(json);
-    if (result.month!==month) throw Error();
+    if (result.month!==month || !Array.isArray(result.events)) throw Error();
     cache.set(month,result.events);
     return result.events;
   }
@@ -71,6 +71,11 @@ export const calendarClient = String.raw`
       input.min=new Date(now.getTime()+60000).toISOString().slice(0,16);
       input.value=day+'T09:00';
       if (day===today() && input.value<input.min && input.min.startsWith(day)) input.value=input.min;
+      input.oninput=()=>{
+        $('date-note').hidden=!!input.value && input.value>=input.min;
+        if (input.value) $('compose-title').textContent='Buat post · '+label(input.value.slice(0,10));
+      };
+      $('date-note').hidden=input.value>=input.min;
       form.elements.destination_id.value=account.value;
     }
     show(dialog);
@@ -82,21 +87,7 @@ export const calendarClient = String.raw`
       const r=dialog.getBoundingClientRect();
       if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom) dialog.close();
     });
-    dialog.querySelector('form')?.addEventListener('submit',e=>{
-      const submit=e.currentTarget.querySelector('button');
-      if(submit.disabled) {e.preventDefault();return;}
-      submit.dataset.previous=submit.textContent;
-      submit.disabled=true;
-      submit.textContent='Memproses…';
-    });
   }
-  window.addEventListener('pageshow',()=>{
-    root.querySelectorAll('button[data-previous]').forEach(b=>{
-      b.disabled=false;
-      b.textContent=b.dataset.previous;
-      delete b.dataset.previous;
-    });
-  });
   function dayButton(day,compact) {
     const btn=node('button',compact?String(Number(day.slice(-2))):label(day),'cal-day');
     btn.type='button';
@@ -120,9 +111,11 @@ export const calendarClient = String.raw`
     root.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===view)));
     const short={day:'numeric',month:'short',year:'numeric'};
     $('title').textContent=week?fmt(first,short)+' – '+fmt(end,short):fmt(first,{month:'long',year:'numeric'});
+    $('grid').setAttribute('aria-busy','true');
     $('grid').replaceChildren();
     $('agenda').replaceChildren();
     $('agenda').hidden=true;
+    if (document.activeElement===$('retry')) $('title').focus({preventScroll:true});
     $('retry').hidden=true;
     $('summary').textContent='Memuat kalender…';
     let events;
@@ -131,15 +124,17 @@ export const calendarClient = String.raw`
       events=(await Promise.all(months.map(load))).flat();
     } catch {
       if(ticket!==version) return;
+      $('grid').removeAttribute('aria-busy');
       $('summary').textContent='Kalender gagal dimuat. Periksa koneksi dan sesi kamu.';
       $('retry').hidden=false;
       return;
     }
     if(ticket!==version) return;
+    $('grid').removeAttribute('aria-busy');
     const allowed=new Set([...account.options].filter(o=>!o.hidden && (!account.value||o.value===account.value)).map(o=>o.value));
     const filtered=events.filter(e=>e.date>=first && e.date<=end &&
       ((!account.value&&!platform.value)||e.ids.some(id=>allowed.has(id))));
-    $('summary').textContent=(filtered.length?filtered.length+' post':'Tidak ada post')+' · WIB · Pilih tanggal untuk membuat post.';
+    $('summary').textContent=(filtered.length?filtered.length+' post':platform.value||account.value?'Tidak ada post yang cocok. Atur ulang filter untuk melihat semua akun':'Belum ada post di periode ini')+' · WIB · Pilih tanggal untuk membuat post.';
     const grid=$('grid'), agenda=$('agenda');
     grid.className=week?'cal-week':'cal-month';
     for(const name of ['Sen','Sel','Rab','Kam','Jum','Sab','Min']) grid.append(node('b',name));
@@ -154,6 +149,7 @@ export const calendarClient = String.raw`
       if(rows.length) {
         const group=node('section','','cal-group');
         group.id='agenda-'+day;
+        group.tabIndex=-1;
         group.append(dayButton(day,false));
         const jump=node('a',rows.length+' post','cal-jump');
         jump.href='#'+group.id;

@@ -94,4 +94,22 @@ textarea.bk-input{height:auto;min-height:6rem;resize:vertical}
   #detail>.between{top:-1rem}
   .brand{font-size:1rem;padding:0}
 }
+#sidebar{overflow-y:auto;overscroll-behavior:contain}
+#sidebar nav{min-height:0;overflow-y:auto;scroll-padding-block:.5rem}
+#sidebar :focus-visible{outline:3px solid white;outline-offset:-3px}
+#content :focus-visible,#detail :focus-visible{outline:3px solid var(--color-bk-focus);outline-offset:2px}
+#content .scroll:focus-visible,#detail .scroll:focus-visible{outline-offset:-3px}
+#detail .bk-input{min-width:0;width:100%}
+#detail button.critical:hover{background:#801526;color:white}
+#panel [role=status]:empty{display:none}
+@media(max-width:60rem){
+  #sidebar.open{max-height:90dvh}
+  #sidebar.open nav{max-height:55dvh}
+}
+@media(max-height:32rem){#detail>.between{position:static}}
+@container results (width < 22rem){
+  .bk-table tbody tr td,.bk-table tbody tr td:first-child,.bk-table tbody tr td:has(button){
+    grid-template-columns:minmax(0,1fr);gap:.125rem
+  }
+}
 `;

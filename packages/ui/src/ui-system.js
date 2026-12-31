@@ -31,6 +31,14 @@ button:disabled,fieldset:disabled{cursor:not-allowed}
 }
 `;
 
+// Standalone public views share the same action and surface palette as the app.
+export const publicPalette = `
+:root{
+  --bk-action:#a3164f;--bk-hover:#82113f;--bk-ink:#14213d;--bk-navy:#14213d;
+  --bk-muted:#4a5568;--bk-page:#f6f7fa;--bk-line:#e2e6ed;--bk-radius:8px;--bk-field:6px
+}
+`;
+
 export function escapeUI(value) {
   return String(value ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 }

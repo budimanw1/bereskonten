@@ -5,6 +5,13 @@ export const ideasClient = String.raw`
   const dialog = $('dialog'), form = $('form'), search = $('search'), filter = $('filter');
   const field = key => form.elements.namedItem(key);
   const columns = [...root.querySelectorAll('[data-column]')];
+  if (!columns.length) root.querySelectorAll('[data-task=add]').forEach(button=>button.disabled=true);
+  if (columns.length<2) {
+    root.querySelectorAll('[data-task=move]').forEach(button=>{
+      button.disabled=true;
+      button.title='Tambahkan kolom lain untuk memindahkan ide.';
+    });
+  }
   const actions = {
     add:['Tambah ide','Simpan ide',''],
     edit:['Edit ide','Simpan perubahan',''],
@@ -31,8 +38,11 @@ export const ideasClient = String.raw`
     }
     root.querySelector('.idea-board').classList.toggle('one-column',!!filter.value);
     $('total').textContent=total+' ide';
+    $('reset').hidden=!query && !filter.value;
   }
   search.oninput=filter.onchange=updateBoard;
+  $('reset').onclick=()=>{search.value=filter.value='';updateBoard();search.focus();};
+  window.addEventListener('pageshow',updateBoard);
   let opener;
   const text=field('text');
   function counter() { $('length').textContent=text.value.length+' / 5000 karakter'; }
@@ -46,6 +56,7 @@ export const ideasClient = String.raw`
     field('id').value=item?.dataset.id || '';
     $('title').textContent=title;
     $('save').textContent=submit;
+    $('save').classList.toggle('bk-destructive',task==='delete');
     $('label').textContent=task==='draft'?'Caption draf':'Isi ide';
     text.value=item?.querySelector('.idea-text').textContent || '';
     counter();
@@ -89,17 +100,7 @@ export const ideasClient = String.raw`
         return;
       }
     }
-    form.setAttribute('aria-busy','true');
-    $('save').textContent='Memproses…';
-    $('save').disabled=true;
   };
-  window.addEventListener('pageshow',()=>{
-    if(form.hasAttribute('aria-busy')) {
-      form.removeAttribute('aria-busy');
-      $('save').disabled=false;
-      dialog.close();
-    }
-  });
   // Drag only on pointer devices. All users can also move a card via its button.
   if(matchMedia('(pointer:fine)').matches) {
     let dragged;

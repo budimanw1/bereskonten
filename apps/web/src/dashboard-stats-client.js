@@ -47,7 +47,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let scope = '';
     if (!id) {
       const platforms = Object.entries(data.deliveries_by_platform || {});
-      if (data.posts || data.destinations || platforms.length) {
+      if (Number.isFinite(data.posts) || Number.isFinite(data.destinations) || platforms.length) {
         add('Akun',data.destinations);
         add('Post',data.posts);
         for (const [name, row] of platforms) {
@@ -104,6 +104,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (data.insights_error || data.page_insights_error) output.append(' Sebagian metrik tidak dapat dimuat. Periksa izin akun.');
   }
   button.addEventListener('click', async () => {
+    if (button.disabled) return;
     const key = input.value.trim();
     input.value = '';
     if (!key) {
@@ -112,6 +113,7 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
     input.disabled = button.disabled = true;
+    button.setAttribute('aria-busy','true');
     output.textContent = 'Memuat insights…';
     try {
       const response = await fetch(endpoint(), {
@@ -125,9 +127,11 @@ document.addEventListener('DOMContentLoaded', () => {
         render(await response.json());
       }
     } catch {
-      output.textContent = 'Gagal memuat insights. Coba lagi nanti.';
+      output.textContent = 'Insights belum dimuat. Periksa koneksi, lalu masukkan kembali kunci API untuk mencoba lagi.';
     } finally {
       input.disabled = button.disabled = false;
+      button.removeAttribute('aria-busy');
+      if (panel.open && document.activeElement===document.body) button.focus();
     }
   });
   input.addEventListener('keydown', event => {

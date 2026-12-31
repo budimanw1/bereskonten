@@ -1,3 +1,4 @@
+import { interactionStyles, interactionClient } from './interaction.js';
 import { settingsThemeScript, settingsThemeStyles } from './settings-theme.js';
 import { socialStyles } from './social-accounts-styles.js';
 import { shellTheme } from './shell-theme.generated.js';
@@ -34,7 +35,7 @@ function nav(href, glyph, text, current = false) {
 const enterpriseSections = [
     ['Akun saya', [['settings','user','Profil dan preferensi'],['billing','card','Langganan'],['affiliate','gift','Afiliasi']]],
     ['Workspace', [['accounts','link','Akun sosial'],['workspaces','dash','Daftar workspace'],['members','members','Anggota']]],
-    ['Integrasi', [['mcp','spark','Hubungkan AI'],['api-key','key','Kunci API']]],
+    ['Integrasi', [['mcp','spark','Hubungkan AI'],['api-key','key','Kunci API'],['integrations','link','Webhook dan OAuth']]],
   ];
 const enterprisePages = new Set(enterpriseSections.flatMap(([, items]) => items.map(([key]) => key)));
 
@@ -207,7 +208,7 @@ export function appFrame({ user, total, active = 'overview', counts = {} }) {
   const home = active === 'overview';
   const name = user?.name || user?.email || 'Profil';
   return `<a class="skip" href="#konten">Lewati ke konten utama</a>
-<button id="shade" aria-label="Tutup navigasi" hidden></button>
+<button id="shade" tabindex="-1" aria-label="Tutup navigasi" hidden></button>
 ${sidebar(total, active, user)}
 <main id="konten" tabindex="-1">
   <header>
@@ -303,7 +304,7 @@ export const shellClient = String.raw`
     toggle.setAttribute('aria-expanded', String(open));
     if (modal) {
       $('nav-close').focus();
-      side.querySelector('.settings-nav [aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
+      side.querySelector('.side-menu [aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
     }
     else if (drawer && hadFocus) toggle.focus();
   }
@@ -314,14 +315,14 @@ export const shellClient = String.raw`
     if (!document.body.classList.contains('open')) return;
     if (e.key === 'Escape') { menu(false); toggle.focus(); }
     if (e.key === 'Tab') {
-      const items = [...side.querySelectorAll('a,button')].filter(el => el.getClientRects().length);
+      const items = [...side.querySelectorAll('a[href],button:not(:disabled),select:not(:disabled)')].filter(el => el.getClientRects().length);
       const first = items[0], last = items[items.length - 1];
       if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
       if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
     }
   });
   menu(!mobile.matches && expanded);
-  const current = side.querySelector('.settings-nav [aria-current="page"]');
+  const current = side.querySelector('.side-menu [aria-current="page"]');
   if (current && !mobile.matches) current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 `;
 
@@ -378,11 +379,11 @@ export function shellPage({ title, active, user, body, pageStyles = '', schedule
   return `<!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · BeresKonten</title><link rel="icon" href="/favicon.ico">
-<style>${shellBase}\n${accountStyles}${enterprise ? settingsFrameStyles : ''}${social ? socialStyles : ''}${pageStyles}${dashboardType}${enterprise ? shellTheme : ''}${enterprise && !main ? settingsThemeStyles : ''}</style>
-${enterprise && !main ? `<script data-user="${esc(user?.id || '')}">${settingsThemeScript}</script>` : ''}</head>
+<style>${shellBase}\n${accountStyles}${enterprise ? settingsFrameStyles : ''}${social ? socialStyles : ''}${pageStyles}${dashboardType}${enterprise ? shellTheme : ''}${enterprise ? interactionStyles + settingsThemeStyles : ''}</style>
+${enterprise ? `<script data-user="${esc(user?.id || '')}">${settingsThemeScript}</script>` : ''}</head>
 <body class="account-page${enterprise ? ' settings-frame' : ''}${social ? ' social' : ''}">
 ${enterprise ? `<a class="skip" href="#konten">Lewati ke konten utama</a>
-<button id="shade" aria-label="Tutup navigasi" hidden></button>
+<button id="shade" tabindex="-1" aria-label="Tutup navigasi" hidden></button>
 ${sidebar(scheduled, active, user)}
 <main id="konten" tabindex="-1">
   ${shellTopbar(active, user, title)}
@@ -398,6 +399,7 @@ ${sidebar(scheduled, active, user)}
   const $ = id => document.getElementById(id);
   ${shellClient}
   ${accountClient}
+  ${interactionClient}
   ${social ? `
   for (const link of document.querySelectorAll('[data-account-page]')) {
     const url = new URL(link.href);
@@ -412,20 +414,6 @@ ${sidebar(scheduled, active, user)}
     busy.textContent = text;
     busy.hidden = false;
   }
-  $('view').addEventListener('submit', event => {
-    if (event.defaultPrevented) return;
-    const action = event.target.getAttribute('action') || '';
-    if (event.target.closest('#connect-link-dialog')) {
-      if (linkDialog.querySelector('form[aria-busy=true]')) { event.preventDefault(); return; }
-      event.target.setAttribute('aria-busy','true');
-      const status = $('link-busy');
-      status.textContent = action.endsWith('/revoke') ? 'Mencabut tautan…' : 'Membuat tautan sambung…';
-      status.hidden = false;
-      status.scrollIntoView({block:'nearest'});
-      return;
-    }
-    pending('Memutuskan koneksi…');
-  });
   const dialog = $('connect-dialog');
   const linkDialog = $('connect-link-dialog');
   const linkOpen = $('connect-link-open');
@@ -438,6 +426,7 @@ ${sidebar(scheduled, active, user)}
   const errorBox = $('connect-error');
   let opener = triggers[0];
   let connecting = null;
+  let connectTimer;
   function displayError(message) {
     errorBox.textContent = message;
     errorBox.hidden = !message;
@@ -450,6 +439,7 @@ ${sidebar(scheduled, active, user)}
     $('connect-close').focus({preventScroll:true});
   }
   function resetConnect() {
+    clearTimeout(connectTimer);
     if (connecting) {
       connecting.removeAttribute('aria-busy');
       connecting.querySelector('.connect-progress').textContent = '';
@@ -477,7 +467,7 @@ ${sidebar(scheduled, active, user)}
     });
     linkDialog.addEventListener('keydown', event => {
       if (event.key !== 'Tab') return;
-      const stops = [...linkDialog.querySelectorAll('button,a[href],input:not([type=hidden]),select,textarea')].filter(el => !el.disabled);
+      const stops = [...linkDialog.querySelectorAll('button,a[href],input:not([type=hidden]),select,textarea')].filter(el => !el.disabled && el.getClientRects().length);
       const first = stops[0], last = stops[stops.length-1];
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
@@ -504,6 +494,10 @@ ${sidebar(scheduled, active, user)}
     }
     errorBox.hidden = true;
     connecting = row;
+    connectTimer = setTimeout(()=>{
+      resetConnect();
+      displayError('Belum ada respons. Periksa koneksi dan daftar akun sebelum mencoba lagi.');
+    },20000);
     row.setAttribute('aria-busy','true');
     row.querySelector('.connect-progress').textContent = 'Memuat…';
     dialog.querySelectorAll('a.connect-row[href]').forEach(item => item.setAttribute('aria-disabled','true'));
@@ -512,7 +506,8 @@ ${sidebar(scheduled, active, user)}
   });
   dialog.addEventListener('keydown', event => {
     if (event.key !== 'Tab') return;
-    const stops = [...dialog.querySelectorAll('button,a[href]')];
+    const stops = [...dialog.querySelectorAll('button:not(:disabled),a[href]')].filter(el=>el.getClientRects().length);
+    if (!stops.length) return;
     const first = stops[0], last = stops[stops.length-1];
     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
@@ -524,8 +519,6 @@ ${sidebar(scheduled, active, user)}
   });
   window.addEventListener('pageshow', () => {
     busy.hidden = true;
-    $('link-busy').hidden = true;
-    linkDialog.querySelectorAll('form[aria-busy]').forEach(form => form.removeAttribute('aria-busy'));
     const from = history.state?.bkConnectFrom;
     const params = new URLSearchParams(location.search);
     const oauthError = params.has('error_description') || params.get('error') === 'access_denied';

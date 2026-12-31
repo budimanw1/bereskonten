@@ -9,7 +9,7 @@ export const profileClient = `
   let frame = 0;
   function follow() {
     frame = 0;
-    const bottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+    const bottom = window.scrollY>0 && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
     let active = sections[0];
     for (const section of sections) {
       if (section.getBoundingClientRect().top <= 108 || bottom) active = section;
@@ -40,11 +40,14 @@ export const profileClient = `
   });
   function syncSlots() {
     const rows = Array.from(root.querySelectorAll('.pf-slot'));
-    one('[data-count]').textContent = rows.length+' dari 12 jam';
+    one('[data-count]').textContent = !rows.length ? 'Belum ada jam posting. Tambahkan jam untuk antrean.' :
+      rows.length===12 ? 'Batas 12 jam tercapai. Hapus jam untuk menambah yang baru.' : rows.length+' dari 12 jam';
     one('[data-add]').disabled = rows.length>=12;
     rows.forEach((row,index)=>{
       const input = row.querySelector('[name=posting_time]');
       input.setCustomValidity('');
+      input.setAttribute('aria-label','Jam posting '+(index+1));
+      row.querySelector('[name=posting_label]').setAttribute('aria-label','Label jam posting '+(index+1)+' (opsional)');
       row.querySelector('[data-remove]').setAttribute('aria-label','Hapus jam '+(input.value || 'nomor '+(index+1)));
     });
   }
@@ -54,7 +57,10 @@ export const profileClient = `
     if (!form) return;
     changed(form);
     event.target.setCustomValidity('');
-    if (form.elements.confirm_password) form.elements.confirm_password.setCustomValidity('');
+    if (form.elements.confirm_password) {
+      form.elements.confirm_password.setCustomValidity('');
+      if (event.target===form.elements.new_password) form.elements.confirm_password.dispatchEvent(new Event('change',{bubbles:true}));
+    }
     if (event.target.name==='posting_time') syncSlots();
   });
   root.addEventListener('click',event=>{
@@ -133,7 +139,7 @@ export const profileClient = `
         if (data.has('theme')) syncTheme(data.get('theme'));
         let message = 'Perubahan tersimpan.';
         if (fields.workspace_id) {
-          if (await updateSchedule(response,fields.workspace_id.value)) {
+          if (await updateSchedule(response,fields.workspace_id.value).catch(()=>false)) {
             msg = section.querySelector('[role=status]');
             message = 'Jam posting dan zona waktu tersimpan.';
           } else message = 'Tersimpan. Muat ulang untuk melihat slot terkini.';

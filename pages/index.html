@@ -640,6 +640,23 @@ dialog :is(input,textarea,select){font-size:1rem}
   .demo .demo-actions>*{flex-basis:100%}
   .form-row{grid-template-columns:minmax(0,1fr)}
 }
+#demo-origin{min-height:2.75rem;color:var(--bk-action);font-weight:600;text-decoration:underline;text-underline-offset:.2em}
+#week .empty{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:.25rem;font-size:.8125rem}
+#week:focus-visible{outline-offset:-3px}
+.demo .week-nav button:focus-visible,.demo .empty:focus-visible{outline-color:var(--bk-focus)}
+.demo-foot .samples{flex-wrap:wrap}
+@media(max-width:62rem){
+  #week{scroll-snap-type:x proximity;scroll-padding-inline:.5rem}
+  #week .day{scroll-snap-align:start}
+  .demo .demo-tag span{display:inline;min-width:0;overflow-wrap:anywhere}
+  .demo .demo-tag{flex-wrap:wrap;text-align:start}
+}
+@media(max-width:30rem){
+  .demo .demo-foot{align-items:start;flex-direction:column}
+  .demo .demo-foot>*{max-width:100%}
+  #post-dialog .form-row{display:grid;grid-template-columns:minmax(0,1fr)}
+  #post-dialog :is(input,select,textarea){min-width:0;max-width:100%}
+}
 </style>
 <noscript>
 <style>
@@ -805,7 +822,7 @@ dialog :is(input,textarea,select){font-size:1rem}
 <a class="skip" href="#utama">Lewati navigasi</a>
 <div class="notice">
   <svg class="icon" aria-hidden="true" focusable="false"><use href="#announce"></use></svg>
-  <span>Rencana harga mulai <strong>Rp9.900/bulan</strong><span class="notice-extra"> · Opsi <strong>QRIS</strong> direncanakan</span> <a href="#harga" class="text-link">Lihat harga</a></span>
+  <span>Langganan mulai <strong>Rp9.900/bulan</strong><span class="notice-extra"> · Invoice <strong>QRIS</strong></span> <a href="#harga" class="text-link">Lihat harga</a></span>
 </div>
 <header>
   <nav class="nav-shell container" aria-label="Navigasi utama">
@@ -886,10 +903,11 @@ dialog :is(input,textarea,select){font-size:1rem}
           </div>
         </div>
         <p id="demo-empty" hidden>Belum ada unggahan di tampilan ini. Pilih tanggal kosong untuk membuat contoh.</p>
-        <div id="week" class="week" role="group" aria-label="Jadwal contoh selama satu pekan"></div>
+        <div id="week" class="week" role="region" tabindex="0" aria-describedby="demo-explain" aria-label="Jadwal contoh selama satu pekan"></div>
         <div class="demo-foot" id="demo-explain">
-          <span class="demo-tag"><svg class="icon" aria-hidden="true" focusable="false"><use href="#cursor"></use></svg> <strong>Demo interaktif</strong> <span>Pilih unggahan untuk melihat detail.</span></span>
+          <span class="demo-tag"><svg class="icon" aria-hidden="true" focusable="false"><use href="#cursor"></use></svg> <strong>Demo interaktif</strong> <span>Pilih unggahan untuk melihat detail. Contoh tidak diterbitkan.</span></span>
           <label class="samples" hidden><input id="samples" type="checkbox" checked> Tampilkan contoh bawaan</label>
+          <button id="demo-origin" type="button" hidden>Kembali ke pekan awal</button>
           <span id="post-count" aria-live="polite" aria-atomic="true"></span>
         </div>
         <noscript><p>Aktifkan JavaScript untuk mencoba kalender dan membandingkan harga tahunan.</p></noscript>
@@ -976,7 +994,7 @@ dialog :is(input,textarea,select){font-size:1rem}
           <p class="eyebrow">Untuk developer</p>
           <h3>Atur jadwal lewat API</h3>
           <p>Kirim jadwal dari aplikasi internal lewat REST API. Saat status unggahan berubah, webhook bisa langsung memberi tahu sistemmu.</p>
-          <a class="btn" href="/docs" aria-label="Docs untuk REST API dan webhook"><svg class="icon" aria-hidden="true" focusable="false"><use href="#code"></use></svg> Docs</a>
+          <a class="btn" href="/docs/api" aria-label="Panduan REST API dan webhook"><svg class="icon" aria-hidden="true" focusable="false"><use href="#code"></use></svg> Panduan API</a>
         </div>
         <div class="api-example" aria-label="Ilustrasi data notifikasi webhook">
           <div class="example-top"><span aria-hidden="true"><i></i><i></i><i></i></span>Contoh webhook</div>
@@ -1064,7 +1082,7 @@ dialog :is(input,textarea,select){font-size:1rem}
           <h3>Developer</h3>
           <p>Untuk pengembang yang ingin menjadwalkan konten langsung dari aplikasi buatan sendiri.</p>
           <ul class="checks"><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Buat jadwal melalui REST API.</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Terima pembaruan via webhook.</li></ul>
-          <a class="text-link" href="/docs" aria-label="Docs untuk akun Developer">Docs</a>
+          <a class="text-link" href="/docs/api-reference" aria-label="Referensi API untuk Developer">Referensi API</a>
         </div>
       </article>
     </div>
@@ -1074,12 +1092,12 @@ dialog :is(input,textarea,select){font-size:1rem}
     <div class="container">
       <div class="heading center" data-reveal>
         <p class="eyebrow">Harga peluncuran</p>
-        <h2 id="price-title">Bandingkan paket BeresKonten</h2>
-        <p>Perlu mengelola lebih banyak akun? Pilih paket berbayar tanpa kartu kredit.</p>
+        <h2 id="price-title">Simulasi biaya langganan</h2>
+        <p>Nama paket, kuota, dan estimasi di sini hanya contoh. Masuk ke <a class="text-link" href="/dashboard/billing">Langganan</a> untuk melihat paket dan harga yang berlaku.</p>
       </div>
       <div class="payment" data-reveal>
         <fieldset class="period">
-          <legend class="sr">Periode pembayaran</legend>
+          <legend class="sr">Periode simulasi</legend>
           <label><input class="sr" type="radio" name="periode" value="month" checked><span>Bulanan</span></label>
           <label><input class="sr" type="radio" name="periode" value="year"><span>Tahunan <small>Hemat 2 bulan</small></span></label>
         </fieldset>
@@ -1098,26 +1116,26 @@ dialog :is(input,textarea,select){font-size:1rem}
           <p class="price"><strong>Rp9.900</strong> <span>/bulan</span></p>
           <p class="price-note">Estimasi bulanan</p>
           <ul class="checks"><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> 4 akun media sosial</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> 100 unggahan per bulan</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Semua fitur Gratis</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Versi per platform</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Rekap performa</li></ul>
-          <a class="btn primary" href="/dashboard/billing" aria-label="Lihat langganan untuk paket Kreator">Lihat langganan</a>
+          <a class="btn primary" href="/dashboard/billing" aria-label="Lihat langganan yang tersedia setelah simulasi Kreator">Lihat langganan</a>
         </article>
         <article class="plan" id="paket-bisnis" data-price="19900">
           <h3>Bisnis</h3>
           <p class="price"><strong>Rp19.900</strong> <span>/bulan</span></p>
           <p class="price-note">Estimasi bulanan</p>
           <ul class="checks"><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> 8 akun media sosial</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> 300 unggahan per bulan</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Semua fitur Kreator</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Persetujuan tim</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Kotak masuk komentar</li></ul>
-          <a class="btn secondary" href="/dashboard/billing" aria-label="Lihat langganan untuk paket Bisnis">Lihat langganan</a>
+          <a class="btn secondary" href="/dashboard/billing" aria-label="Lihat langganan yang tersedia setelah simulasi Bisnis">Lihat langganan</a>
         </article>
         <article class="plan" id="paket-developer" data-price="29900">
           <h3>Developer</h3>
           <p class="price"><strong>Rp29.900</strong> <span>/bulan</span></p>
           <p class="price-note">Estimasi bulanan</p>
           <ul class="checks"><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> 12 akun media sosial</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> 500 unggahan per bulan</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Semua fitur Bisnis</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Akses REST API</li><li><svg class="icon" aria-hidden="true" focusable="false"><use href="#check"></use></svg> Notifikasi webhook</li></ul>
-          <a class="btn secondary" href="/dashboard/billing" aria-label="Lihat langganan untuk paket Developer">Lihat langganan</a>
+          <a class="btn secondary" href="/dashboard/billing" aria-label="Lihat langganan yang tersedia setelah simulasi Developer">Lihat langganan</a>
         </article>
       </div>
       <div class="price-bottom center">
-        <strong><svg class="icon" aria-hidden="true" focusable="false"><use href="#qr"></use></svg> Rencana pembayaran QRIS</strong>
-        <p>Harga dan kuota di atas merupakan rencana peluncuran. Pembelian paket belum tersedia di dasbor.</p>
+        <strong><svg class="icon" aria-hidden="true" focusable="false"><use href="#qr"></use></svg> Pembayaran QRIS</strong>
+        <p>Periksa harga, diskon, dan kode unik pada invoice. Bayar sesuai nominal akhir, lalu cek status di Langganan.</p>
       </div>
     </div>
   </section>
@@ -1147,7 +1165,7 @@ dialog :is(input,textarea,select){font-size:1rem}
       </details>
       <details name="tanya">
         <summary>Apakah saya sudah bisa membayar lewat QRIS?<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"></use></svg></summary>
-        <p>Pembayaran melalui QRIS masih direncanakan. Saat ini kamu bisa membandingkan paket dan mencoba BeresKonten tanpa melakukan pembayaran.</p>
+        <p>Buka <a class="text-link" href="/dashboard/billing">Langganan</a> untuk melihat pilihan paket dan ketersediaan QRIS. Jika sudah membayar, cek status invoice sebelum melakukan pembayaran lain.</p>
       </details>
       <details name="tanya">
         <summary>Berapa penghematan jika memilih paket tahunan?<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"></use></svg></summary>
@@ -1155,7 +1173,7 @@ dialog :is(input,textarea,select){font-size:1rem}
       </details>
       <details name="tanya">
         <summary>Di mana saya bisa mempelajari API dan webhook?<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"></use></svg></summary>
-        <p>Buka <a class="text-link" href="/docs">Docs</a> untuk melihat cara mengirim jadwal dari aplikasimu dan menerima perubahan status unggahan. Akses integrasi tersedia di paket Developer.</p>
+        <p>Buka <a class="text-link" href="/docs/api">Panduan API</a> untuk melihat cara mengirim jadwal dari aplikasimu dan menerima perubahan status unggahan. Periksa akses integrasi di dasbor.</p>
       </details>
     </div>
   </section>
@@ -1197,7 +1215,7 @@ dialog :is(input,textarea,select){font-size:1rem}
     </nav>
     <nav aria-label="Bantuan"><h2>Panduan</h2>
       <ul><li><a href="#kalender">Demo kalender</a></li><li><a href="#faq">FAQ</a></li>
-      <li><a href="#developer">API &amp; webhook</a></li><li><a href="/docs">Docs</a></li></ul>
+      <li><a href="#developer">API &amp; webhook</a></li><li><a href="/docs">Panduan</a></li></ul>
     </nav>
     <nav aria-label="Akun"><h2>Akun</h2>
       <ul><li><a href="/login">Masuk</a></li><li><a href="/register">Daftar gratis</a></li><li><a href="/dashboard">Buka dasbor</a></li><li><a href="/terms">Syarat Layanan</a></li><li><a href="/privacy">Kebijakan Privasi</a></li></ul>
@@ -1327,7 +1345,7 @@ dialog :is(input,textarea,select){font-size:1rem}
       create.dataset.day = day;
       create.setAttribute('aria-label','Tambahkan konten contoh untuk ' + dateName);
       create.setAttribute('aria-haspopup','dialog');
-      create.innerHTML = svg('plus');
+      create.innerHTML = svg('plus') + '<span>Tambah</span>';
       events.append(create);
     }
     return container;
@@ -1363,6 +1381,7 @@ dialog :is(input,textarea,select){font-size:1rem}
       remove.className = 'btn secondary';
       remove.textContent = 'Hapus dari simulasi';
       remove.addEventListener('click', () => {
+        if (!window.confirm('Hapus unggahan contoh ini dari simulasi?')) return;
         additions.set(offset,additions.get(offset).filter(post => post.userId !== item.userId));
         dialog.close();
         renderWeek();
@@ -1374,8 +1393,18 @@ dialog :is(input,textarea,select){font-size:1rem}
     form.hidden = true;
     dialog.showModal();
   }
-  $('#back').addEventListener('click', () => {offset--; renderWeek();});
-  $('#forward').addEventListener('click', () => {offset++; renderWeek();});
+  function moveWeek(change) {
+    offset += change;
+    renderWeek();
+    week.scrollLeft = 0;
+    $('#demo-origin').hidden = offset === 0;
+  }
+  $('#back').addEventListener('click', () => moveWeek(-1));
+  $('#forward').addEventListener('click', () => moveWeek(1));
+  $('#demo-origin').addEventListener('click', () => {
+    moveWeek(-offset);
+    $('#forward').focus({preventScroll:true});
+  });
   $('#add').addEventListener('click', () => showForm());
   filter.addEventListener('change',renderWeek);
   $('#samples').addEventListener('change', renderWeek);
@@ -1450,6 +1479,17 @@ dialog :is(input,textarea,select){font-size:1rem}
     });
   });
 
+  // Keep in-page navigation visible after a compact menu closes.
+  menu.addEventListener('click',event=>{
+    const link=event.target.closest('a[href^="#"]');
+    if (!link || !mobile.matches || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const section=document.getElementById(link.hash.slice(1));
+    if (section) {
+      setMenu(false);
+      section.tabIndex=-1;
+      section.focus({preventScroll:true});
+    }
+  });
   // Konten tetap terlihat bila peramban tidak mendukung animasi.
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   if ('IntersectionObserver' in window && !reduced.matches) {

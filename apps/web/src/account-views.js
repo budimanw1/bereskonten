@@ -21,7 +21,7 @@ export { settingsView } from './profile-settings.js';
 export function keyListView(keys) {
   return `<div class="split">
     ${block('gear','Buat API key',`<p>Gunakan nama yang menjelaskan tujuan integrasi. Simpan key setelah dibuat.</p>
-      <form method="post"><label>Nama key<input name="name" value="Muse"></label>
+      <form method="post"><label>Nama kunci<input name="name" value="Muse" autocomplete="off"></label>
       <div class="actions"><button class="primary" type="submit">Buat API key</button></div></form>`)}
     ${block('link','Panduan koneksi',`<p>Gunakan API key untuk menghubungkan aplikasi dengan BeresKonten.</p>
       <div class="options-stack"><a href="/docs/api-reference">Referensi REST API</a><a href="/dashboard/mcp">Hubungkan klien MCP</a><a href="/dashboard/integrations">Integrasi webhook dan OAuth</a></div>`)}
@@ -66,9 +66,9 @@ export function accountsView(data = {}, notice = '', connect = {}) {
     ['linkedin', 'LinkedIn', 'Profil atau Page', 'linkedin'],
     ['pinterest', 'Pinterest', 'Akun bisnis / board', 'pinterest'],
   ];
-  const accounts = (data.data || []).map(displayAccount);
+  const accounts = Array.isArray(data.data) ? data.data.map(displayAccount) : [];
   const s = data.summary || {};
-  const ready = s.active_accounts != null;
+  const ready = Array.isArray(data.data) && s.active_accounts != null;
   const full = ready && s.account_limit != null && Number(s.active_accounts) >= Number(s.account_limit);
   const dateLabel = value => {
     const d = new Date(value);
@@ -76,14 +76,14 @@ export function accountsView(data = {}, notice = '', connect = {}) {
     return d.getUTCDate() + ' ' + 'Jan Feb Mar Apr Mei Jun Jul Agu Sep Okt Nov Des'.split(' ')[d.getUTCMonth()] + ' ' + d.getUTCFullYear();
   };
   const rows = accounts.map(a => {
-    const platformName = platforms.find(p => p[0] === a.platform)?.[1] || a.platform;
+    const platformName = platforms.find(p => p[0] === a.platform)?.[1] || a.platform || 'Platform tidak tersedia';
     const label = a.name || a.username || platformName;
     const initial = esc(Array.from(String(label).trim().replace(/^@/, ''))[0]?.toUpperCase() || '•');
     return `<li class="social-account">
     <span class="social-avatar">${a.picture_url ? `<img src="${esc(a.picture_url)}" alt="" loading="lazy">` : `<span aria-hidden="true">${initial}</span>`}<span class="social-platform" title="${esc(platformName)}">${socialMark(a.platform)}</span></span>
     <span class="social-main"><strong>${esc(label)}</strong>${a.username && a.username !== label ? `<small>${esc(a.username)}</small>` : ''}
       </span><span class="social-network">${esc(platformName)}</span><span class="social-date"><span class="date-prefix">Tersambung </span>${dateLabel(a.connected_since)}</span>
-    <span class="state${a.status === 'active' ? ' active' : ''}">${esc(a.status_label || a.status)}</span>
+    <span class="state${a.status === 'active' ? ' active' : ''}">${esc(a.status_label || a.status || 'Status belum tersedia')}</span>
     <form class="disconnect" method="post" action="/dashboard/accounts/disconnect" data-confirm="Putuskan koneksi ${esc(label)} dari BeresKonten?">
       <input type="hidden" name="id" value="${esc(a.id)}">
       <button type="submit" aria-label="Putuskan ${esc(label)}">Putuskan</button>
@@ -102,6 +102,7 @@ export function accountsView(data = {}, notice = '', connect = {}) {
     <p id="social-busy" role="status" hidden>Memuat…</p>
     <section class="bk-card social-panel"><h2 id="linked" class="bk-heading">Akun terhubung</h2>
     ${!ready ? `<div class="surface empty" role="alert">Daftar akun gagal dimuat. <a href="/dashboard/accounts">Coba lagi</a></div>` :
+      !rows && (page>1 || Number(s.active_accounts)>0) ? `<div class="surface empty" role="status">Tidak ada akun yang cocok pada halaman ini. <a href="/dashboard/accounts">Lihat semua akun</a></div>` :
       !rows ? `<div class="surface empty"><p>Hubungkan akun sosial pertama untuk mulai menjadwalkan konten.</p>${connectButton}</div>` :
       `<div class="social-columns" aria-hidden="true"><span>Akun</span><span>Platform</span><span>Tersambung</span><span>Status</span><span>Aksi</span></div><ul class="social-list" aria-labelledby="linked">${rows}</ul>`}
     ${pagination}</section>
@@ -131,7 +132,6 @@ export function accountsView(data = {}, notice = '', connect = {}) {
         <div class="connect-heading"><h2 id="connect-link-title">Sambungkan lewat tautan</h2>
           <button type="button" class="ico" id="connect-link-close" aria-label="Tutup">${icon('x')}</button>
         </div>
-        <p id="link-busy" role="status" hidden></p>
         ${connectLinkBlock(connect, full)}
       </div>
     </dialog></div>`;
@@ -180,47 +180,51 @@ function connectLinkBlock(connect = {}, full = false) {
 
 export function workspacesView(workspaces = [], notice = '') {
   const rows = workspaces.length ? `<ul class="account-list">${workspaces.map(w =>
-    `<li><strong>${esc(w.name)}</strong><span>${esc(w.colour)} · ${esc(w.timezone)} · ${esc(w.account_count ?? 0)} akun${w.is_default ? ' · Aktif' : ''}</span></li>`).join('')}</ul>`
-    : '<p>Belum ada workspace.</p>';
-  return `${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ''}` +
+    `<li><strong>${esc(w.name)}</strong><span>${esc(w.colour)} · ${esc(w.timezone)} · ${esc(w.account_count ?? '—')} akun${w.is_default ? ' · Aktif' : ''}</span>${w.id?`<a href="/dashboard/members?workspace_id=${encodeURIComponent(w.id)}" aria-label="Lihat anggota ${esc(w.name)}">Lihat anggota</a>`:''}</li>`).join('')}</ul>`
+    : '<p>Belum ada workspace. Isi formulir Workspace baru untuk memulai.</p>';
+  return `${notice ? (notice==='Workspace berhasil dibuat.' ? `<p class="notice" role="status">${esc(notice)}</p>` : `<p role="alert">${esc(notice)}</p>`) : ''}` +
     block('dash','Workspace kamu',`<p>Grup akun untuk posting sebagai satu brand. Tiap workspace punya akun, jadwal, dan anggota sendiri.</p>${rows}<a href="/dashboard/members">Lihat anggota dan peran</a>`) +
     block('plus','Workspace baru',`<form method="post" action="/dashboard/workspaces"><div class="options-stack">
-      <label>Nama workspace<input name="name" required maxlength="80" placeholder="Misalnya, Brand Indonesia"></label>
+      <label>Nama workspace (wajib)<input name="name" required maxlength="80" placeholder="Misalnya, Brand Indonesia"></label>
       ${choices('Warna',radios('colour',['Default','Biru','Hijau','Kuning','Merah','Ungu','Pink','Cyan'].map(v=>[v,v]),'Default'))}
       <label>Zona waktu<select name="timezone"><option>Asia/Jakarta</option><option>Asia/Tokyo</option></select></label>
       <div class="actions"><button class="primary" type="submit">Buat workspace</button></div></div></form>`);
 }
 
 export function membersView(user, data = {}) {
-  const ws = data.workspace || {};
-  const role = data.your_role || 'owner';
+  if (!data.workspace?.id || !data.your_role || !Array.isArray(data.members)) {
+    return block('user','Anggota belum dapat dimuat',`<p role="alert">${esc(data.notice || 'Periksa akses workspace lalu coba lagi.')}</p>
+      <a href="/dashboard/workspaces">Pilih workspace</a>`);
+  }
+  const ws = data.workspace;
+  const role = data.your_role;
   const members = data.members || [];
   const invites = data.pending_invites || [];
   const workspaces = data.workspaces || [];
   const roleLabel = r => ({ owner: 'Owner', admin: 'Admin', member: 'Member' }[r] || r);
   const wsLinks = workspaces.length > 1
     ? `<div class="row wrap">${workspaces.map(w =>
-        `<a href="/dashboard/members?workspace_id=${esc(w.id)}">${esc(w.name)} (${esc(roleLabel(w.role))})</a>`).join('')}</div>` : '';
+        `<a href="/dashboard/members?workspace_id=${esc(w.id)}" ${w.id===ws.id?'aria-current="page"':''}>${esc(w.name)} (${esc(roleLabel(w.role))})</a>`).join('')}</div>` : '';
   const memberRows = members.length ? `<ul class="account-list">${members.map(m =>
     `<li><strong>${esc(m.name || m.email)}</strong><span>${esc(m.email)} · ${esc(roleLabel(m.role))}${m.user_id === user?.id ? ' · Kamu' : ''}</span>${
       role === 'owner' && m.role !== 'owner'
-        ? `<form method="post" action="/dashboard/members/remove"><input type="hidden" name="workspace_id" value="${esc(ws.id)}"><input type="hidden" name="member_id" value="${esc(m.id)}"><button type="submit">Keluarkan</button></form>` : ''}</li>`).join('')}</ul>`
+        ? `<form method="post" action="/dashboard/members/remove" data-confirm="Keluarkan ${esc(m.name || m.email)} dari workspace ${esc(ws.name)}?"><input type="hidden" name="workspace_id" value="${esc(ws.id)}"><input type="hidden" name="member_id" value="${esc(m.id)}"><button type="submit" aria-label="Keluarkan ${esc(m.name || m.email)}">Keluarkan</button></form>` : ''}</li>`).join('')}</ul>`
     : '<p>Belum ada anggota.</p>';
   const inviteRows = invites.length ? `<ul class="account-list">${invites.map(i =>
     `<li><strong>${esc(i.email)}</strong><span>${esc(roleLabel(i.role))} · berlaku sampai ${esc(String(i.expires_at).slice(0, 10))}</span>${
       role === 'owner'
-        ? `<form method="post" action="/dashboard/members/revoke"><input type="hidden" name="workspace_id" value="${esc(ws.id)}"><input type="hidden" name="invite_id" value="${esc(i.id)}"><button type="submit">Cabut undangan</button></form>` : ''}</li>`).join('')}</ul>` : '';
+        ? `<form method="post" action="/dashboard/members/revoke" data-confirm="Cabut undangan untuk ${esc(i.email)}? Tautan ini tidak bisa dipakai lagi."><input type="hidden" name="workspace_id" value="${esc(ws.id)}"><input type="hidden" name="invite_id" value="${esc(i.id)}"><button type="submit" aria-label="Cabut undangan untuk ${esc(i.email)}">Cabut undangan</button></form>` : ''}</li>`).join('')}</ul>` : '';
   const inviteBlock = role === 'owner'
-    ? block('mail','Undang anggota',`${data.notice ? `<p class="notice" role="status">${esc(data.notice)}</p>` : ''}
+    ? block('mail','Undang anggota',`${data.notice && data.invite_link ? `<p class="notice" role="status">${esc(data.notice)}</p>` : ''}
       ${data.invite_link ? `<div class="lineup align-end"><label>Tautan undangan<input id="invite-link" value="${esc(data.invite_link)}" readonly></label>${copy('invite-link','Salin tautan')}</div>${feedback('invite-link')}` : ''}
       <form method="post" action="/dashboard/members/invite"><input type="hidden" name="workspace_id" value="${esc(ws.id)}">
       <fieldset><legend>Undangan berlaku selama 7 hari</legend><div class="options-stack">
-      <label>Email<input type="email" name="email" required placeholder="nama@contoh.id"></label>
+      <label>Email (wajib)<input type="email" autocomplete="email" name="email" required placeholder="nama@contoh.id"></label>
       ${choices('Peran',radios('role',[['admin','Admin'],['member','Member']],'member'))}
       <div class="actions"><button class="primary" type="submit">Buat undangan</button></div></div></fieldset></form>
       ${inviteRows ? `<h3>Undangan menunggu</h3>${inviteRows}` : ''}`)
     : block('mail','Undang anggota',note('Hanya pemilik workspace yang bisa mengundang anggota.'));
-  return block('user',`Anggota workspace${ws.name ? ' · ' + esc(ws.name) : ''}`,`${wsLinks}${memberRows}
+  return block('user',`Anggota workspace${ws.name ? ' · ' + esc(ws.name) : ''}`,`${data.notice && !data.invite_link ? `<p role="alert">${esc(data.notice)}</p>` : ''}${wsLinks}${memberRows}
     <div class="sets">${entry('Owner','Pemilik workspace. Mengundang, mencabut undangan, dan mengeluarkan anggota.')}
     ${entry('Admin','Anggota dengan peran admin.')}
     ${entry('Member','Anggota biasa.')}</div>`)

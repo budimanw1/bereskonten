@@ -211,6 +211,8 @@ export const composeClient = String.raw`
     const token = viaApi ? key.value.trim() : '';
     key.value = '';
     busy = true;
+    send.setAttribute('aria-busy',String(action!=='draft'));
+    draft.setAttribute('aria-busy',String(action==='draft'));
     send.disabled = draft.disabled = true;
     get('progress').textContent = action==='draft'?'Menyimpan draf…':'Mengirim permintaan…';
     const controls = Array.from(editor.querySelectorAll('input, textarea, select, button:not(#cp-send):not(#cp-draft)')).filter(el=>!el.disabled);
@@ -272,6 +274,8 @@ export const composeClient = String.raw`
     } finally {
       controls.forEach(el=>el.disabled=false);
       if (!get('error').hidden) editor.querySelector('[aria-invalid]')?.focus();
+      send.removeAttribute('aria-busy');
+      draft.removeAttribute('aria-busy');
       busy = false;
       send.disabled = draft.disabled = false;
       get('progress').textContent = '';
@@ -283,6 +287,7 @@ export const composeClient = String.raw`
     get('none').hidden = targets.some(box=>!box.parentElement.hidden);
   }
   get('find')?.addEventListener('input',filter);
+  get('clear').onclick=()=>{get('find').value='';filter();get('find').focus();};
   targets.forEach(box=>box.addEventListener('change',sync));
   version.addEventListener('change',()=>edit(version.value));
   look.addEventListener('change',preview);

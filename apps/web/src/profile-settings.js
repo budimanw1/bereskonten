@@ -70,7 +70,7 @@ function schedule(v) {
     <div class="pf-list">${rows.map(slot).join('')}</div>
     <template>${slot()}</template>
     <div class="pf-row"><button type="button" class="bk-button" data-add>${icon('plus')}Tambah jam</button>
-      <span data-count>${rows.length} dari 12 jam</span></div>
+      <span role="status" data-count>${rows.length} dari 12 jam</span></div>
     <p>Setiap jam harus berbeda. Penambahan dan penghapusan berlaku setelah disimpan.</p>`,'Simpan jam posting');
 }
 

@@ -77,7 +77,9 @@ async function openUser(id,trigger) {
   show('Detail pengguna',help('Memuat data pengguna…'));
   try {
     const {data}=await api('users/'+encodeURIComponent(id));
-    if (dialog.open && seq===detailSeq && data.user.id===id) detailView(data);
+    if (!dialog.open || seq!==detailSeq) return;
+    if (data?.user?.id!==id) throw new Error();
+    detailView(data);
   } catch(err) {
     if (seq!==detailSeq || !dialog.open) return;
     show('Detail pengguna',help(err instanceof AdminError?err.message:'Detail tidak dapat dimuat.'),
@@ -102,6 +104,10 @@ function actionForm(data,kind) {
   const duration=Object.assign(input('duration_days'),{type:'number',min:'1',max:'3650',step:'1'});
   const term=field('Masa berlaku (hari)',duration);
   const note=help('');
+  note.id='admin-action-hint';
+  note.setAttribute('role','status');
+  duration.setAttribute('aria-describedby',note.id);
+  plan.setAttribute('aria-describedby',note.id);
   if (kind==='extend-trial') {
     form.append(field('Tambahan hari (1–365)',days));
     note.textContent='Dihitung dari akhir trial aktif atau hari ini jika trial selesai. Paket berbayar tetap diprioritaskan.';
@@ -163,6 +169,7 @@ async function commit(user,kind,body) {
   if (saving) return;
   saving=true;
   $('close').disabled=true;
+  panel.setAttribute('aria-busy','true');
   show('Menyimpan perubahan',help('Menunggu konfirmasi server…'));
   try {
     const {data}=await api('users/'+encodeURIComponent(user.id)+'/'+kind,body,kind==='plan'?'PATCH':'POST');
@@ -182,6 +189,7 @@ async function commit(user,kind,body) {
       button('Lihat audit pengguna',()=>historyFor(user)));
   } finally {
     saving=false;
+    panel.removeAttribute('aria-busy');
     $('close').disabled=false;
   }
 }

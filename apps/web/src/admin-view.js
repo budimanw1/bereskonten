@@ -1,3 +1,4 @@
+import { interactionStyles, interactionClient } from '../../../packages/ui/src/interaction.js';
 import { shellTheme } from '../../../packages/ui/src/shell-theme.generated.js';
 import { icon } from '../../../packages/ui/src/dashboard-icons.js';
 import { QRIS_PLAN_PRICES_IDR, QRIS_PERIOD_DISCOUNTS } from '../../api/src/qris-payments.js';
@@ -18,7 +19,7 @@ export function adminView() {
     <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin">
     <title>Super admin · BeresKonten</title><link rel="icon" href="/favicon.ico">
-    <style>${shellTheme}${adminStyles}</style></head>
+    <style>${shellTheme}${adminStyles}${interactionStyles}</style></head>
     <body class="bk-ui">
     <a href="#content" class="skip">Lewati navigasi</a>
     <aside class="bk-sidebar" id="sidebar">
@@ -35,7 +36,7 @@ export function adminView() {
         <button id="reload" class="bk-button">Muat ulang</button></div>
       <noscript>Aktifkan JavaScript untuk memuat data admin.</noscript>
       <p role="status" id="notice"></p>
-      <div id="filters"></div><div id="output" class="stack" tabindex="-1"></div>
+      <div id="filters"></div><div id="output" class="stack" role="region" aria-labelledby="title" tabindex="-1"></div>
     </main>
     <template id="prices">
       <section class="bk-card stack"><h2 class="bk-heading">Harga dan batas akun</h2>
@@ -54,6 +55,7 @@ export function adminView() {
     </dialog>
     <script>(()=>{${adminClient}
     ${adminUserClient}
+    ${interactionClient}
     navigate();
     })();</script></body></html>`;
 }

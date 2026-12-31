@@ -1,11 +1,11 @@
 import { escapeUI as esc } from '../../../packages/ui/src/ui-system.js';
 import { icon, platformIcon } from '../../../packages/ui/src/dashboard-icons.js';
 
-const number = n => Number(n || 0).toLocaleString('id-ID');
+const number = n => n == null || n === '' || !Number.isFinite(Number(n)) ? '—' : Number(n).toLocaleString('id-ID');
 const link = (href, label) => `<a class="ov-link" href="${href}">${label}${icon('right')}</a>`;
 const button = (href, label, primary = false) =>
   `<a class="bk-button${primary ? ' bk-button--primary' : ''}" href="${href}">${label}</a>`;
-const panel = (title, action, body) => `<section class="bk-card ov-panel">
+const panel = (title, action, body, id = '') => `<section class="bk-card ov-panel"${id ? ` id="${id}" tabindex="-1" aria-label="${esc(title)}"` : ''}>
   <div class="ov-head"><h2 class="bk-heading">${title}</h2>${action}</div>${body}</section>`;
 const note = message => `<p class="bk-help">${message}</p>`;
 const platform = key => ({instagram:'Instagram',facebook:'Facebook',youtube:'YouTube',threads:'Threads',
@@ -44,13 +44,17 @@ function schedule(posts, counts, time) {
     <time datetime="${esc(p.scheduled_at)}">${esc(time(p.scheduled_at))} WIB</time>
     <p class="ov-copy">${esc(p.text || 'Post tanpa caption')}</p></div></li>`).join('');
   const limited = counts.total > posts.length;
+  // Both legacy onboarding choices land here. Keep both destinations in this panel.
   return panel('Jadwal tayang',link('/dashboard/calendar','Buka kalender'),
     (limited ? note('Jadwal dari '+number(posts.length)+' post terbaru. Buka kalender untuk jadwal lengkap.') : '') +
     (rows ? `<ol>${rows}</ol>` : note(counts.scheduled ? 'Lihat jadwal lainnya di kalender.' : 'Belum ada post terjadwal.')) +
-    `<div class="bk-row">${button('/dashboard/compose','Buat post',true)}${button('/dashboard/queue','Lihat antrean')}</div>`);
+    `<div class="bk-row">${button('/dashboard/compose','Buat post',true)}${button('/dashboard/queue','Lihat antrean')}</div>`, 'buat-post');
 }
 
 function activityChart(activity) {
+  if (activity.some(item=>item.count==null || !Number.isFinite(Number(item.count)))) {
+    return panel('Aktivitas 30 hari',link('/dashboard/stats','Statistik'),note('Sebagian data aktivitas belum tersedia. Periksa Statistik.'));
+  }
   const total = activity.reduce((sum,item)=>sum+Number(item.count),0);
   const peak = Math.max(1,...activity.map(item=>Number(item.count)));
   const bars = activity.map(({day,count})=>`<span title="${esc(day)} · ${number(count)} post">
@@ -58,10 +62,11 @@ function activityChart(activity) {
   const dayLabel = day => new Date(day+'T00:00:00Z').toLocaleDateString('id-ID',{day:'numeric',month:'short',timeZone:'UTC'});
   return panel('Aktivitas 30 hari',link('/dashboard/stats','Statistik'),
     total ? `<p><b>${number(total)} post</b> dibuat</p>
-      <div role="img" aria-label="Jumlah post dibuat per hari, tertinggi ${number(peak)} post. Rincian tersedia di Statistik.">
+      <div role="img" aria-label="Jumlah post dibuat per hari, tertinggi ${number(peak)} post. Buka rincian harian di bawah grafik.">
         <div class="ov-bars">${bars}</div>
         <div class="ov-range"><span>${dayLabel(activity[0].day)}</span><span>${dayLabel(activity[activity.length-1].day)}</span></div>
-      </div>` : note('Belum ada post yang dibuat dalam 30 hari terakhir.'));
+      </div>
+      <details><summary>Rincian harian</summary><ul tabindex="0" aria-label="Jumlah post per hari">${activity.map(row=>`<li><time datetime="${esc(row.day)}">${esc(dayLabel(row.day))}</time><span>${number(row.count)} post</span></li>`).join('')}</ul></details>` : note('Belum ada post yang dibuat dalam 30 hari terakhir.'));
 }
 
 function tools(counts) {
@@ -71,7 +76,7 @@ function tools(counts) {
     ${link('/docs/mcp','Panduan MCP')}${link('/docs/api/webhook','Panduan webhook')}</div>`);
 }
 
-export function overview({user,counts,destinations=[],posts=[],activity=[]}, statuses, time) {
+export function overview({user,counts={},destinations=[],posts=[],activity=[]}, statuses, time) {
   const dev = user?.mode === 'developer';
   const recent = posts.slice(0,5).map(p=>`<li><div><p class="ov-copy">${esc(p.text || 'Post tanpa caption')}</p>
     ${note('Dibuat '+esc(time(p.created_at))+' WIB')}</div>

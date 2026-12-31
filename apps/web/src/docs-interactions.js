@@ -1,5 +1,4 @@
 export const docsStyles = `
-:root{--bk-action:#a3164f;--bk-ink:#14213d;--bk-navy:#14213d;--bk-muted:#4a5568;--bk-page:#f6f7fa;--bk-line:#e2e6ed;--bk-radius:8px;--bk-field:6px}
 .reading{width:min(72rem,100% - 2rem)}
 .reading main{overflow-wrap:anywhere}
 .reading h1,.reading h2{letter-spacing:-.018em}
@@ -29,8 +28,15 @@ pre code{padding:0}
 #tools dl>div:target{background:var(--bk-tint)}
 #tools dt{font-weight:600}
 #tools dd{margin:.25rem 0 0;font-size:.9375rem}
-#finder{overflow:hidden}
-#finder[open]{display:grid;grid-template-rows:auto auto auto minmax(0,1fr);max-height:85dvh}
+#finder{overflow:auto;overscroll-behavior:contain}
+#finder .search-meta{display:flex;align-items:center;flex-wrap:wrap;gap:.25rem;justify-content:space-between}
+#finder .results{min-height:min(8rem,32dvh)}
+#finder input{min-width:0}
+#finder button{font-size:.875rem}
+#tools dl{overflow-wrap:anywhere}
+.doc-list{scroll-padding-top:4.75rem}
+.doc-list a:focus-visible{outline-offset:-2px}
+#finder[open]{display:grid;grid-template-rows:auto auto auto minmax(min(8rem,32dvh),1fr);max-height:85dvh}
 #finder .results{overflow:auto;scroll-padding:.5rem;overflow-wrap:anywhere;padding:.375rem}
 #finder .results a:focus-visible{outline-offset:-3px}
 html:has(#finder[open]){overflow:hidden}
@@ -63,6 +69,7 @@ const index = results.map(link=>({
 }));
 function search(){
   const parts = words(term.value);
+  document.getElementById('clear-search').hidden=!term.value;
   let total = 0;
   const order = [];
   for (const item of index) {
@@ -86,6 +93,12 @@ function openSearch(){
 }
 searchButton.onclick=openSearch;
 term.oninput=search;
+document.getElementById('clear-search').onclick=()=>{term.value='';search();term.focus();};
+dialog.addEventListener('click',event=>{
+  if(event.target!==dialog) return;
+  const r=dialog.getBoundingClientRect();
+  if(event.clientX<r.left || event.clientX>r.right || event.clientY<r.top || event.clientY>r.bottom) dialog.close();
+});
 term.onkeydown=e=>{
   if ((e.key==='Enter'||e.key==='ArrowDown')&&!e.isComposing) {
     e.preventDefault();
@@ -103,7 +116,7 @@ dialog.addEventListener('keydown',event=>{
 });
 dialog.addEventListener('click',e=>{
   const link=e.target.closest('a');
-  if (!link) return;
+  if (!link || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
   dialog.close();
   if (tools && link.hash.startsWith('#tool-')) {
     e.preventDefault();
@@ -122,6 +135,7 @@ document.addEventListener('keydown',event=>{
   }
 });
 function filterTools(){
+  document.getElementById('clear-tools').hidden=!tools.value;
   const parts=words(tools.value);
   let count=0;
   document.querySelectorAll('#tools dl > div').forEach(row=>{
@@ -131,9 +145,15 @@ function filterTools(){
   });
   document.getElementById('tool-count').textContent=count?count+' tool ditampilkan':'Tidak ada tool yang cocok.';
 }
-if(tools) tools.oninput=filterTools;
+if(tools) {
+  tools.oninput=filterTools;
+  document.getElementById('clear-tools').onclick=()=>{tools.value='';filterTools();tools.focus();};
+  filterTools();
+}
 document.querySelectorAll('[data-copy]').forEach(button=>{
   button.onclick=async()=>{
+    if (button.hasAttribute('aria-busy')) return;
+    button.setAttribute('aria-busy','true');
     const box=button.closest('.sample');
     const source=box.querySelector('code');
     const status=box.querySelector('[role=status]');
@@ -147,7 +167,7 @@ document.querySelectorAll('[data-copy]').forEach(button=>{
       selection.removeAllRanges();
       selection.addRange(range);
       status.textContent='Teks dipilih. Gunakan perintah Salin di perangkatmu.';
-    }
+    } finally { button.removeAttribute('aria-busy'); }
   };
 });
 function reveal(){
