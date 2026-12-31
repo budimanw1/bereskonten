@@ -31,7 +31,7 @@ import { handleAccountSecurity } from './account-security.js';
 import { handleQrisListenerWebhook, handleQrisBillingRequest, isQrisBillingPath, qrisListenerConfigured } from './qris-payments.js';
 import { withObservability, observabilityReadiness, errorSummary, pruneErrorLogs, maybeSendErrorAlert, normalizeRoute, redactString } from './observability.js';
 import { handleBillingVoucherRequest, isBillingVoucherPath, createVoucher, listVouchers, deactivateVoucher, expireBillingInvoices } from './billing-vouchers.js';
-import { handleAdmin, handleAdminRead, requireSuperAdmin } from './admin.js';
+import { handleAdmin, handleAdminRequest, requireSuperAdmin, ensureAdminSchema, isUserDisabled, postOwnerDisabled } from './admin.js';
 import { getProfile, updateProfile, listPostingTimes, replacePostingTimes, addPostingTime, deletePostingTime, updateWorkspaceTimezone, nextQueueSlot, changePassword } from './profile-prefs.js';
 import { linkedinConfigured, linkedinScopes, linkedinAuthUrl, linkedinExchangeCode, linkedinProfile, linkedinToken, syncLinkedinDestinations, linkedinPost, linkedinPosts, linkedinInsights } from './linkedin.js';
 import { buildPinterestAffiliatePin, ensurePinterestPostColumns, validateHttpsUrl, validateShopeeAffiliateUrl, addAffiliateDisclosure, assertNoFalseClaims } from './pinterest-affiliate.js';
@@ -51,7 +51,7 @@ const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'fac
 const MAX_RETRIES = 3;
 const RETRY_DELAYS_MS = [30_000, 120_000, 600_000];
 const ENDPOINTS = [
-  'GET /health', 'GET /health/ready', 'GET /v1/api-keys', 'POST /v1/api-keys', 'DELETE /v1/api-keys/{id}', 'GET /v1/errors', 'GET /v1/errors/summary', 'GET /v1/admin/summary', 'GET /v1/admin/users', 'GET /v1/admin/users/{id}', 'GET /v1/media', 'POST /v1/media', 'GET /v1/media/{id}', 'DELETE /v1/media/{id}', 'POST /v1/media/from-url', 'GET /v1/openapi.json', 'GET /v1/me', 'GET /v1/accounts',
+  'GET /health', 'GET /health/ready', 'GET /v1/api-keys', 'POST /v1/api-keys', 'DELETE /v1/api-keys/{id}', 'GET /v1/errors', 'GET /v1/errors/summary', 'GET /v1/admin/summary', 'GET /v1/admin/users', 'GET /v1/admin/users/{id}', 'POST /v1/admin/users/{id}/extend-trial', 'PATCH /v1/admin/users/{id}/plan', 'POST /v1/admin/users/{id}/disable', 'POST /v1/admin/users/{id}/enable', 'PATCH /v1/admin/users/{id}/status', 'GET /v1/admin/audit-logs', 'GET /v1/media', 'POST /v1/media', 'GET /v1/media/{id}', 'DELETE /v1/media/{id}', 'POST /v1/media/from-url', 'GET /v1/openapi.json', 'GET /v1/me', 'GET /v1/accounts',
   'GET /v1/destinations', 'POST /v1/destinations', 'GET /v1/destinations/{id}', 'DELETE /v1/destinations/{id}', 'POST /v1/destinations/{id}/test',
   'GET /v1/posts', 'POST /v1/posts', 'GET /v1/posts/{id}', 'PATCH /v1/posts/{id}', 'DELETE /v1/posts/{id}',
   'POST /v1/posts/{id}/schedule', 'POST /v1/posts/{id}/publish-now', 'POST /v1/posts/{id}/cancel',
@@ -595,6 +595,9 @@ async function attemptDelivery(env, delivery) {
   const post = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(delivery.post_id).first();
   const destination = await env.DB.prepare('SELECT * FROM destinations WHERE id = ?').bind(delivery.destination_id).first();
   if (!post || !destination) return;
+  // Akun nonaktif: post terjadwal ditahan (status delivery tidak diubah),
+  // bukan diterbitkan dan bukan digagalkan. Aktif lagi = cron meneruskan.
+  if (await postOwnerDisabled(env, post).catch(() => false)) return;
   const update = (fields) => {
     const keys = Object.keys(fields);
     return env.DB.prepare(`UPDATE deliveries SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`)
@@ -628,8 +631,19 @@ async function attemptDelivery(env, delivery) {
 
 async function runDueDeliveries(env) {
   const ts = now();
+  await ensureAdminSchema(env).catch(() => {});
+  await ensurePostSchema(env).catch(() => {});
+  // Delivery milik akun nonaktif dilewati cron (ditahan), termasuk post
+  // lama tanpa user_id yang pemilik workspace-nya nonaktif.
   const { results } = await env.DB.prepare(
-    `SELECT * FROM deliveries WHERE (status = 'scheduled' AND scheduled_at <= ?) OR (status = 'retry_wait' AND next_attempt_at <= ?) LIMIT 50`,
+    `SELECT d.* FROM deliveries d
+     JOIN posts p ON p.id = d.post_id
+     LEFT JOIN users u ON u.id = COALESCE(NULLIF(p.user_id, ''),
+       (SELECT w.user_id FROM workspaces w WHERE w.id = p.workspace_id))
+     WHERE ((d.status = 'scheduled' AND d.scheduled_at <= ?)
+        OR (d.status = 'retry_wait' AND d.next_attempt_at <= ?))
+       AND COALESCE(u.status, 'active') != 'disabled'
+     LIMIT 50`,
   ).bind(ts, ts).all();
   for (const delivery of results) await attemptDelivery(env, delivery);
   return results.length;
@@ -1842,14 +1856,26 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       if (path === '/v1/admin' || path.startsWith('/v1/admin/')) {
         const limited = await enforceRateLimit(env, request, { limit: 60, route: method + ' /v1/admin/*' }).catch(() => null);
         if (limited) return limited;
+        let adminBody = {};
+        if (['POST', 'PATCH', 'PUT'].includes(method)) {
+          const raw = await request.text().catch(() => '');
+          if (raw.trim()) {
+            try { adminBody = JSON.parse(raw); }
+            catch { return fail(400, 'invalid_json', 'Body wajib JSON yang valid'); }
+            if (!adminBody || typeof adminBody !== 'object' || Array.isArray(adminBody)) {
+              return fail(400, 'invalid_json', 'Body wajib objek JSON');
+            }
+          }
+        }
         const dispatchAdmin = async (user, authMethod) => {
           const gate = await requireSuperAdmin(env, request, {
             user, authMethod,
             csrfGuard: () => csrfGuard(env, request, url),
           });
           if (!gate.ok) return gate.response;
-          return handleAdminRead(env, {
-            user, authMethod, method, path,
+          return handleAdminRequest(env, {
+            user, authMethod, method, path, body: adminBody,
+            csrfGuard: () => csrfGuard(env, request, url),
             query: Object.fromEntries(url.searchParams),
           });
         };
@@ -1867,6 +1893,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         const authz = checkApiKeyRecord(found, 'admin');
         if (!authz.ok) return fail(authz.status || 403, authz.code || 'api_key_forbidden', authz.message || 'API key tidak diizinkan');
         if (!found.user_id) return fail(403, 'super_admin_required', 'Khusus super admin BeresKonten');
+        if (await isUserDisabled(env, found.user_id)) return fail(403, 'account_disabled', 'Akun ini dinonaktifkan oleh admin BeresKonten');
         await touchApiKeyLastUsed(env, found.id, { lastUsedAt: found.last_used_at }).catch(() => {});
         const keyOwner = await env.DB.prepare('SELECT id, email FROM users WHERE id = ?').bind(found.user_id).first().catch(() => null);
         return dispatchAdmin(keyOwner || { id: found.user_id }, 'api_key');
@@ -1887,6 +1914,9 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           const requiredScope = path === '/v1/errors' || path === '/v1/errors/summary' || (path === '/v1/billing/vouchers' || path.startsWith('/v1/billing/vouchers/')) && path !== '/v1/billing/vouchers/validate' ? 'admin' : (method === 'GET' || method === 'HEAD' ? 'read' : 'write');
           const authz = checkApiKeyRecord(found, requiredScope);
           if (!authz.ok) return fail(authz.status || 403, authz.code || 'api_key_forbidden', authz.message || 'API key tidak diizinkan');
+          if (found.user_id && await isUserDisabled(env, found.user_id)) {
+            return fail(403, 'account_disabled', 'Akun ini dinonaktifkan oleh admin BeresKonten');
+          }
           apiUserId = found.user_id || null;
           await touchApiKeyLastUsed(env, found.id, { lastUsedAt: found.last_used_at }).catch(() => {});
           const limited = await enforceRateLimit(env, request, { limit: 120, route: method + ' /v1/*', apiKeyId: found.id }).catch(() => null);

@@ -2,6 +2,13 @@
 
 ## 31 Desember 2026
 
+- Aksi super admin tahap 4: perpanjang trial, ubah paket, dan
+  nonaktifkan/aktifkan akun dengan alasan wajib, larangan
+  menonaktifkan diri sendiri, audit pelaku/target/sebelum/sesudah/
+  alasan/waktu yang immutable lewat API plus daftar audit hanya-baca.
+  Akun nonaktif sesinya dicabut, login dan API key ditolak, post
+  terjadwal ditahan cron sampai diaktifkan lagi.
+
 - Endpoint baca super admin tahap 3: ringkasan menambah
   `trial_ending_7d`, `GET /v1/admin/users` dengan pagination server,
   pencarian nama/email, filter paket efektif/status, dan sorting allowlist

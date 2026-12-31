@@ -153,13 +153,13 @@ retensi, dan dievaluasi berkala untuk alert ambang. Webhook alert opsional
 memakai secret `ERROR_ALERT_WEBHOOK_URL`; tanpa webhook, alert tetap masuk
 Workers Logs. Readiness hanya menampilkan boolean dan konfigurasi aman.
 
-## Endpoint baca super admin
+## Endpoint super admin
 
 Semua `/v1/admin/*` melewati middleware `requireSuperAdmin`: tanpa login
 401, bukan super admin 403 `super_admin_required`, rate limit 60/menit,
 dan aksi sesi POST/PATCH/PUT/DELETE wajib CSRF. Super admin hanya
 `users.is_admin = 1` di database, ditetapkan lewat migrasi/database, tidak
-lewat API, env, atau data klien. Endpoint baca menerima sesi super admin
+lewat API, env, atau data klien. Endpoint menerima sesi super admin
 atau API key scope `admin` milik super admin. Role workspace dan tipe akun
 publik tidak memberi akses. Hash kata sandi, token OAuth, dan API key tidak
 pernah dikirim; alasan gagal delivery disanitasi dari token.
@@ -204,4 +204,34 @@ serta index audit per target dan pelaku. Migrasi idempoten di
 `worker/migrations/2026-12-31-admin-stage2-database.sql` dan
 `.rollback.sql`; rollback membuang kolom tahap 2 beserta isinya dan
 harus bersama rollback kode, kalau tidak migrasi terpasang lagi
-otomatis. Penegakan akun nonaktif menyusul tahap aksi.
+otomatis.
+
+Aksi super admin tahap 4, semua wajib `reason` 3-500 karakter dan
+ditulis atomik bersama baris auditnya (`admin_audit_logs`: pelaku,
+target, nilai sebelum/sesudah, alasan, waktu, metode auth):
+
+- `POST /v1/admin/users/{id}/extend-trial` dengan `days` 1-365;
+  perpanjangan dihitung dari akhir trial yang masih berjalan, atau
+  dari sekarang bila trial sudah habis.
+- `PATCH /v1/admin/users/{id}/plan` dengan `plan`
+  (`free`, `pro_trial`, `starter`, `basic`, `pro`, `agency`) dan
+  opsional `plan_expires_at` ISO masa depan atau `duration_days`.
+  Turun ke `free` mengakhiri trial berjalan; `pro_trial` melepas paket
+  berbayar dan memberi trial (bawaan 14 hari).
+- `POST /v1/admin/users/{id}/disable` dan `.../enable`, atau
+  `PATCH /v1/admin/users/{id}/status` dengan `status`
+  `active`/`disabled`. Super admin tidak bisa menonaktifkan dirinya
+  sendiri (403 `cannot_disable_self`).
+- `GET /v1/admin/audit-logs` membaca audit dengan pagination dan
+  filter `action`/`target_type`/`target_id`/`actor_user_id`. Audit
+  immutable lewat API: POST/PATCH/DELETE ke audit-logs ditolak
+  405 `audit_immutable`; tidak ada endpoint ubah/hapus audit.
+
+Penegakan akun nonaktif: semua sesi dicabut saat dinonaktifkan, sesi
+lama yang masih tersisa dicabut saat dibaca, login baru (Google,
+email, konfirmasi email) ditolak 403 `account_disabled`, API key
+milik akun nonaktif ditolak 403 `account_disabled` di REST dan MCP
+(key tidak dihapus, aktif lagi langsung bisa dipakai), dan post
+terjadwal ditahan cron (delivery tetap `scheduled`/`retry_wait`,
+termasuk post lama tanpa `user_id` yang pemilik workspace-nya
+nonaktif) sampai akun diaktifkan lagi.

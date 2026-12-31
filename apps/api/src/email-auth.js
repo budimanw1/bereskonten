@@ -191,13 +191,16 @@ export async function handleEmailAuth(request, env, url, path) {
     const password = String(form?.get('password') || '');
     await ensureAuthTables(env);
     const user = validEmail(email)
-      ? await env.DB.prepare('SELECT id, password_hash, email_verified_at FROM users WHERE email = ?').bind(email).first()
+      ? await env.DB.prepare('SELECT id, password_hash, email_verified_at, status FROM users WHERE email = ?').bind(email).first()
       : null;
     const ok = user?.password_hash ? await verifyPassword(password, user.password_hash) : false;
     if (!ok) return html(loginPage({ message: 'Email atau kata sandi salah. Coba lagi, ya.' }), 401);
     if (!user.email_verified_at) {
       return html(checkEmailPage({ email, sent: emailProviderStatus(env).configured, message: 'Email kamu belum terkonfirmasi, jadi belum bisa masuk. Selesaikan konfirmasi dulu, ya.' }),
         403, { 'set-cookie': pendingCookie(email) });
+    }
+    if (user.status === 'disabled') {
+      return html(loginPage({ message: 'Akun ini dinonaktifkan oleh admin BeresKonten. Hubungi admin bila ini keliru.' }), 403);
     }
     const sessionId = await createSession(env, user.id);
     return redirect('/dashboard', [sessionCookie(sessionId)]);
@@ -256,7 +259,15 @@ export async function handleEmailAuth(request, env, url, path) {
     const nowIso = new Date().toISOString();
     await env.DB.prepare('UPDATE users SET email_verified_at = ?, verify_token_hash = NULL, verify_token_expires_at = NULL, updated_at = ? WHERE id = ?')
       .bind(nowIso, nowIso, user.id).run();
-    const sessionId = await createSession(env, user.id);
+    let sessionId;
+    try { sessionId = await createSession(env, user.id); }
+    catch (err) {
+      if (err.code === 'account_disabled') {
+        return new Response(JSON.stringify({ ok: false, message: err.message }),
+          { status: 403, headers: { 'content-type': 'application/json' } });
+      }
+      throw err;
+    }
     return new Response(JSON.stringify({ ok: true }), {
       headers: { 'content-type': 'application/json', 'set-cookie': sessionCookie(sessionId) },
     });

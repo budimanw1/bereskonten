@@ -1,10 +1,13 @@
 // Super admin BeresKonten: keamanan tahap 1, database tahap 2, ringkasan,
-// dan endpoint baca tahap 3 (daftar serta detail pengguna).
+// endpoint baca tahap 3 (daftar serta detail pengguna), dan aksi tahap 4
+// (perpanjang trial, ubah paket, nonaktifkan/aktifkan akun) beserta
+// penegakan akun nonaktif dan audit log yang tidak bisa diubah lewat API.
 // Hanya super admin dari database: users.is_admin = 1, ditetapkan lewat
 // migrasi/database, tidak lewat API, env, atau data kiriman klien.
 // Pemeriksaan selalu di backend; role workspace (owner/admin/member) dan
 // account_type publik (kreator/freelancer/agency) tidak memberi akses ini.
-// Setiap pembacaan ringkasan/daftar/detail dicatat ke admin_audit_logs.
+// Setiap pembacaan dan aksi dicatat ke admin_audit_logs dengan pelaku,
+// target, nilai sebelum/sesudah, alasan (wajib untuk aksi), dan waktu.
 import { currentUser } from './google-auth.js';
 
 const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -163,13 +166,12 @@ function sanitizeAuditValue(value, depth = 0) {
 const auditJson = (value) => (value == null
   ? null : JSON.stringify(sanitizeAuditValue(value)).slice(0, 2000));
 
-export async function recordAdminAudit(env, {
+export function buildAdminAuditRow({
   actor, action, authMethod = null, detail = null,
   targetType = null, targetId = null, before = null, after = null,
   reason = null, now = Date.now(),
 }) {
-  await ensureAdminSchema(env);
-  const row = {
+  return {
     id: crypto.randomUUID(),
     actor_user_id: actor?.id || null,
     actor_email: actor?.email ? String(actor.email).toLowerCase() : null,
@@ -183,14 +185,47 @@ export async function recordAdminAudit(env, {
     reason: reason ? String(reason).slice(0, 500) : null,
     created_at: iso(now),
   };
-  await env.DB.prepare(
+}
+
+export function adminAuditInsertStatement(env, row) {
+  return env.DB.prepare(
     `INSERT INTO admin_audit_logs (id, actor_user_id, actor_email, action, auth_method,
        detail, target_type, target_id, before_value, after_value, reason, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(row.id, row.actor_user_id, row.actor_email, row.action,
     row.auth_method, row.detail, row.target_type, row.target_id,
-    row.before_value, row.after_value, row.reason, row.created_at).run();
+    row.before_value, row.after_value, row.reason, row.created_at);
+}
+
+export async function recordAdminAudit(env, options) {
+  await ensureAdminSchema(env);
+  const row = buildAdminAuditRow(options);
+  await adminAuditInsertStatement(env, row).run();
   return row;
+}
+
+// Akun nonaktif (tahap 4): dipakai gerbang sesi, API key, dan cron.
+// Status hanya dibaca dari database; kolom yang belum termigrasi berarti
+// belum ada akun yang dinonaktifkan lewat aksi super admin.
+export async function isUserDisabled(env, userId) {
+  if (!userId) return false;
+  await ensureAdminSchema(env).catch(() => {});
+  const row = await env.DB.prepare('SELECT status FROM users WHERE id = ?')
+    .bind(userId).first().catch(() => null);
+  return row?.status === 'disabled';
+}
+
+// Pemilik post untuk penahanan jadwal: user pembuat post, atau pemilik
+// workspace untuk post lama tanpa user_id.
+export async function postOwnerDisabled(env, post) {
+  if (!post) return false;
+  let ownerId = post.user_id || null;
+  if (!ownerId && post.workspace_id) {
+    const ws = await env.DB.prepare('SELECT user_id FROM workspaces WHERE id = ?')
+      .bind(post.workspace_id).first().catch(() => null);
+    ownerId = ws?.user_id || null;
+  }
+  return isUserDisabled(env, ownerId);
 }
 
 async function one(env, sql, binds = []) {
@@ -326,7 +361,7 @@ function queryObject(query = {}) {
   if (!query) return {};
   if (typeof query.get === 'function') {
     const out = {};
-    for (const key of ['page', 'limit', 'per_page', 'search', 'q', 'plan', 'status', 'sort', 'order', 'direction', 'posts_limit']) {
+    for (const key of ['page', 'limit', 'per_page', 'search', 'q', 'plan', 'status', 'sort', 'order', 'direction', 'posts_limit', 'action', 'target_type', 'target_id', 'actor_user_id']) {
       const value = query.get(key);
       if (value != null) out[key] = value;
     }
@@ -944,15 +979,67 @@ export async function handleAdminUserDetail(env, {
   return json({ data: detail });
 }
 
-// Dispatch endpoint baca tahap 3. Gerbang middleware entry sudah jalan;
-// handler tetap mengecek role dari database sebagai pertahanan berlapis.
-export async function handleAdminRead(env, {
-  user, authMethod = 'session', method = 'GET', path, query = {}, now = Date.now(),
+// Dispatch semua endpoint super admin: baca tahap 3 dan aksi tahap 4.
+// Gerbang middleware entry sudah jalan; handler tetap mengecek role dari
+// database sebagai pertahanan berlapis, termasuk CSRF untuk aksi sesi.
+export async function handleAdminRequest(env, {
+  user, authMethod = 'session', method = 'GET', path, query = {},
+  body = {}, csrfGuard = null, now = Date.now(),
 } = {}) {
-  if (String(method).toUpperCase() !== 'GET') {
+  const verb = String(method).toUpperCase();
+  const methodNotAllowed = (message = 'Method tidak didukung untuk endpoint admin ini') => json({
+    error: { code: 'method_not_allowed', message },
+  }, 405);
+
+  if (path === '/v1/admin/audit-logs' || /^\/v1\/admin\/audit-logs\//.test(path || '')) {
+    if (verb === 'GET' && path === '/v1/admin/audit-logs') {
+      return handleAdminAuditLogs(env, { user, authMethod, query, now });
+    }
+    // Audit log immutable lewat API: ubah/hapus selalu ditolak.
     return json({
-      error: { code: 'method_not_allowed', message: 'Endpoint baca super admin hanya menerima GET' },
+      error: { code: 'audit_immutable', message: 'Audit log tidak bisa diubah atau dihapus lewat API' },
     }, 405);
+  }
+
+  const actionMatch = /^\/v1\/admin\/users\/([^/]+)\/(extend-trial|plan|disable|enable|status)$/
+    .exec(path || '');
+  if (actionMatch) {
+    let targetId;
+    try { targetId = decodeURIComponent(actionMatch[1]); }
+    catch { return adminErrorResponse(adminValidationError('id pengguna tidak valid', 'invalid_user_id')); }
+    const kind = actionMatch[2];
+    if (kind === 'plan') {
+      if (!['PATCH', 'POST', 'PUT'].includes(verb)) return methodNotAllowed('Ubah paket memakai PATCH');
+      return handleAdminUserAction(env, {
+        user, authMethod, method: verb, csrfGuard, targetId,
+        action: 'change_plan', body, now,
+      });
+    }
+    if (kind === 'status') {
+      if (!['PATCH', 'POST', 'PUT'].includes(verb)) return methodNotAllowed('Ubah status memakai PATCH');
+      const status = String(body?.status ?? '').trim().toLowerCase();
+      const action = { disabled: 'disable', nonaktif: 'disable', inactive: 'disable',
+        active: 'enable', aktif: 'enable' }[status];
+      if (!action) {
+        return adminErrorResponse(adminValidationError('status harus active atau disabled', 'invalid_status'));
+      }
+      return handleAdminUserAction(env, {
+        user, authMethod, method: verb, csrfGuard, targetId, action, body, now,
+      });
+    }
+    if (verb !== 'POST') return methodNotAllowed('Aksi ini memakai POST');
+    const action = { 'extend-trial': 'extend_trial', disable: 'disable', enable: 'enable' }[kind];
+    return handleAdminUserAction(env, {
+      user, authMethod, method: verb, csrfGuard, targetId, action, body, now,
+    });
+  }
+
+  if (verb !== 'GET') {
+    if (path === '/v1/admin/summary' || path === '/v1/admin/users'
+        || /^\/v1\/admin\/users\/[^/]+$/.test(path || '')) {
+      return methodNotAllowed('Endpoint baca super admin hanya menerima GET');
+    }
+    return json({ error: { code: 'not_found', message: 'Endpoint admin tidak ditemukan' } }, 404);
   }
   if (path === '/v1/admin/summary') return handleAdminSummary(env, { user, authMethod, now });
   if (path === '/v1/admin/users') return handleAdminUsers(env, { user, authMethod, query, now });
@@ -964,6 +1051,322 @@ export async function handleAdminRead(env, {
     return handleAdminUserDetail(env, { user, authMethod, userId, query, now });
   }
   return json({ error: { code: 'not_found', message: 'Endpoint admin tidak ditemukan' } }, 404);
+}
+
+// Nama lama tahap 3 dipertahankan; sekarang meneruskan ke dispatch penuh.
+export const handleAdminRead = handleAdminRequest;
+
+// ------------------------------------------------------------ tahap 4 aksi
+// Aksi super admin atas satu pengguna. Alasan wajib untuk semua aksi;
+// perubahan data dan baris audit ditulis dalam satu batch D1 (atomik),
+// jadi tidak ada aksi tanpa catatan audit. Audit tidak punya endpoint
+// ubah/hapus: hanya bisa dibaca super admin (immutable lewat API).
+export const ADMIN_USER_ACTIONS = ['extend_trial', 'change_plan', 'disable', 'enable'];
+const ADMIN_STORED_PLANS = ['free', 'starter', 'basic', 'pro', 'agency'];
+
+function parseAdminReason(body) {
+  const reason = String(body?.reason ?? '').trim().replace(/\s+/g, ' ');
+  if (reason.length < 3 || reason.length > 500 || /[\u0000-\u001f\u007f]/.test(reason)) {
+    throw adminValidationError('reason wajib diisi 3-500 karakter', 'reason_required');
+  }
+  return reason;
+}
+
+function parseAdminDays(value, { name = 'days', fallback = null, max = 365 } = {}) {
+  if (value == null || value === '') {
+    if (fallback != null) return fallback;
+    throw adminValidationError(`${name} wajib bilangan bulat 1-${max}`, `invalid_${name}`);
+  }
+  const parsed = typeof value === 'number' ? value : Number(String(value).trim());
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > max) {
+    throw adminValidationError(`${name} wajib bilangan bulat 1-${max}`, `invalid_${name}`);
+  }
+  return parsed;
+}
+
+function effectivePlanOf(row, now) {
+  const paid = String(row.plan || '').toLowerCase();
+  const paidExpired = !!(row.plan_expires_at && Date.parse(row.plan_expires_at) <= now);
+  if (ADMIN_STORED_PLANS.includes(paid) && paid !== 'free' && !paidExpired) return paid;
+  if (row.trial_ends_at && Date.parse(row.trial_ends_at) > now) return 'pro_trial';
+  return 'free';
+}
+
+function adminUserSnapshot(row, now) {
+  return {
+    plan: row.plan || null,
+    effective_plan: effectivePlanOf(row, now),
+    plan_expires_at: row.plan_expires_at || null,
+    trial_ends_at: row.trial_ends_at || null,
+    status: ADMIN_USER_STATUSES.includes(row.status) ? row.status : 'active',
+    disabled_at: row.disabled_at || null,
+  };
+}
+
+async function countHeldDeliveries(env, cols, userId) {
+  if (!cols.deliveries.has('post_id') || !cols.deliveries.has('status')
+      || !cols.posts.has('id')) return 0;
+  const ownerParts = [];
+  const binds = [];
+  if (cols.posts.has('user_id')) { ownerParts.push('p.user_id = ?'); binds.push(userId); }
+  if (cols.posts.has('workspace_id') && cols.workspaces.has('user_id')) {
+    ownerParts.push(`((p.user_id IS NULL OR p.user_id = '')
+      AND p.workspace_id IN (SELECT id FROM workspaces WHERE user_id = ?))`);
+    binds.push(userId);
+  }
+  if (!ownerParts.length) return 0;
+  const row = await one(env, `SELECT COUNT(*) AS n FROM deliveries d
+    JOIN posts p ON p.id = d.post_id
+    WHERE d.status IN ('scheduled', 'retry_wait') AND (${ownerParts.join(' OR ')})`, binds);
+  return num(row.n);
+}
+
+export async function performAdminUserAction(env, {
+  actor, authMethod = 'session', targetId, action, body = {}, now = Date.now(),
+} = {}) {
+  if (!ADMIN_USER_ACTIONS.includes(action)) {
+    throw adminValidationError(`action harus salah satu: ${ADMIN_USER_ACTIONS.join(', ')}`, 'invalid_admin_action');
+  }
+  const id = String(targetId ?? '').trim();
+  if (!id || id.length > 128 || /[\u0000-\u001f\u007f/]/.test(id)) {
+    throw adminValidationError('id pengguna tidak valid', 'invalid_user_id');
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw adminValidationError('body wajib objek JSON', 'invalid_admin_body');
+  }
+  const reason = parseAdminReason(body);
+  await ensureAdminSchema(env);
+  const cols = await adminReadColumns(env);
+  const target = await one(env, `SELECT id, name, email, plan, plan_expires_at,
+      trial_ends_at, status, disabled_at, is_admin FROM users WHERE id = ?`, [id]);
+  if (!target.id) return null;
+
+  const before = adminUserSnapshot(target, now);
+  const after = { ...before };
+  const updates = {};
+  const detail = {};
+  let sessionsRevoked = 0;
+  let heldDeliveries = 0;
+  let alreadyInState = false;
+
+  if (action === 'extend_trial') {
+    const days = parseAdminDays(body.days ?? body.trial_days);
+    const currentEnd = target.trial_ends_at ? Date.parse(target.trial_ends_at) : NaN;
+    const base = Number.isFinite(currentEnd) && currentEnd > now ? currentEnd : now;
+    after.trial_ends_at = iso(base + days * 86400_000);
+    updates.trial_ends_at = after.trial_ends_at;
+    detail.days = days;
+  } else if (action === 'change_plan') {
+    let plan = String(body.plan ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+    if (plan === 'trial') plan = 'pro_trial';
+    if (plan === 'gratis') plan = 'free';
+    if (!ADMIN_PLANS.includes(plan)) {
+      throw adminValidationError(`plan harus salah satu: ${ADMIN_PLANS.join(', ')}`, 'invalid_plan');
+    }
+    const expiresRaw = body.plan_expires_at ?? body.expires_at ?? null;
+    let expiresAt = null;
+    if (expiresRaw != null && expiresRaw !== '') {
+      const parsed = Date.parse(String(expiresRaw));
+      if (!Number.isFinite(parsed) || parsed <= now) {
+        throw adminValidationError('plan_expires_at wajib tanggal ISO di masa depan', 'invalid_plan_expires_at');
+      }
+      expiresAt = iso(parsed);
+    } else if (body.duration_days != null && body.duration_days !== '') {
+      expiresAt = iso(now + parseAdminDays(body.duration_days, { name: 'duration_days', max: 3650 }) * 86400_000);
+    }
+    if (plan === 'pro_trial') {
+      // Pro Trial bukan paket tersimpan: paket berbayar dilepas dan
+      // trial diperpanjang (bawaan 14 hari) agar paket efektifnya trial.
+      after.plan = 'free';
+      after.plan_expires_at = null;
+      after.trial_ends_at = expiresAt || iso(now + 14 * 86400_000);
+    } else if (plan === 'free') {
+      // Turun ke Gratis mengakhiri trial juga, kalau tidak paket efektif
+      // tetap Pro Trial selama trial masih berjalan.
+      after.plan = 'free';
+      after.plan_expires_at = null;
+      if (target.trial_ends_at && Date.parse(target.trial_ends_at) > now) {
+        after.trial_ends_at = iso(now);
+      }
+    } else {
+      after.plan = plan;
+      after.plan_expires_at = expiresAt;
+    }
+    updates.plan = after.plan;
+    updates.plan_expires_at = after.plan_expires_at;
+    if (after.trial_ends_at !== before.trial_ends_at) updates.trial_ends_at = after.trial_ends_at;
+    detail.plan = plan;
+  } else if (action === 'disable') {
+    if (actor?.id && actor.id === id) {
+      throw Object.assign(
+        new Error('Super admin tidak bisa menonaktifkan akunnya sendiri'),
+        { status: 403, code: 'cannot_disable_self' });
+    }
+    alreadyInState = before.status === 'disabled';
+    after.status = 'disabled';
+    after.disabled_at = alreadyInState ? before.disabled_at : iso(now);
+    updates.status = 'disabled';
+    updates.disabled_at = after.disabled_at;
+    const sessionCols = await tableColumns(env, 'sessions');
+    if (sessionCols.has('user_id')) {
+      const row = await one(env, 'SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?', [id]);
+      sessionsRevoked = num(row.n);
+    }
+    heldDeliveries = await countHeldDeliveries(env, cols, id);
+    detail.sessions_revoked = sessionsRevoked;
+    detail.scheduled_deliveries_held = heldDeliveries;
+    detail.already_disabled = alreadyInState;
+  } else if (action === 'enable') {
+    alreadyInState = before.status === 'active';
+    after.status = 'active';
+    after.disabled_at = null;
+    updates.status = 'active';
+    updates.disabled_at = null;
+    heldDeliveries = await countHeldDeliveries(env, cols, id);
+    detail.scheduled_deliveries_released = heldDeliveries;
+    detail.already_active = alreadyInState;
+  }
+  after.effective_plan = effectivePlanOf(
+    { plan: after.plan, plan_expires_at: after.plan_expires_at, trial_ends_at: after.trial_ends_at }, now);
+
+  const auditRow = buildAdminAuditRow({
+    actor,
+    action: `admin.user.${action}`,
+    authMethod,
+    now,
+    targetType: 'user',
+    targetId: id,
+    before,
+    after,
+    reason,
+    detail,
+  });
+
+  const setKeys = Object.keys(updates);
+  if (cols.users.has('updated_at')) { updates.updated_at = iso(now); setKeys.push('updated_at'); }
+  const statements = [
+    env.DB.prepare(
+      `UPDATE users SET ${setKeys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`
+    ).bind(...setKeys.map((k) => updates[k]), id),
+  ];
+  if (action === 'disable') {
+    const sessionCols = await tableColumns(env, 'sessions');
+    if (sessionCols.has('user_id')) {
+      statements.push(env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id));
+    }
+  }
+  statements.push(adminAuditInsertStatement(env, auditRow));
+  if (typeof env.DB.batch === 'function') await env.DB.batch(statements);
+  else for (const statement of statements) await statement.run();
+
+  return {
+    action,
+    audit_id: auditRow.id,
+    reason,
+    already_in_state: alreadyInState,
+    effects: action === 'disable'
+      ? { sessions_revoked: sessionsRevoked, scheduled_deliveries_held: heldDeliveries }
+      : action === 'enable'
+        ? { scheduled_deliveries_released: heldDeliveries }
+        : {},
+    user: {
+      id: target.id,
+      name: target.name || null,
+      email: target.email || null,
+      is_admin: Number(target.is_admin) === 1,
+      ...after,
+      plan_label: ADMIN_PLAN_LABELS[after.effective_plan],
+      trial_active: !!(after.trial_ends_at && Date.parse(after.trial_ends_at) > now),
+    },
+  };
+}
+
+export async function handleAdminUserAction(env, {
+  user, authMethod = 'session', method = 'POST', csrfGuard = null,
+  targetId, action, body = {}, now = Date.now(),
+} = {}) {
+  const gate = await requireSuperAdmin(env,
+    new Request(`https://bereskonten.invalid/v1/admin/users/action`, { method }),
+    { user, authMethod, csrfGuard });
+  if (!gate.ok) return gate.response;
+  let result;
+  try {
+    result = await performAdminUserAction(env, {
+      actor: user, authMethod, targetId, action, body, now,
+    });
+  } catch (error) { return adminErrorResponse(error); }
+  if (!result) {
+    return json({ error: { code: 'user_not_found', message: 'Pengguna tidak ditemukan' } }, 404);
+  }
+  return json({ data: result });
+}
+
+// Daftar audit log: hanya baca. Tidak ada endpoint ubah/hapus audit di
+// mana pun, jadi log tidak bisa diubah lewat API (immutable).
+export async function listAdminAuditLogs(env, query = {}) {
+  const q = queryObject(query);
+  const page = parseBoundedInt(q.page, { name: 'page', fallback: 1, min: 1, max: 100000 });
+  const limit = parseBoundedInt(q.limit ?? q.per_page, { name: 'limit', fallback: 20, min: 1, max: 100 });
+  const filters = {};
+  for (const key of ['action', 'target_type', 'target_id', 'actor_user_id']) {
+    const value = String(q[key] ?? '').trim();
+    if (value.length > 128 || /[\u0000-\u001f\u007f]/.test(value)) {
+      throw adminValidationError(`${key} maksimal 128 karakter tanpa karakter kontrol`);
+    }
+    if (value) filters[key] = value;
+  }
+  await ensureAdminSchema(env);
+  const where = Object.keys(filters).map((k) => `${k} = ?`);
+  const binds = Object.values(filters);
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const totalRow = await one(env,
+    `SELECT COUNT(*) AS total FROM admin_audit_logs ${whereSql}`, binds);
+  const rows = await all(env, `SELECT id, actor_user_id, actor_email, action,
+      auth_method, detail, target_type, target_id, before_value, after_value,
+      reason, created_at FROM admin_audit_logs ${whereSql}
+    ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`,
+  [...binds, limit, (page - 1) * limit]);
+  const parseJson = (value) => {
+    if (!value) return null;
+    try { return JSON.parse(value); } catch { return null; }
+  };
+  const total = num(totalRow.total);
+  return {
+    data: rows.map((row) => ({
+      id: row.id,
+      actor_user_id: row.actor_user_id || null,
+      actor_email: row.actor_email || null,
+      action: row.action,
+      auth_method: row.auth_method || null,
+      target_type: row.target_type || null,
+      target_id: row.target_id || null,
+      before: parseJson(row.before_value),
+      after: parseJson(row.after_value),
+      detail: parseJson(row.detail),
+      reason: row.reason || null,
+      created_at: row.created_at,
+    })),
+    total,
+    page,
+    limit,
+    total_pages: Math.max(1, Math.ceil(total / limit)),
+    filters,
+  };
+}
+
+export async function handleAdminAuditLogs(env, {
+  user, authMethod = 'session', query = {}, now = Date.now(),
+} = {}) {
+  const gate = await adminReadGate(env, user, authMethod, '/v1/admin/audit-logs');
+  if (!gate.ok) return gate.response;
+  let result;
+  try { result = await listAdminAuditLogs(env, query); }
+  catch (error) { return adminErrorResponse(error); }
+  await recordAdminAudit(env, {
+    actor: user, action: 'admin.audit.list', authMethod, now,
+    detail: { page: result.page, limit: result.limit, total: result.total },
+  });
+  return json(result);
 }
 
 // GET /v1/admin/summary — gerbang requireSuperAdmin di entry sudah jalan;

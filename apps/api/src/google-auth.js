@@ -74,7 +74,7 @@ export async function ensureAuthTables(env) {
   // Migrasi aman kolom auth email: tambah hanya yang belum ada.
   const cols = await env.DB.prepare('PRAGMA table_info(users)').all().catch(() => ({ results: [] }));
   const have = new Set((cols.results || []).map((c) => c.name));
-  for (const [name, type] of [['password_hash','TEXT'],['email_verified_at','TEXT'],['verify_token_hash','TEXT'],['verify_token_expires_at','TEXT'],['account_type','TEXT'],['onboarded_at','TEXT'],['mode',"TEXT NOT NULL DEFAULT 'creator'"],['timezone',"TEXT NOT NULL DEFAULT 'Asia/Jakarta'"],['preferences_json','TEXT'],['google_sub','TEXT'],['google_email','TEXT'],['google_connected_at','TEXT']]) {
+  for (const [name, type] of [['password_hash','TEXT'],['email_verified_at','TEXT'],['verify_token_hash','TEXT'],['verify_token_expires_at','TEXT'],['account_type','TEXT'],['onboarded_at','TEXT'],['mode',"TEXT NOT NULL DEFAULT 'creator'"],['timezone',"TEXT NOT NULL DEFAULT 'Asia/Jakarta'"],['preferences_json','TEXT'],['google_sub','TEXT'],['google_email','TEXT'],['google_connected_at','TEXT'],['status',"TEXT NOT NULL DEFAULT 'active'"],['disabled_at','TEXT']]) {
     if (!have.has(name)) await env.DB.prepare(`ALTER TABLE users ADD COLUMN ${name} ${type}`).run().catch(() => {});
   }
 }
@@ -102,6 +102,15 @@ async function upsertGoogleUser(env, profile, request = null) {
 }
 
 export async function createSession(env, userId) {
+  // Akun yang dinonaktifkan super admin tidak bisa membuat sesi baru,
+  // lewat jalur login mana pun (Google, email, konfirmasi email).
+  await ensureAuthTables(env).catch(() => {});
+  const owner = await env.DB.prepare('SELECT status FROM users WHERE id = ?')
+    .bind(userId).first().catch(() => null);
+  if (owner?.status === 'disabled') {
+    throw Object.assign(new Error('Akun ini dinonaktifkan oleh admin BeresKonten. Hubungi admin bila ini keliru.'),
+      { code: 'account_disabled', status: 403 });
+  }
   const id = crypto.randomUUID();
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000).toISOString();
   await env.DB.prepare('INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
@@ -190,7 +199,12 @@ export async function handleGoogleAuth(request, env, url, path) {
       return back('ok=google-connected');
     }
     const userId = await upsertGoogleUser(env, profile, request);
-    const sessionId = await createSession(env, userId);
+    let sessionId;
+    try { sessionId = await createSession(env, userId); }
+    catch (err) {
+      if (err.code === 'account_disabled') return htmlResponse(loginPage({ message: err.message }), 403);
+      throw err;
+    }
     const headers = new Headers({ location: '/dashboard' });
     headers.append('set-cookie', `bk_session=${sessionId}; Path=/; Max-Age=${SESSION_DAYS * 24 * 60 * 60}; HttpOnly; Secure; SameSite=Lax`);
     headers.append('set-cookie', 'bk_oauth_state=; Path=/auth/google; Max-Age=0; HttpOnly; Secure; SameSite=Lax');
@@ -211,11 +225,16 @@ export async function currentUser(env, request) {
   try {
     await ensureAuthTables(env);
     const row = await env.DB.prepare(
-      `SELECT u.id, u.email, u.name, u.picture, u.provider, u.trial_ends_at, u.email_verified_at, u.account_type, u.onboarded_at, u.created_at, u.mode, u.timezone, u.google_email, u.google_connected_at, (u.password_hash IS NOT NULL) AS has_password,
+      `SELECT u.id, u.email, u.name, u.picture, u.provider, u.trial_ends_at, u.email_verified_at, u.account_type, u.onboarded_at, u.created_at, u.mode, u.timezone, u.google_email, u.google_connected_at, u.status, (u.password_hash IS NOT NULL) AS has_password,
               s.expires_at AS session_expires_at
        FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?`
     ).bind(sessionId).first();
     if (!row) return null;
+    if (row.status === 'disabled') {
+      // Sesi akun nonaktif dicabut, bukan hanya disembunyikan.
+      await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(sessionId).run().catch(() => {});
+      return null;
+    }
     if (row.session_expires_at && new Date(row.session_expires_at).getTime() <= Date.now()) {
       await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(sessionId).run().catch(() => {});
       return null;
