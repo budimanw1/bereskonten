@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPinterestAffiliatePin, validateShopeeAffiliateUrl, addAffiliateDisclosure } from '../worker/src/pinterest-affiliate.js';
+import { buildPinterestAffiliatePin, validateShopeeAffiliateUrl, addAffiliateDisclosure } from '../apps/api/src/pinterest-affiliate.js';
 const base={title:'Smartwatch untuk aktivitas harian',description:'Pilihan smartwatch dengan fitur pemantau aktivitas. Cek spesifikasi dan harga terbaru di Shopee.',destination_id:'board-1',media_url:'https://example.com/smartwatch.jpg',link_url:'https://s.shopee.co.id/abc123',alt_text:'Smartwatch hitam di pergelangan tangan'};
 test('Pin affiliate Shopee valid dan disclosure otomatis',()=>{const pin=buildPinterestAffiliatePin(base);assert.equal(pin.link_url,base.link_url);assert.match(pin.description,/#affiliate/);assert.equal(pin.affiliate.disclosure_added,true);});
 test('disclosure yang sudah ada tidak digandakan',()=>{const pin=buildPinterestAffiliatePin({...base,description:base.description+' #affiliate'});assert.equal((pin.description.match(/#affiliate/g)||[]).length,1);assert.equal(pin.affiliate.disclosure_added,false);});

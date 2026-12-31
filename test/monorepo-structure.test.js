@@ -1,4 +1,4 @@
-// Migrasi monorepo: modul + entry fisik di apps/packages, path lama shim.
+// Migrasi monorepo selesai: modul + entry fisik di apps/packages, shim worker/src dihapus.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
@@ -42,25 +42,19 @@ const physical = [
   'apps/web/src/dashboard-pages.js',
 ];
 
-test('modul fisik tahap 2-4 ada di apps/packages dan shim lama menunjuk ke sana', () => {
-  for (const path of physical) {
-    assert.ok(existsSync(new URL(`../${path}`, import.meta.url)), path);
-    const name = path.split('/').pop();
-    const shim = readFileSync(new URL(`../worker/src/${name}`, import.meta.url), 'utf8');
-    assert.match(shim, new RegExp(`export \\* from '\\.\\./\\.\\./${path.replaceAll('/', '\\/')}'`));
-  }
+test('modul fisik ada di apps/packages dan shim worker/src sudah dihapus', () => {
+  for (const path of physical) assert.ok(existsSync(new URL(`../${path}`, import.meta.url)), path);
+  assert.equal(existsSync(new URL('../worker/src/accounts.js', import.meta.url)), false);
+  assert.equal(existsSync(new URL('../worker/src/index.js', import.meta.url)), false);
 });
 
-test('shim lama me-re-export implementasi fisik yang sama', async () => {
-  const lama = await import('../worker/src/security.js');
-  const fisik = await import('../packages/shared/src/security.js');
-  assert.equal(lama.sha256Hex, fisik.sha256Hex);
-  const uiLama = await import('../worker/src/ui-system.js');
-  const uiFisik = await import('../packages/ui/src/ui-system.js');
-  assert.equal(uiLama.tokens, uiFisik.tokens);
-  const accLama = await import('../worker/src/accounts.js');
-  const accFisik = await import('../apps/api/src/accounts.js');
-  assert.equal(accLama.ensureAccountSchema, accFisik.ensureAccountSchema);
+test('import fisik apps/packages bisa dimuat', async () => {
+  const shared = await import('../packages/shared/src/security.js');
+  assert.equal(typeof shared.sha256Hex, 'function');
+  const ui = await import('../packages/ui/src/ui-system.js');
+  assert.ok(ui.tokens);
+  const acc = await import('../apps/api/src/accounts.js');
+  assert.equal(typeof acc.ensureAccountSchema, 'function');
   const web = await import('../apps/web/src/legal-pages.js');
   assert.equal(typeof web.termsPage, 'function');
 });

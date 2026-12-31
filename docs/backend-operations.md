@@ -7,7 +7,7 @@ secret, email transaksional, backup/restore D1, R2, dan monitoring.
 Status saat dokumen ini ditulis (jangan dianggap sudah jalan sebelum
 diverifikasi di akun Cloudflare):
 
-- Adapter email ada di `worker/src/email-provider.js`, tetapi pemasangannya
+- Adapter email ada di `apps/api/src/email-provider.js`, tetapi pemasangannya
   ke handler lama (`email-auth.js`, `account-security.js`,
   `workspace-members.js` yang masih memanggil Resend langsung) adalah
   pekerjaan integrator terpisah. Belum ada email nyata yang dikirim untuk
@@ -42,7 +42,7 @@ variabelnya.
 ### 1.1 `TOKEN_ENCRYPTION_KEY`
 
 Kunci AES-GCM untuk mengenkripsi token OAuth yang disimpan di D1
-(`worker/src/security.js`). Formatnya base64 dari tepat 32 byte acak:
+(`packages/shared/src/security.js`). Formatnya base64 dari tepat 32 byte acak:
 
 ```bash
 openssl rand -base64 32 | npx wrangler secret put TOKEN_ENCRYPTION_KEY --config=worker/wrangler.toml
@@ -106,7 +106,7 @@ ikut berubah saat secret aplikasi dirotasi, kecuali platform mencabutnya.
 
 ## 2. Email transaksional
 
-Adapter: `worker/src/email-provider.js`. Fungsi utama `sendEmail`,
+Adapter: `apps/api/src/email-provider.js`. Fungsi utama `sendEmail`,
 `emailProviderStatus`, template `buildVerifyEmail` / `buildResetEmail` /
 `buildInviteEmail`, dan jalan pintas `sendVerifyEmail` / `sendResetEmail` /
 `sendInviteEmail`. Hasil kirim selalu terstruktur

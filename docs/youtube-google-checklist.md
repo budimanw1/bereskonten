@@ -20,7 +20,7 @@ APIs & Services → Library, aktifkan di proyek yang sama:
 - **YouTube Analytics API** (insights channel)
 
 ## 3. Scope di OAuth consent screen
-Kode meminta 4 scope ini (`YT_SCOPES` di `worker/src/index.js`):
+Kode meminta 4 scope ini (`YT_SCOPES` di `apps/api/src/index.js`):
 
 - `https://www.googleapis.com/auth/youtube.upload` (sensitif)
 - `https://www.googleapis.com/auth/youtube.readonly` (sensitif)

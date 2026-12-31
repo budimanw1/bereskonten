@@ -11,7 +11,7 @@ import {
   sendInviteEmail,
   sendResetEmail,
   sendVerifyEmail,
-} from '../worker/src/email-provider.js';
+} from '../apps/api/src/email-provider.js';
 
 const RESEND_ENV = {
   RESEND_API_KEY: 're_test_palsu',

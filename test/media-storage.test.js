@@ -4,7 +4,7 @@ import {
   MEDIA_SCHEMA_SQL, DEFAULT_PLAN_MEDIA_QUOTAS, quotaForPlan, validateMediaUpload,
   mediaStorageStatus, ensureMediaSchema, uploadMedia, registerMediaFromUrl,
   listMedia, getMedia, deleteMedia, mediaUsage, serveMedia,
-} from '../worker/src/media-storage.js';
+} from '../apps/api/src/media-storage.js';
 
 // Mock D1 sederhana: hanya memahami bentuk SQL yang dipakai media-storage.js.
 function mockDb() {

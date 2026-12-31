@@ -21,7 +21,7 @@ manual oleh pemilik merchant.
 | paylistener | Lebih sederhana (Node, kode unik 1–999, webhook `invoice.paid`), tetapi APK debug yang signature-nya berubah-ubah dan secret belum terenkripsi tambahan. | Tidak dipakai; pola kode unik + webhook-nya mirip, jadi endpoint BeresKonten tetap menerima HMAC generik sebagai fallback pengirim sejenis. |
 | qris-listener-discovery | Hanya JSON alamat server untuk discovery. Bukan payment engine. | **Tidak pernah dijadikan sumber kebenaran pembayaran.** Alamat dari discovery bisa berubah atau dipalsukan; yang menentukan event sah hanyalah tanda tangan webhook dengan secret bersama. |
 
-Konsekuensi pilihan ini di kode (`worker/src/qris-payments.js`):
+Konsekuensi pilihan ini di kode (`apps/api/src/qris-payments.js`):
 webhook menerima **Standard Webhooks** sebagai skema utama (sesuai
 qris-listener) dan **HMAC generik** sebagai fallback. Bila header
 Standard Webhooks hadir, skema itu wajib valid — tidak ada fallback

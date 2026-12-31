@@ -7,8 +7,8 @@ import {
   setShopeeCredentials, shopeeCredentialsStatus, shopeeProductOffers,
   shopeeGenerateShortLink, importShopeeOffer, shopeeConversionReport,
   parseShopeeProductIds, signShopeePayload,
-} from '../worker/src/shopee-affiliate.js';
-import { handleShortLink } from '../worker/src/links.js';
+} from '../apps/api/src/shopee-affiliate.js';
+import { handleShortLink } from '../apps/api/src/links.js';
 
 // Shim D1 minimal di atas SQLite bawaan Node.
 function makeEnv(extra = {}) {

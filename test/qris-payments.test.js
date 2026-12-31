@@ -7,8 +7,8 @@ import {
   ensureQrisSchema, createQrisInvoice, listQrisInvoices, getQrisInvoice,
   parseAmountIdr, verifyQrisListenerSignature, processQrisPaymentEvent,
   handleQrisListenerWebhook, handleQrisBillingRequest,
-} from '../worker/src/qris-payments.js';
-import { effectivePlan } from '../worker/src/backend-hardening.js';
+} from '../apps/api/src/qris-payments.js';
+import { effectivePlan } from '../packages/shared/src/backend-hardening.js';
 
 // Shim D1 minimal di atas SQLite bawaan Node (sejalan test lain).
 function makeEnv(extra = {}) {

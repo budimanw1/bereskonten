@@ -11,7 +11,7 @@ import {
   sanitizeErrorMessage, sanitizeErrorContext, recordError, listErrorLogs,
   claimIdempotency, completeIdempotency, releaseIdempotency, pruneExpiredIdempotency,
   ensureBackendHardeningSchema,
-} from '../worker/src/backend-hardening.js';
+} from '../packages/shared/src/backend-hardening.js';
 
 // Shim D1 minimal di atas SQLite bawaan Node (sejalan shopee-affiliate.test).
 function makeEnv(extra = {}) {
