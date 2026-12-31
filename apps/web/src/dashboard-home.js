@@ -1,3 +1,5 @@
+import { compose } from './dashboard-compose.js';
+import { composeStyles } from './dashboard-compose-styles.js';
 import { stats } from './dashboard-stats.js';
 import { statsStyles } from './dashboard-stats-styles.js';
 import { links } from './dashboard-links.js';
@@ -18,27 +20,19 @@ import { pageStyles } from '../../../packages/ui/src/dashboard-page-styles.js';
 
 const titles = {overview:'Dasbor',compose:'Buat post',queue:'Antrean',calendar:'Kalender',ideas:'Papan ide',links:'Tautan',inbox:'Kotak masuk',stats:'Statistik'};
 const statuses = {scheduled:'Terjadwal',published:'Tayang',draft:'Draf',failed:'Gagal',publishing:'Diproses',action_required:'Perlu tindakan',retry_wait:'Menunggu coba lagi',pending:'Menunggu',cancelled:'Dibatalkan'};
-const card = (title,body) => `<section class="db-card"><h2>${title}</h2>${body}</section>`;
 const action = (url,label) => `<a class="db-action" href="${esc(url)}">${label}</a>`;
-const empty = label => `<p class="db-muted">${label}</p>`;
-const field = (name,label,type='text',attrs='required') => `<label>${label}<input name="${name}" type="${type}" ${attrs}></label>`;
 const time = value => value ? new Date(value).toLocaleString('id-ID',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Jakarta'}) : '—';
 
-function compose({destinations}) {
-  if (!destinations.length) return card('Akun tujuan',empty('Hubungkan akun sosial untuk mulai menjadwalkan konten.')+action('/dashboard/accounts','Hubungkan akun'));
-  return `<form class="db-card" method="post" action="/dashboard/schedule">
-    <label>Akun tujuan<select required name="destination_id"><option value="">Pilih akun</option>${destinations.map(d=>`<option value="${esc(d.id)}">${esc(d.name||d.username||d.id)} · ${esc(d.platform)}</option>`).join('')}</select></label>
-    <label>Caption<textarea required name="caption" rows="7" maxlength="2200"></textarea></label>
-    ${field('media_url','URL media (opsional)','url','placeholder="https://"')}
-    ${field('scheduled_at','Jadwal tayang (WIB) · Kosongkan untuk tayang sekarang','datetime-local','step="60"')}
-    <div><button>Jadwalkan</button></div></form>`;
-}
 
 const panels = {overview,compose,queue,ideas,calendar,links,inbox,stats};
 
 export function dashboardHomeHtml(model) {
   const {user,error,ok} = model;
   const page = panels[model.page] ? model.page : 'overview';
+  if (page === 'compose') {
+    return shellPage({title:titles.compose, active:'main-compose', user, scheduled:model.counts?.scheduled,
+      pageStyles:composeStyles, body:compose(model)});
+  }
   if (page === 'stats') {
     return shellPage({title:titles.stats, active:'main-stats', user, scheduled:model.counts?.scheduled,
       pageStyles:statsStyles, body:stats(model,statuses,time)});

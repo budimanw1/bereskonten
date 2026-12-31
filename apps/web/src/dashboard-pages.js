@@ -1,3 +1,4 @@
+import { nextQueueSlot, listPostingTimes } from '../../api/src/profile-prefs.js';
 import { listIdeas, createIdea, createIdeaColumn, moveIdea, updateIdea, deleteIdea, ideaToPost } from '../../api/src/ideas.js';
 import { calendarPosts, importPostsCsv } from '../../api/src/calendar.js';
 import { listLinks, createLink, updateLink, deleteLink, linkStats } from '../../api/src/links.js';
@@ -93,6 +94,16 @@ export async function dashboardPage(env, request, url, model, csrfGuard) {
     if (page === 'ideas') {
       data.board = await listIdeas(env,uid,ws);
       data.ideaResult = q.get('result');
+    }
+    if (page === 'compose' && data.destinations?.length) {
+      try {
+        data.slot = await nextQueueSlot(env, uid, ws || 'main');
+      } catch (err) {
+        data.queueMessage = err.code === 'no_posting_times' ? 'Belum ada jam posting di workspace ini.' :
+          err.code === 'queue_full' ? 'Semua slot dalam 60 hari ke depan sudah terisi.' :
+          'Slot antrean belum dapat dimuat. Muat ulang halaman atau pilih waktu sendiri.';
+      }
+      data.times = await listPostingTimes(env, uid, ws || 'main').catch(() => null);
     }
     if (page === 'stats') {
       // Use the full session-scoped period, never the first paginated queue page.
