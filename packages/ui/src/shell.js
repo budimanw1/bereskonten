@@ -1,3 +1,4 @@
+import { recoveryClient, editorRecovery } from './form-recovery.js';
 import { interactionStyles, interactionClient } from './interaction.js';
 import { settingsThemeScript, settingsThemeStyles } from './settings-theme.js';
 import { socialStyles } from './social-accounts-styles.js';
@@ -400,6 +401,8 @@ ${sidebar(scheduled, active, user)}
   ${shellClient}
   ${accountClient}
   ${interactionClient}
+  ${recoveryClient}
+  ${editorRecovery}
   ${social ? `
   for (const link of document.querySelectorAll('[data-account-page]')) {
     const url = new URL(link.href);

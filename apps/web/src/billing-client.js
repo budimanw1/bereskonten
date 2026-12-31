@@ -103,6 +103,11 @@ export const billingClient = `
   }
   async function validate() {
     if (working || !selection() || !voucher()) return;
+    if (navigator.onLine===false) {
+      get('quote').textContent='Perangkat offline. Sambungkan kembali lalu terapkan voucher.';
+      code.focus();
+      return;
+    }
     const body = {code:voucher(),plan:selection().value,months:period()};
     resetQuote();
     lock(true);
@@ -124,6 +129,12 @@ export const billingClient = `
   order.addEventListener('submit',async e=>{
     e.preventDefault();
     if (working || !selection() || (voucher() && !quote)) return;
+    if (navigator.onLine===false) {
+      get('error').textContent='Invoice belum dibuat. Sambungkan ke internet lalu coba lagi.';
+      get('error').tabIndex=-1;
+      get('error').focus();
+      return;
+    }
     const body = {plan:selection().value,months:period()};
     if (voucher()) body.voucher_code = voucher();
     lock(true);
@@ -132,12 +143,15 @@ export const billingClient = `
     try {
       const result = await request(invoices,body);
       if (!result.data?.id) throw new Error();
+      order.dispatchEvent(new Event('bk-saved'));
       code.value = '';
       resetQuote();
       openInvoice(result.data,get('create'),result.reused?'Invoice yang sudah ada digunakan kembali. Periksa nominal dan voucher.':'Invoice dibuat.');
       historyList();
     } catch (err) {
       get('error').textContent = err.publicMessage || 'Pembuatan belum terkonfirmasi. Periksa riwayat sebelum membuat invoice lagi.';
+      get('error').tabIndex=-1;
+      get('error').focus();
       historyList();
     } finally {
       lock(false);
