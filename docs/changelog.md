@@ -2,6 +2,35 @@
 
 ## 1 Januari 2027
 
+- UX dan layanan pstack (PR #40): halaman undangan, demo TikTok,
+  arsip docs lama, callback platform, dan dokumen auth memakai
+  komponen bersama bertema. Undangan tidak lagi menyimpan token ke
+  sessionStorage, membedakan kedaluwarsa/dicabut/sudah dipakai/akun
+  berbeda, dan tidak membocorkan email tujuan; setelah masuk,
+  pengguna membuka kembali tautan asli. Demo meminta konfirmasi,
+  meng-escape data profil/video, dan tidak mengklaim terbit sebelum
+  status TikTok terkonfirmasi. Welcome mengarahkan pilihan post,
+  kalender, dan AI ke rute tetap masing-masing; tombol lewati selalu
+  ke dasbor. Pemeriksaan sesi login/daftar memakai HEAD dasbor
+  setelah gerbang sesi tanpa merender data akun, dan HTML
+  login/daftar tidak di-cache. Buat Post menawarkan cadangan manual
+  satu caption per pengguna/workspace/versi selama 30 menit di tab,
+  dengan penyaring pola sensitif umum; teksnya tidak terenkripsi dan
+  tidak untuk data rahasia. Katalog harga billing menjadi model
+  bersama dari konstanta backend, snapshot harga landing dijaga
+  `lint:ui`, dan panduan QRIS menekankan nominal akhir serta
+  pencegahan bayar ulang tanpa mengubah harga/diskon/perhitungan.
+  Banner hubung ulang hanya untuk Threads berstatus perlu otorisasi
+  ulang, klaim komisi referral tanpa sumber dihapus, dan panel
+  webhook mengelola URL dengan kunci API per tindakan; pencabutan
+  melaporkan hasil database sebenarnya dan kegagalan tidak
+  diklaim sukses. Ditambah 7 tes perilaku; total 203 tes lulus.
+  Batas jujur: gambar QR merchant resmi, aturan/ledger referral,
+  pilihan event dan riwayat pengiriman webhook, serta verifikasi
+  visual/WCAG browser nyata belum tersedia; Workers Builds masih
+  gagal dari konfigurasi lama sejak sebelum PR ini, sedangkan
+  Cloudflare Pages sukses.
+
 - UX pascalogin (PR #39): kalender, grid Statistik dan Langganan,
   aksen Navy, Jam tayang, sesi, dan 404 statis. Kalender mengisi
   baris Senin–Minggu penuh dengan tanggal luar bulan noninteraktif,
