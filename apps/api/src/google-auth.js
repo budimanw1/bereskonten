@@ -262,7 +262,9 @@ export async function currentUser(env, request) {
       return null;
     }
     const trialMs = row.trial_ends_at ? new Date(row.trial_ends_at).getTime() - Date.now() : 0;
-    return { ...row, session_id: sessionId, session_storage_id: storageId, trial_days_left: Math.max(0, Math.ceil(trialMs / 86400000)), trial_active: trialMs > 0 };
+    return Object.defineProperties({ ...row, trial_days_left: Math.max(0, Math.ceil(trialMs / 86400000)), trial_active: trialMs > 0 }, {
+      session_id: {value:sessionId}, session_storage_id: {value:storageId}
+    });
   } catch (e) { return null; }
 }
 

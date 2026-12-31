@@ -404,7 +404,9 @@ export function withObservability(handler, {
       return withRequestIdHeader(response, requestId);
     } catch (err) {
       const sensitive = /^\/(?:auth|account|connect|dashboard|invite|login|register|verify-email|check-email|reset-password|forgot-password|v1|mcp|webhooks|admin)(?:\/|$)/.test(route);
-      const safeError = sensitive ? new Error('Permintaan gagal diproses') : err;
+      const safeError = sensitive
+        ? Object.assign(new Error('Permintaan gagal diproses'), {status:err?.status ?? err?.statusCode})
+        : err;
       const classified = classifyError(safeError);
       const pending = recordObservedError(env, {
         error: safeError,

@@ -1,3 +1,4 @@
+import { safeKeyName } from '../../../packages/shared/src/key-metadata.js';
 import { dashboardHooks, ensureHookSchema } from './dashboard-webhooks.js';
 import { privateByDefault } from '../../../packages/shared/src/response-policy.js';
 import { removeWebhook } from './remove-webhook.js';
@@ -34,7 +35,7 @@ import { hasTokenEncryptionKey } from '../../../packages/shared/src/security.js'
 import { enforceRateLimit, encryptTokenValue, decryptToken, isEncryptedToken, verifyCsrf } from '../../../packages/shared/src/security.js';
 import { handleAccountSecurity } from './account-security.js';
 import { handleQrisListenerWebhook, handleQrisBillingRequest, isQrisBillingPath, qrisListenerConfigured } from './qris-payments.js';
-import { withObservability, observabilityReadiness, errorSummary, pruneErrorLogs, maybeSendErrorAlert, normalizeRoute, redactString } from './observability.js';
+import { withObservability, observabilityReadiness, errorSummary, pruneErrorLogs, maybeSendErrorAlert, normalizeRoute } from './observability.js';
 import { handleBillingVoucherRequest, isBillingVoucherPath, createVoucher, listVouchers, deactivateVoucher, expireBillingInvoices } from './billing-vouchers.js';
 import { handleAdmin, handleAdminRequest, requireSuperAdmin, ensureAdminSchema, isUserDisabled, postOwnerDisabled, isSuperAdmin } from './admin.js';
 import { getProfile, updateProfile, listPostingTimes, replacePostingTimes, addPostingTime, deletePostingTime, updateWorkspaceTimezone, nextQueueSlot, changePassword } from './profile-prefs.js';
@@ -48,7 +49,7 @@ import {
   deleteShopeeCredentials, shopeeProductOffers, shopeeGenerateShortLink,
   importShopeeOffer, shopeeConversionReport,
 } from './shopee-affiliate.js';
-import { corsPreflight, withSecurityHeaders, trustedHost, trustedOrigin, enforceRequestBodyLimit, fetchPublicHttps, validatePublicHttpsUrl } from './http-security.js';
+import { corsPreflight, withSecurityHeaders, trustedOrigin, enforceRequestBodyLimit, fetchPublicHttps, validatePublicHttpsUrl } from './http-security.js';
 import { permissionForRoute, RESOURCE_TABLES } from './route-permissions.js';
 import { canWorkspaceRole } from '../../../packages/shared/src/backend-hardening.js';
 import { CONNECT_PLATFORMS, createConnectLink, listConnectLinks, revokeConnectLink, resolveConnectToken, startConnectAttempt, connectContext, completeConnectAttempt, failConnectAttempt, connectPage, CONNECT_COOKIE_CLEAR, ensureConnectLinkSchema } from './connect-links.js';
@@ -967,6 +968,28 @@ async function enforceWorkspaceRoute(env, request, url, path) {
   return null;
 }
 
+// Persist ownership with credentials in the same statement. Never leave an unowned token.
+async function saveCallbackConnection(env, ctx, user, id, platform, access, refresh, external, scope, expiry) {
+  const owner = ctx?.ownerUserId || user?.id;
+  if (!owner || !access) throw new Error('Incomplete OAuth connection');
+  await ensureConnectLinkSchema(env);
+  const identifier = platform === 'tiktok' ? 'external_id' : 'open_id';
+  const stamp = now();
+  await env.DB.prepare(`INSERT INTO connections
+    (id,platform,access_token,refresh_token,${identifier},scope,expires_at,created_at,updated_at,user_id,workspace_id,connect_link_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .bind(id,platform,await encryptTokenValue(env,access),refresh ? await encryptTokenValue(env,refresh) : null,
+      external,scope,expiry,stamp,stamp,owner,ctx?.workspaceId || null,ctx?.linkId || null).run();
+}
+
+async function incompleteSync(env, ctx, id) {
+  // A partial Meta sync may already have linked some destinations. Keep those intact.
+  await env.DB.prepare(`DELETE FROM connections WHERE id = ?
+    AND NOT EXISTS (SELECT 1 FROM destinations WHERE connection_id = ?)`).bind(id,id).run().catch(()=>{});
+  await failConnectAttempt(env,ctx);
+  return callbackFailure(409);
+}
+
 const callbackCookies = new Map([
   ['google','bk_oauth_state'], ['tiktok','bk_tt_state'], ['meta','bk_meta_state'],
   ['threads','bk_th_state'], ['youtube','bk_yt_state'], ['linkedin','bk_li_state'], ['pinterest','bk_pin_state']
@@ -1187,15 +1210,10 @@ async function handleRequestInner(request, env) {
         await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT NOT NULL, external_id TEXT, access_token TEXT NOT NULL, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)').run();
         await ensureConnectLinkSchema(env).catch(() => {});
         const connId = crypto.randomUUID();
-        await env.DB.prepare('INSERT INTO connections (id, platform, external_id, access_token, refresh_token, scope, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .bind(connId, 'tiktok', tokenBody.open_id || null, await encryptTokenValue(env, tokenBody.access_token), tokenBody.refresh_token ? await encryptTokenValue(env, tokenBody.refresh_token) : null, tokenBody.scope || null,
-            tokenBody.expires_in ? new Date(Date.now() + tokenBody.expires_in * 1000).toISOString() : null, now(), now()).run();
-        // PENTING: koneksi platform TIDAK boleh menimpa bk_session (sesi login
-        // user Google/email). Cookie koneksi TikTok terpisah: bk_tiktok_conn.
-        await ensureConnectLinkSchema(env).catch(() => {});
-        const ownerUserId = connectCtx?.ownerUserId || loginUser?.id || null;
-        await env.DB.prepare('UPDATE connections SET user_id = ?, workspace_id = ?, connect_link_id = ? WHERE id = ?')
-          .bind(ownerUserId, connectCtx?.workspaceId || null, connectCtx?.linkId || null, connId).run();
+        const ownerUserId = connectCtx?.ownerUserId || loginUser?.id;
+        await saveCallbackConnection(env, connectCtx, loginUser, connId, 'tiktok',
+          tokenBody.access_token, tokenBody.refresh_token, tokenBody.open_id || null, tokenBody.scope || null,
+          tokenBody.expires_in ? new Date(Date.now() + tokenBody.expires_in * 1000).toISOString() : null);
         let synced = [];
         try {
           await env.DB.prepare('CREATE TABLE IF NOT EXISTS destinations (id TEXT PRIMARY KEY, platform TEXT, name TEXT, chat_id TEXT, username TEXT, created_at TEXT, updated_at TEXT)').run();
@@ -1211,6 +1229,7 @@ async function handleRequestInner(request, env) {
             metadata: { display_name: profile.display_name || null, avatar_url: profile.avatar_url || null, follower_count: profile.follower_count ?? null, video_count: profile.video_count ?? null },
           }, { ownerUserId, workspaceId: connectCtx?.workspaceId || null, connectionId: connId })];
         } catch (e) {}
+        if (!synced?.length) return incompleteSync(env, connectCtx, connId);
         if (connectCtx) {
           if (!(await completeConnectAttempt(env, connectCtx))) return callbackFailure(409);
           return new Response(connectPage({ link: { platform: 'tiktok' }, done: true, destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': CONNECT_COOKIE_CLEAR } });
@@ -1552,19 +1571,23 @@ async function handleRequestInner(request, env) {
         await ensureWorkspaceSchema(env); await ensureBackendHardeningSchema(env).catch(() => {});
         if (method === 'POST') {
           const form = await request.formData();
+          const expiry = form.get('expires_at');
+          if (expiry && (typeof expiry !== 'string' || !Number.isFinite(Date.parse(expiry)))) return fail(400,'invalid_expires_at','Tanggal kedaluwarsa tidak valid.');
           let dashScopes = ['read', 'write'];
           const requestedScopes = form.getAll('scopes').flatMap((v) => String(v).split(',')).map((v) => v.trim()).filter(Boolean);
           if (requestedScopes.length) {
             try { dashScopes = validateScopes(requestedScopes); }
-            catch (err) { return fail(err.status || 400, err.code || 'invalid_scope', err.message); }
+            catch (err) { return fail(400, 'invalid_scope', 'Izin kunci tidak valid.'); }
           }
           if (dashScopes.includes('admin') && !(await isSuperUserId(env, request.__bkUser.id))) {
             return fail(403, 'admin_scope_forbidden', 'Scope admin hanya untuk super admin BeresKonten');
           }
+          const id = crypto.randomUUID();
           const key = 'bk_' + [...crypto.getRandomValues(new Uint8Array(24))].map(b=>b.toString(16).padStart(2,'0')).join('');
           const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)))].map(b=>b.toString(16).padStart(2,'0')).join('');
-          await env.DB.prepare('INSERT INTO api_keys (id, name, key_hash, user_id, scopes, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(crypto.randomUUID(), form.get('name') || 'API key', digest, request.__bkUser.id, serializeScopes(dashScopes), form.get('expires_at') || null, now()).run();
-          return new Response(shellPage({ title: 'API key baru', active: 'api-key', user: request.__bkUser, body: newKeyView(key) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+          await env.DB.prepare('INSERT INTO api_keys (id, name, key_hash, user_id, scopes, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(id, safeKeyName(form.get('name')), digest, request.__bkUser.id, serializeScopes(dashScopes), expiry || null, now()).run();
+          if (request.headers.get('accept') === 'application/json') return json({id,api_key:key},201);
+          return new Response(shellPage({ title: 'API key baru', active: 'api-key', user: request.__bkUser, body: newKeyView(key,id) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
         }
         const { results } = await env.DB.prepare('SELECT id, name, scopes, expires_at, last_used_at, revoked_at, created_at FROM api_keys WHERE user_id = ? ORDER BY created_at DESC').bind(request.__bkUser.id).all();
         return new Response(shellPage({ title: 'API key', active: 'api-key', user: request.__bkUser, body: keyListView(results) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -1786,12 +1809,13 @@ async function handleRequestInner(request, env) {
       const data = await res.json().catch(()=>({}));
       if (!res.ok || !data.access_token) { await failConnectAttempt(env, connectCtx); return new Response(metaCallbackPage({ ok: false, error: data }), { headers: { 'content-type': 'text/html; charset=utf-8' } }); }
       await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT, open_id TEXT, access_token TEXT, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT)').run();
-      try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN open_id TEXT').run(); } catch(e) {} try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN scope TEXT').run(); } catch(e) {} try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch(e) {} const metaConnId = crypto.randomUUID(); await env.DB.prepare('INSERT INTO connections (id, platform, access_token, refresh_token, open_id, scope, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(metaConnId, 'meta', await encryptTokenValue(env, data.access_token), '', '', '', Date.now() + 5184000000, now(), now()).run();
-      await ensureConnectLinkSchema(env).catch(() => {});
-      await env.DB.prepare('UPDATE connections SET user_id = ?, workspace_id = ?, connect_link_id = ? WHERE id = ?')
-        .bind(connectCtx?.ownerUserId || metaUser?.id || null, connectCtx?.workspaceId || null, connectCtx?.linkId || null, metaConnId).run();
+      try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN open_id TEXT').run(); } catch(e) {} try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN scope TEXT').run(); } catch(e) {} try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch(e) {}
+      const metaConnId = crypto.randomUUID();
+      await saveCallbackConnection(env, connectCtx, metaUser, metaConnId, 'meta',
+        data.access_token, null, '', '', Date.now() + 5184000000);
       let synced = [];
       try { synced = await syncMetaDestinations(env, { accessToken: data.access_token, connectionId: metaConnId, ownerUserId: connectCtx?.ownerUserId || metaUser?.id || null, workspaceId: connectCtx?.workspaceId || null }); } catch (e) {}
+      if (!synced?.length) return incompleteSync(env, connectCtx, metaConnId);
       if (connectCtx) {
         if (!(await completeConnectAttempt(env, connectCtx))) return callbackFailure(409);
         return new Response(connectPage({ link: { platform: 'meta' }, done: true, destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': CONNECT_COOKIE_CLEAR } });
@@ -1837,12 +1861,13 @@ async function handleRequestInner(request, env) {
       } catch (e) {}
       await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT, open_id TEXT, access_token TEXT, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT)').run();
       try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN updated_at TEXT').run(); } catch(e) {}
-      try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch(e) {} const threadsConnId = crypto.randomUUID(); await env.DB.prepare('INSERT INTO connections (id, platform, access_token, refresh_token, open_id, scope, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(threadsConnId, 'threads', await encryptTokenValue(env, token), '', String(data.user_id || ''), 'threads_basic,threads_content_publish', expires, now(), now()).run();
-      await ensureConnectLinkSchema(env).catch(() => {});
-      await env.DB.prepare('UPDATE connections SET user_id = ?, workspace_id = ?, connect_link_id = ? WHERE id = ?')
-        .bind(connectCtx?.ownerUserId || threadsUser?.id || null, connectCtx?.workspaceId || null, connectCtx?.linkId || null, threadsConnId).run();
+      try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch(e) {}
+      const threadsConnId = crypto.randomUUID();
+      await saveCallbackConnection(env, connectCtx, threadsUser, threadsConnId, 'threads',
+        token, null, String(data.user_id || ''), 'threads_basic,threads_content_publish', expires);
       let synced = [];
       try { synced = await syncThreadsDestination(env, { accessToken: token, connectionId: threadsConnId, ownerUserId: connectCtx?.ownerUserId || threadsUser?.id || null, workspaceId: connectCtx?.workspaceId || null }); } catch (e) {}
+      if (!synced?.length) return incompleteSync(env, connectCtx, threadsConnId);
       if (connectCtx) {
         if (!(await completeConnectAttempt(env, connectCtx))) return callbackFailure(409);
         return new Response(connectPage({ link: { platform: 'threads' }, done: true, destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': CONNECT_COOKIE_CLEAR } });
@@ -1878,10 +1903,8 @@ async function handleRequestInner(request, env) {
       if (!data.refresh_token) return await ytFail('Google tidak memberi refresh token, jadi koneksi akan mati dalam 1 jam. Cabut akses BeresKonten di myaccount.google.com/permissions lalu hubungkan ulang.');
       try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch (e) {}
       const connId = crypto.randomUUID();
-      await env.DB.prepare('INSERT INTO connections (id, platform, access_token, refresh_token, open_id, scope, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(connId, 'youtube', await encryptTokenValue(env, data.access_token), data.refresh_token ? await encryptTokenValue(env, data.refresh_token) : '', '', data.scope || YT_SCOPES, Date.now() + (data.expires_in || 3600) * 1000, now(), now()).run();
-      await ensureConnectLinkSchema(env).catch(() => {});
-      await env.DB.prepare('UPDATE connections SET user_id = ?, workspace_id = ?, connect_link_id = ? WHERE id = ?')
-        .bind(connectCtx?.ownerUserId || ytUser?.id || null, connectCtx?.workspaceId || null, connectCtx?.linkId || null, connId).run();
+      await saveCallbackConnection(env, connectCtx, ytUser, connId, 'youtube',
+        data.access_token, data.refresh_token, '', data.scope || YT_SCOPES, Date.now() + (data.expires_in || 3600) * 1000);
       let synced = []; let syncError = null;
       try { synced = await syncYoutubeDestination(env, { accessToken: data.access_token, connectionId: connId, ownerUserId: connectCtx?.ownerUserId || ytUser?.id || null, workspaceId: connectCtx?.workspaceId || null }); } catch (e) { syncError = e.message; }
       if (syncError) { await env.DB.prepare('DELETE FROM connections WHERE id = ?').bind(connId).run().catch(() => {}); return await ytFail('Sinkron channel gagal, koneksi tidak disimpan: ' + syncError); }
@@ -1891,6 +1914,7 @@ async function handleRequestInner(request, env) {
         AND open_id = (SELECT open_id FROM connections WHERE id = ?)
         AND COALESCE(user_id, '') = COALESCE((SELECT user_id FROM connections WHERE id = ?), '')
         AND id NOT IN (SELECT connection_id FROM destinations WHERE connection_id IS NOT NULL)`).bind(connId, connId, connId).run().catch(() => {});
+      if (!synced?.length) return incompleteSync(env, connectCtx, connId);
       if (connectCtx) {
         if (!(await completeConnectAttempt(env, connectCtx))) return callbackFailure(409);
         const headers = new Headers({ 'content-type': 'text/html; charset=utf-8' });
@@ -1929,18 +1953,17 @@ async function handleRequestInner(request, env) {
       try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN updated_at TEXT').run(); } catch(e) {}
       try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch(e) {}
       const connId = crypto.randomUUID();
-      await env.DB.prepare('INSERT INTO connections (id, platform, access_token, refresh_token, open_id, scope, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(connId, 'linkedin', await encryptTokenValue(env, data.access_token), data.refresh_token ? await encryptTokenValue(env, data.refresh_token) : '', '', data.scope || linkedinScopes(env), Date.now() + (data.expires_in || 5184000) * 1000, now(), now()).run();
-      await ensureConnectLinkSchema(env).catch(() => {});
-      await env.DB.prepare('UPDATE connections SET user_id = ?, workspace_id = ?, connect_link_id = ? WHERE id = ?')
-        .bind(connectCtx?.ownerUserId || liUser?.id || null, connectCtx?.workspaceId || null, connectCtx?.linkId || null, connId).run();
+      await saveCallbackConnection(env, connectCtx, liUser, connId, 'linkedin',
+        data.access_token, data.refresh_token, '', data.scope || linkedinScopes(env), Date.now() + (data.expires_in || 5184000) * 1000);
       let synced = []; let syncError = null;
       try {
         const out = await syncLinkedinDestinations(env, upsertDestination, { accessToken: data.access_token, connectionId: connId, scope: data.scope || linkedinScopes(env), ownerUserId: connectCtx?.ownerUserId || liUser?.id || null, workspaceId: connectCtx?.workspaceId || null });
         synced = out.destinations;
         if (out.profile?.sub) await env.DB.prepare('UPDATE connections SET open_id = ? WHERE id = ?').bind(String(out.profile.sub), connId).run().catch(() => {});
       } catch (e) { syncError = e.message; }
-      if (syncError) return await liFail('Token tersimpan tapi sinkron profil LinkedIn gagal: ' + syncError);
+      if (syncError) return incompleteSync(env, connectCtx, connId);
       const clearState = 'bk_li_state=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax';
+      if (!synced?.length) return incompleteSync(env, connectCtx, connId);
       if (connectCtx) {
         if (!(await completeConnectAttempt(env, connectCtx))) return callbackFailure(409);
         const headers = new Headers({ 'content-type': 'text/html; charset=utf-8' });
@@ -1979,18 +2002,17 @@ async function handleRequestInner(request, env) {
       try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN updated_at TEXT').run(); } catch(e) {}
       try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch(e) {}
       const connId = crypto.randomUUID();
-      await env.DB.prepare('INSERT INTO connections (id, platform, access_token, refresh_token, open_id, scope, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(connId, 'pinterest', await encryptTokenValue(env, data.access_token), data.refresh_token ? await encryptTokenValue(env, data.refresh_token) : '', '', data.scope || pinterestScopes(env), Date.now() + (data.expires_in || 2592000) * 1000, now(), now()).run();
-      await ensureConnectLinkSchema(env).catch(() => {});
-      await env.DB.prepare('UPDATE connections SET user_id = ?, workspace_id = ?, connect_link_id = ? WHERE id = ?')
-        .bind(connectCtx?.ownerUserId || pinUser?.id || null, connectCtx?.workspaceId || null, connectCtx?.linkId || null, connId).run();
+      await saveCallbackConnection(env, connectCtx, pinUser, connId, 'pinterest',
+        data.access_token, data.refresh_token, '', data.scope || pinterestScopes(env), Date.now() + (data.expires_in || 2592000) * 1000);
       let synced = []; let syncError = null; let boardNote = null;
       try {
         const out = await syncPinterestDestinations(env, upsertDestination, { accessToken: data.access_token, connectionId: connId, ownerUserId: connectCtx?.ownerUserId || pinUser?.id || null, workspaceId: connectCtx?.workspaceId || null });
         synced = out.destinations; boardNote = out.board_note;
         if (out.profile?.username) await env.DB.prepare('UPDATE connections SET open_id = ? WHERE id = ?').bind(String(out.profile.username), connId).run().catch(() => {});
       } catch (e) { syncError = e.message; }
-      if (syncError) return await pinFail('Token tersimpan tapi sinkron akun/board Pinterest gagal: ' + syncError);
+      if (syncError) return incompleteSync(env, connectCtx, connId);
       const clearState = 'bk_pin_state=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax';
+      if (!synced?.length) return incompleteSync(env, connectCtx, connId);
       if (connectCtx) {
         if (!(await completeConnectAttempt(env, connectCtx))) return callbackFailure(409);
         const headers = new Headers({ 'content-type': 'text/html; charset=utf-8' });
@@ -2257,8 +2279,8 @@ async function handleRequestInner(request, env) {
       }
 
 
-      if (path === '/v1/api-keys' && method === 'GET') { await ensureBackendHardeningSchema(env); const {results}=await env.DB.prepare('SELECT id,name,scopes,expires_at,last_used_at,revoked_at,created_at FROM api_keys WHERE user_id=? ORDER BY created_at DESC').bind(apiUserId).all(); return json({data:results.map(x=>({...x,scopes:effectiveScopes(x)}))}); }
-      if (path === '/v1/api-keys' && method === 'POST') { try { await ensureBackendHardeningSchema(env); const scopes=validateScopes(body.scopes||['read','write']); if (scopes.includes('admin') && !(await isSuperUserId(env, apiUserId))) return fail(403,'admin_scope_forbidden','Scope admin hanya untuk super admin BeresKonten'); if(body.expires_at&&Number.isNaN(Date.parse(body.expires_at))) return fail(400,'invalid_expires_at','expires_at harus tanggal ISO'); const key='bk_'+[...crypto.getRandomValues(new Uint8Array(24))].map(b=>b.toString(16).padStart(2,'0')).join(''); const id=crypto.randomUUID(); await env.DB.prepare('INSERT INTO api_keys (id,name,key_hash,user_id,scopes,expires_at,created_at) VALUES (?,?,?,?,?,?,?)').bind(id,String(body.name||'API key').slice(0,80),await sha256(key),apiUserId,serializeScopes(scopes),body.expires_at||null,now()).run(); return json({data:{id,name:body.name||'API key',scopes,expires_at:body.expires_at||null,api_key:key}},201); } catch(err){return fail(err.status||400,err.code||'api_key_create_failed',err.message);} }
+      if (path === '/v1/api-keys' && method === 'GET') { await ensureBackendHardeningSchema(env); const {results}=await env.DB.prepare('SELECT id,name,scopes,expires_at,last_used_at,revoked_at,created_at FROM api_keys WHERE user_id=? ORDER BY created_at DESC').bind(apiUserId).all(); return json({data:results.map(x=>({...x,name:safeKeyName(x.name),scopes:effectiveScopes(x)}))}); }
+      if (path === '/v1/api-keys' && method === 'POST') { try { await ensureBackendHardeningSchema(env); const scopes=validateScopes(body.scopes||['read','write']); if (scopes.includes('admin') && !(await isSuperUserId(env, apiUserId))) return fail(403,'admin_scope_forbidden','Scope admin hanya untuk super admin BeresKonten'); if(body.expires_at&&Number.isNaN(Date.parse(body.expires_at))) return fail(400,'invalid_expires_at','expires_at harus tanggal ISO'); const key='bk_'+[...crypto.getRandomValues(new Uint8Array(24))].map(b=>b.toString(16).padStart(2,'0')).join(''); const id=crypto.randomUUID(); await env.DB.prepare('INSERT INTO api_keys (id,name,key_hash,user_id,scopes,expires_at,created_at) VALUES (?,?,?,?,?,?,?)').bind(id,safeKeyName(body.name),await sha256(key),apiUserId,serializeScopes(scopes),body.expires_at||null,now()).run(); return json({data:{id,name:safeKeyName(body.name),scopes,expires_at:body.expires_at||null,api_key:key}},201); } catch(err){return fail(err.status===400?400:500,'api_key_create_failed','Periksa izin dan masa berlaku. Periksa daftar sebelum mencoba lagi.');} }
       const apiKeyMatch=path.match(/^\/v1\/api-keys\/([^/]+)$/); if(apiKeyMatch&&method==='DELETE'){const ok=await revokeApiKey(env,apiUserId,decodeURIComponent(apiKeyMatch[1]));return ok?json({ok:true,revoked:true}):fail(404,'not_found','API key tidak ditemukan');}
       if (path === '/v1/errors' && method === 'GET') return json({data:await listErrorLogs(env,{userId:apiUserId,limit:Number(url.searchParams.get('limit'))||50})});
       if (path === '/v1/errors/summary' && method === 'GET') return json({data:await errorSummary(env,{sinceHours:Number(url.searchParams.get('since_hours'))||24,topLimit:Number(url.searchParams.get('top_limit'))||10})});

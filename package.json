@@ -6,6 +6,7 @@
   "name": "bereskonten",
   "private": true,
   "scripts": {
+    "build:worker": "npx --yes wrangler@4.177.0 deploy --dry-run --config worker/wrangler.toml --outdir worker/.wrangler/build",
     "start": "node src/server.js",
     "test": "node --test",
     "lint:ui": "node scripts/lint-ui.mjs",
