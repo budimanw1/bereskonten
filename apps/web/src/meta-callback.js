@@ -15,7 +15,9 @@ export function metaCallbackPage({ ok, destinations = [], error, platform = 'Met
   const title = success ? `${platform} berhasil tersambung` : `${platform} belum tersambung`;
   const errorText = typeof error === 'string' ? error : (error?.error_message || error?.message || '');
   const errorType = (error && typeof error === 'object' && (error.error_type || error.type)) || '';
-  const retry = retryUrl || (platform === 'Threads' ? URLS.threads : URLS.meta);
+  const starts = { Meta: URLS.meta, Threads: URLS.threads, YouTube: '/auth/youtube/start',
+    LinkedIn: '/auth/linkedin/start', Pinterest: '/auth/pinterest/start', TikTok: URLS.tiktok };
+  const retry = retryUrl || starts[platform] || '/dashboard/accounts';
   const icons = {
     check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l4 4L19 6"/></svg>',
     error: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 17h.01"/></svg>',
@@ -36,7 +38,7 @@ export function metaCallbackPage({ ok, destinations = [], error, platform = 'Met
   };
   const cards = accounts.map(({ platform, name }) => {
     const info = platforms[String(platform ?? '').trim().toLowerCase()];
-    const label = info?.label || String(platform ?? '').trim() || 'Akun Meta';
+    const label = info?.label || String(platform ?? '').trim() || 'Akun sosial';
     const icon = info?.icon || 'account';
     return `<li class="account-card"><span class="platform-icon ${icon}">${icons[icon]}</span><div class="account-info"><span class="platform-label">${esc(label)}</span><strong class="account-name" dir="auto">${esc(String(name ?? '').trim() || 'Akun tanpa nama')}</strong></div><span class="badge">${icons.check}Tersambung</span></li>`;
   }).join('');
@@ -46,22 +48,22 @@ export function metaCallbackPage({ ok, destinations = [], error, platform = 'Met
   const body = success ? `
     <div class="hero">
       <div class="status-icon success">${icons.check}</div>
-      <h1 id="page-title">Meta berhasil tersambung!</h1>
-      <p class="description">Akun Meta kamu sudah terhubung ke BeresKonten. ${accounts.length ? 'Sekarang kamu bisa mulai menyiapkan konten.' : 'Periksa akun tujuan di dashboard sebelum membuat postingan.'}</p>
+      <h1 id="page-title">${esc(title)}</h1>
+      <p class="description">Akun ${esc(platform)} kamu sudah terhubung ke BeresKonten. ${accounts.length ? 'Sekarang kamu bisa mulai menyiapkan konten.' : 'Periksa akun tujuan di dashboard sebelum membuat postingan.'}</p>
     </div>
     <section class="section" aria-labelledby="accounts-title">
       <div class="section-heading"><h2 id="accounts-title">Akun terhubung</h2><span class="count">${accounts.length} akun</span></div>
-      ${accounts.length ? `<ul class="account-list">${cards}</ul>` : '<p class="empty-state">Belum ada akun tujuan yang terdeteksi. Periksa pilihan akun dan izin akses Meta, lalu hubungkan kembali jika diperlukan.</p>'}
+      ${accounts.length ? `<ul class="account-list">${cards}</ul>` : '<p class="empty-state">Belum ada akun tujuan yang terdeteksi. Periksa pilihan akun dan izin akses platform, lalu hubungkan kembali jika diperlukan.</p>'}
     </section>
     <section class="guide" aria-labelledby="next-title">
       <h2 id="next-title">Langkah selanjutnya</h2>
       <ol class="steps">${accounts.length
         ? '<li>Buka dashboard dan pilih Buat post.</li><li>Pilih akun tujuan, lalu siapkan konten dan caption.</li><li>Pilih waktu tayang atau terbitkan sekarang.</li>'
-        : '<li>Buka pengaturan akun di dashboard.</li><li>Periksa akun yang tersedia untuk dihubungkan.</li><li>Hubungkan ulang Meta jika akun belum muncul.</li>'}</ol>
+        : '<li>Buka pengaturan akun di dashboard.</li><li>Periksa akun yang tersedia untuk dihubungkan.</li><li>Hubungkan ulang jika akun belum muncul.</li>'}</ol>
     </section>
     <nav class="actions" aria-label="Navigasi utama">
       <a class="button primary" href="${URLS.dashboard}">Ke dasbor ${icons.arrow}</a>
-      ${accounts.length ? '' : `<a class="button secondary" href="${URLS.meta}">${icons.retry} Hubungkan ulang Meta</a>`}
+      ${accounts.length ? '' : `<a class="button secondary" href="${esc(retry)}">${icons.retry} Hubungkan ulang ${esc(platform)}</a>`}
     </nav>
     <section class="connect" aria-labelledby="connect-title">
       <h2 id="connect-title">Hubungkan akun lainnya</h2>
@@ -78,7 +80,7 @@ export function metaCallbackPage({ ok, destinations = [], error, platform = 'Met
       <h2 id="retry-title">Sebelum mencoba lagi</h2>
       <ol class="steps">
         <li>Pastikan kamu masuk ke akun yang benar.</li>
-        <li>Pilih Fanspage atau akun yang ingin dihubungkan.</li>
+        <li>Pilih akun yang ingin dihubungkan.</li>
         <li>Tinjau dan setujui izin yang diperlukan hingga proses selesai.</li>
       </ol>
     </section>
@@ -96,7 +98,7 @@ export function metaCallbackPage({ ok, destinations = [], error, platform = 'Met
 ${tokens}${publicPalette}
 ${accessibility}
 ${wordmarkStyles}
-:root{color-scheme:light;--navy:#1C2C50;--navy-hover:#12203e;--pink:#EC4380;--background:#f5f7fb;--muted:#52617a;--border:#e0e6ef;--green:#10734c;--green-soft:#e8f8ef;--red:#b42336;--red-soft:#fff0f2;--radius:16px}
+:root{--navy:#1C2C50;--navy-hover:#12203e;--pink:#EC4380;--background:#f5f7fb;--muted:#52617a;--border:#e0e6ef;--green:#10734c;--green-soft:#e8f8ef;--red:#b42336;--red-soft:#fff0f2;--radius:16px}
 *{box-sizing:border-box}body{margin:0;min-height:100dvh;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--background);color:var(--navy);line-height:1.6;-webkit-font-smoothing:antialiased}
 h1,h2,p,ul,ol{margin:0}svg{display:block;width:20px;height:20px;flex-shrink:0}a{color:inherit;text-decoration:none}
 a:focus-visible{outline:3px solid #b52159;outline-offset:4px}
@@ -157,6 +159,13 @@ h2{font-size:15px;font-weight:700}
 @media(max-width:42rem){.social-buttons{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:22rem){.account-card{grid-template-columns:minmax(0,1fr)}.account-card .badge{grid-column:1}}
 header.brand .bk-brand{font-size:1.3rem}
+body{--navy:var(--bk-ink);--background:var(--bk-page);--border:var(--bk-line);--muted:var(--bk-muted);color:var(--bk-ink);background:var(--bk-page)}
+.panel :is(.account-card,.secondary){background:var(--bk-paper);color:var(--bk-ink)}
+.panel :is(.guide,.count,.empty-state,.steps li::before),.panel .secondary:hover{background:var(--bk-page);border-color:var(--bk-line)}
+.secondary .social-icon{display:grid;place-items:center;background:white;border-radius:50%;padding:2px}
+.section-heading,.actions{flex-wrap:wrap}
+.panel .status-icon{box-shadow:none}
+@media(max-width:24rem){.panel .account-card{grid-template-columns:minmax(0,1fr)}.panel .account-card>*{grid-column:1}}
 </style></head>
 <body><div class="page">
 <header class="brand">${publicBrand}</header>
