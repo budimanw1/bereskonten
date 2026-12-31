@@ -3,6 +3,8 @@
 export const settingsThemeScript = `
 (() => {
   const id = document.currentScript.dataset.user;
+  // Clear the brief loop guard once the authenticated shell actually renders.
+  try { if (id) sessionStorage.removeItem('bk.auth.redirectAt'); } catch {}
   const key = id && 'bk.settings.theme.' + id;
   const accentKey = id && 'bk.settings.accent.' + id;
   const accents = ['Navy','Pink','Ungu','Oranye','Monokrom'];
@@ -49,7 +51,7 @@ export const navyTokens = `
 
 export const settingsThemeStyles = `
 ${navyTokens}
- /* One selected accent. Keep action fills distinct from text on dark surfaces. */
+/* One selected accent. Keep action fills distinct from text on dark surfaces. */
 :root[data-accent=Pink]{--action-fill:#a3164f;--action-hover:#82113f;--action-soft:#fff0f6;--action-light:#ffb4d1}
 :root[data-accent=Ungu]{--action-fill:#5b328c;--action-hover:#43256a;--action-soft:#f1eafa;--action-light:#dcc0ff}
 :root[data-accent=Oranye]{--action-fill:#93400c;--action-hover:#723009;--action-soft:#fff0e1;--action-light:#ffc597}
@@ -137,8 +139,11 @@ html[data-settings-theme=dark] #konten #view :is(.bk-ui a:not(.bk-button,.connec
 html[data-settings-theme=dark] #konten #view :is(.bk-ui a.bk-button--primary,.primary):not(:disabled){color:white}
 html[data-settings-theme=dark] #konten #view :is(.bi-plan,.cp-target,.cp-options label,.pf-choice):has(:checked){border-color:var(--bk-action)}
 html[data-settings-theme=dark] #konten :focus-visible{outline:3px solid var(--bk-focus)!important;outline-offset:3px!important}
+html[data-settings-theme] #konten #view #cal-grid :focus-visible{outline-offset:-3px!important}
+html[data-settings-theme] #konten #view #cal-grid .cal-day[aria-current=date]:focus-visible{outline-color:white!important}
 @media(forced-colors:active){
-  html[data-settings-theme] #konten :focus-visible{outline-color:Highlight!important}
+  html[data-settings-theme] #konten :focus-visible,
+  html[data-settings-theme] #konten #view #cal-grid .cal-day[aria-current=date]:focus-visible{outline-color:Highlight!important}
   #view :is(.cal-anchor,.bi-plan:has(:checked),.pf-choice:has(:checked)){outline:2px solid Highlight;outline-offset:-2px}
 }
 `;

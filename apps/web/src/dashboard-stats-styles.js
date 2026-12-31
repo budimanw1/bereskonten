@@ -7,7 +7,8 @@ export const statsStyles = `
   overflow-wrap:anywhere;
 }
 .bk-stats :is(ul,ol,p,h2,dl,dd){margin:0;padding:0;list-style:none}
-.bk-stats :is(.st-filters,.st-grid,.st-section li,.st-section,.st-context){
+/* Keep the shared single-column fallback weaker than each responsive layout. */
+.bk-stats :where(.st-filters,.st-grid,.st-section li,.st-section,.st-context){
   display:grid;gap:var(--spacing-bk-md);grid-template-columns:minmax(0,1fr)
 }
 .bk-stats .st-comparison{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--spacing-bk-lg);align-items:start}
@@ -15,7 +16,12 @@ export const statsStyles = `
 .bk-stats .st-section>.bk-button{justify-self:start}
 .bk-stats .st-section>.bk-help{max-width:68ch}
 .bk-stats .st-native .bk-row{max-width:36rem}
-.bk-stats .st-grid>div{display:grid;gap:.25rem;align-content:start}
+.bk-stats .st-grid>div{display:grid;grid-template-columns:minmax(0,1fr);gap:.25rem;align-content:start}
+.bk-stats .st-grid>div.bk-card{padding:var(--spacing-bk-lg)}
+.bk-stats .st-section :is(ul,ol){min-width:0}
+.bk-stats .st-account>div,.bk-stats .st-delivery b{overflow-wrap:anywhere}
+.bk-stats .st-response{min-width:0;overflow-wrap:anywhere}
+.bk-stats .st-native .bk-row>*{min-width:0;max-width:100%}
 .bk-stats .st-response .st-grid>div{padding:.75rem;border-inline-start:3px solid var(--bk-action);background:var(--color-bk-page)}
 .bk-stats .st-response .st-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,11rem),1fr))}
 .bk-stats .st-context{gap:var(--spacing-bk-xs)}
@@ -79,7 +85,7 @@ export const statsStyles = `
   #view .bk-stats .st-filters{grid-template-columns:minmax(0,1fr)}
   .bk-stats .st-actions .bk-button{flex:1 1 8rem}
   .bk-stats .st-section li{grid-template-columns:minmax(0,1fr)}
-  .bk-stats .st-grid .bk-card{padding:var(--spacing-bk-md)}
+  .bk-stats .st-grid>div.bk-card{padding:var(--spacing-bk-md)}
   .bk-stats .st-native .bk-button{width:100%}
 }
 @container stats (max-width:20rem){

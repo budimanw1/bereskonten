@@ -5,7 +5,8 @@ export const billingStyles = `
 }
 #bi [hidden],#bi :is(p,ul):empty,#bi dialog:not([open]){display:none!important}
 #bi :is(h2,h3,p,ul,fieldset,dl,dd,li){margin:0;padding:0}
-#bi :is(.bi-current,.bi-checkout,.bi-plans,.bi-fields,.bi-box,.bi-plan,dl,#bi-history,#bi-detail,#bi-order,#bi-confirm){
+/* IDs inside :is() used to override every column breakpoint, including plan cards. */
+#bi :where(.bi-current,.bi-checkout,.bi-plans,.bi-fields,.bi-box,.bi-plan,dl,#bi-history,#bi-detail,#bi-order,#bi-confirm){
   display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:var(--bi-gap);min-width:0
 }
 #bi :is(.bi-row,.bi-code){display:flex;align-items:center;gap:.75rem;justify-content:space-between;flex-wrap:wrap}
@@ -33,10 +34,15 @@ export const billingStyles = `
 #bi .bi-checkout .bi-box{gap:.625rem}
 #bi .bi-box>p:not([role]){color:var(--mut);font-size:var(--text-bk-note)}
 #bi .bi-current a{justify-self:start}
+#bi .bi-current [role=status]{overflow-wrap:anywhere;max-width:100%}
+#bi .bi-plan .bi-row{flex-wrap:nowrap;align-items:center}
+#bi .bi-plan .bi-row input{flex:none}
+#bi #bi-history:has(#bi-list:empty){row-gap:.5rem}
+#bi #bi-list button{max-width:100%;white-space:normal}
 #bi .bi-plan:focus-within{outline:3px solid var(--bk-focus);outline-offset:2px}
 #bi .bi-code{margin-block:.5rem;gap:.5rem}
 #bi .bi-code input{flex:1 1 10rem;min-width:0}
-#bi :is(.bi-box,#bi-confirm){background:var(--color-bk-page);padding:var(--bi-gap);border-radius:var(--radius-bk-card,8px);gap:.75rem}
+#bi :where(.bi-box,#bi-confirm){background:var(--color-bk-page);padding:var(--bi-gap);border-radius:var(--radius-bk-card,8px);gap:.75rem}
 #bi dl{gap:.5rem}
 #bi dl .bi-row{gap:.25rem .75rem}
 #bi dt{color:var(--mut)}
@@ -64,7 +70,7 @@ html:has(#bi dialog[open]){overflow:hidden}
 #bi #bi-detail .bi-box{text-align:center;justify-items:center;gap:.375rem}
 #bi .bi-total{user-select:all}
 #bi :focus-visible{outline:3px solid var(--bk-focus,#175ac2)!important;outline-offset:3px!important}
-@container billing (max-width:49rem){
+@container billing (max-width:50rem){
   #bi .bi-plans{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @container billing (max-width:41rem){

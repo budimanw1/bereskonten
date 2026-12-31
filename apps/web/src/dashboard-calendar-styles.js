@@ -23,11 +23,13 @@ export const calendarStyles = `
 .cal-vacant .cal-day::after{content:"+";order:2;opacity:0;line-height:inherit}
 
 .cal-vacant .cal-day:is(:hover,:focus-visible)::after{opacity:1}
+#cal-grid .cal-day{font-variant-numeric:tabular-nums;padding-inline:0}
 #cal-grid .cal-day[aria-current=date]{font-weight:700;text-decoration:underline;text-underline-offset:.2em}
 #cal-grid .cal-day[aria-current=date]:hover{background:var(--color-bk-hover);color:white}
 #cal-grid .cal-vacant .cal-day:hover:not([aria-current]){background:var(--bk-selection-bg);color:var(--bk-selection-ink)}
 #cal-grid .cal-cell:focus-within{box-shadow:inset 0 0 0 2px var(--bk-focus)}
 #cal-grid .cal-chip{overflow-wrap:anywhere}
+#cal-grid .cal-jump{overflow-wrap:anywhere;min-width:0}
 .cal-cell .cal-day{align-self:start;min-width:var(--target)}
 #cal-grid a{font-size:var(--text-bk-note);font-weight:500;line-height:var(--text-bk-note--line-height);min-height:var(--target);padding:var(--spacing-bk-sm);text-decoration:none;display:block;color:var(--color-bk-action);border-radius:var(--radius-bk-control)}
 #cal-grid .cal-chip{color:var(--color-bk-ink);background:var(--color-bk-page);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-height:3.5rem}
@@ -50,7 +52,7 @@ html:has(.bk-calendar dialog[open]){overflow:hidden}
   #cal-grid .cal-day,#cal-grid .cal-jump{width:100%;min-width:0;padding:0;display:grid;place-items:center;text-align:center}
   #cal-grid .cal-vacant .cal-day{display:grid;place-items:center;justify-content:center;padding:0;flex:none}
   .cal-vacant .cal-day::after{display:none}
-  #cal-grid .cal-jump{font-size:var(--text-bk-badge);line-height:var(--text-bk-badge--line-height)}
+  #cal-grid .cal-jump{white-space:normal;font-size:var(--text-bk-badge);line-height:var(--text-bk-badge--line-height)}
 }
 @container calendar (width < 36rem){
   .bk-calendar .cal-tools{padding:var(--spacing-bk-md)}

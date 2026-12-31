@@ -116,7 +116,7 @@ export const recoveryClient = `
     }[id];
     const ws=form.elements.namedItem('workspace_id')?.value;
     if (selector && (id!=='jam-posting'||ws)) bind(form,['settings',id,ws],selector,
-      id==='jam-posting'?'Zona waktu dan perubahan jam pada slot lama (tanpa label)':id==='profil'?'Pilihan zona waktu':'Pilihan pengaturan');
+      id==='jam-posting'?'Zona waktu dan perubahan jam tayang yang sudah ada (tanpa label)':id==='profil'?'Pilihan zona waktu':'Pilihan pengaturan');
   }
   document.querySelectorAll('form[data-save]').forEach(bindSettings);
   document.addEventListener('bk-slots-loaded',event=>bindSettings(event.target));

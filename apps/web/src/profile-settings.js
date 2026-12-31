@@ -66,7 +66,7 @@ function schedule(v) {
     <input type="hidden" name="workspace_id" value="${esc(v.workspace_id || 'main')}">
     ${timezone('Zona waktu ruang kerja','workspace_timezone',zone)}
     <div class="pf-next"><strong>Jadwal antrean berikutnya</strong>
-      <p>${stamp?esc(stamp+' · '+zone):rows.length?'Waktu tayang berikutnya belum tersedia.':'Belum ada jam tayang. Tambahkan jam untuk menggunakan antrean otomatis.'}</p></div>
+      <p>${stamp?esc(stamp+' · '+zone):rows.length?'Waktu tayang berikutnya belum tersedia.':'Belum ada jam tayang. Tambahkan waktu tayang untuk menggunakan antrean otomatis.'}</p></div>
     <div class="pf-list">${rows.map(slot).join('')}</div>
     <template>${slot()}</template>
     <div class="pf-row"><button type="button" class="bk-button" data-add>${icon('plus')}Tambah jam tayang</button>
@@ -128,7 +128,7 @@ export function settingsView(user, v={}, saved=false) {
       <div>${sections.map(([key,label])=>`<a href="#${key}">${label}</a>`).join('')}</div>
     </nav>
     <div class="pf-main">
-      ${v.error?`<p class="bk-card" role="alert">${esc(v.error)}</p>`:saved?'<p class="bk-card pf-good" role="status">Pengaturan tersimpan.</p>':''}
+      ${v.error?`<p class="bk-card" role="alert">${esc(String(v.error).replaceAll('Jam posting','Jam tayang').replaceAll('jam posting','jam tayang'))}</p>`:saved?'<p class="bk-card pf-good" role="status">Pengaturan tersimpan.</p>':''}
       ${sections.map(([key,title,glyph])=>`<section class="bk-card" id="${key}" tabindex="-1" aria-labelledby="pf-${key}">
         <h2 class="bk-heading" id="pf-${key}">${icon(glyph)}${title}</h2>${panels[key]}
       </section>`).join('')}

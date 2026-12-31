@@ -133,7 +133,9 @@ export const profileClient = `
     try {
       const response = await fetch(form.action,{method:'POST',body:data,mode:'same-origin',cache:'no-store'});
       const url = new URL(response.url);
-      const error = url.searchParams.get('error');
+      const error = fields.workspace_id
+        ? url.searchParams.get('error')?.replaceAll('Jam posting','Jam tayang').replaceAll('jam posting','jam tayang').replaceAll('workspace','ruang kerja')
+        : url.searchParams.get('error');
       if (error || !response.ok || url.pathname!=='/dashboard/settings' || !url.searchParams.has('ok')) {
         msg.dataset.state = 'error';
         msg.textContent = error || (url.pathname==='/login'?'Sesi berakhir. Masuk kembali.':'Penyimpanan belum terkonfirmasi. Periksa koneksi dan muat ulang.');

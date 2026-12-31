@@ -59,7 +59,7 @@ function nativePanel(f,account) {
 
 export function stats({statsFilter:f,statsPosts,destinations=[],error},statuses,time) {
   const reset='/dashboard/stats'+(f?.ws?'?workspace_id='+encodeURIComponent(f.ws):'');
-  if(error || !f || !Array.isArray(statsPosts)) return `<div class="bk-ui bk-card bk-stack" role="alert">
+  if(error || !f || !Array.isArray(statsPosts)) return `<div class="bk-ui bk-card bk-stack bk-stats" role="alert">
     <p>Statistik belum dapat dimuat. Periksa akses akun atau coba lagi.</p><a class="bk-button" href="${reset}">Muat ulang</a></div>`;
   const accounts=destinations.filter(a=>(!f.platform || a.platform===f.platform) && (!f.account || a.id===f.account));
   const visible=new Map(accounts.map(a=>[a.id,a]));
@@ -92,9 +92,9 @@ export function stats({statsFilter:f,statsPosts,destinations=[],error},statuses,
     const missing=!destinations.length;
     const title=missing?'Belum ada data akun atau post':scoped?'Tidak ada post yang cocok':'Belum ada post pada periode ini';
     const message=missing?'Periksa akun sosial yang terhubung untuk mulai memantau publikasi.':'Ubah periode atau pilih akun lain untuk melihat aktivitas yang tersedia.';
-    return intro+card(title,help(message)+`<div class="bk-row">
+    return intro+'<div class="st-comparison">'+card(title,help(message)+`<div class="bk-row">
       <a class="bk-button" href="${missing?'/dashboard/accounts':reset}">${missing?'Periksa akun sosial':'Atur ulang filter'}</a>
-      ${!missing?'<a class="bk-button bk-button--primary" href="/dashboard/compose">Buat post</a>':''}</div>`)+native+'</div>';
+      ${!missing?'<a class="bk-button bk-button--primary" href="/dashboard/compose">Buat post</a>':''}</div>`)+native+'</div></div>';
   }
   const deliveryCount = status => rows.length ? num(count(rows,status)) : '—';
   const metrics=`<dl class="st-grid" aria-label="Ringkasan publikasi">
