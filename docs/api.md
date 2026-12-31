@@ -67,3 +67,21 @@ curl -X POST localhost:3210/v1/deliveries/<id>/retry -H "Authorization: Bearer $
 ```bash
 curl localhost:3210/v1/insights/summary -H "Authorization: Bearer $KEY"
 ```
+
+## Shopee Affiliate
+
+Produk affiliate per workspace, link pendek BeresKonten untuk statistik klik,
+draf post multi-platform dengan disclosure otomatis, dan client Shopee
+Affiliate OpenAPI (GraphQL `productOfferV2`, `generateShortLink`,
+`conversionReport`) memakai App ID/secret user yang tersimpan terenkripsi.
+Link affiliate resmi tetap dibuat di Shopee Affiliate atau lewat OpenAPI
+bila akun disetujui; BeresKonten tidak mengarang link. Detail:
+`docs/shopee-affiliate.md`.
+
+```bash
+curl localhost:3210/v1/shopee/products -H "Authorization: Bearer $KEY"
+curl -X POST localhost:3210/v1/shopee/products -H "Authorization: Bearer $KEY" \
+  -d '{"name":"Smartwatch Y68","product_url":"https://shopee.co.id/...-i.123.456","affiliate_url":"https://s.shopee.co.id/...","sub_id":"pinterest1"}'
+curl -X POST localhost:3210/v1/shopee/products/<id>/to-post -H "Authorization: Bearer $KEY" -d '{"destination_ids":["<id>"]}'
+curl "localhost:3210/v1/shopee/products/<id>/stats?days=30" -H "Authorization: Bearer $KEY"
+```
