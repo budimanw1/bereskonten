@@ -1,3 +1,4 @@
+import { renderDocs } from './docs-view.js';
 import { tokens, accessibility, publicBrand, wordmarkStyles, escapeUI as esc } from '../../../packages/ui/src/ui-system.js';
 
 export const readingStyles = `
@@ -95,70 +96,8 @@ export const publicFooter = `<footer><div class="inner"><b>BeresKonten</b><a hre
   <a href="/docs/api-reference">Referensi API</a><a href="/docs/changelog">Changelog</a>
   <a href="/privacy">Privasi</a><a href="/terms">Syarat Layanan</a></div></footer>`;
 
-// The page index stays in the Worker. Only render its existing titles and body text.
-export function docsView({ slug, title, body, section, sections, pages }) {
-  const path = id => '/docs' + (id ? '/' + id : '');
-  const groups = sections[section];
-  const topics = groups.flatMap(([,items]) => items);
-  const index = topics.indexOf(slug);
-  const link = (id, label) => id === undefined || !pages[id] ? '' :
-    `<a href="${path(id)}"><span>${label}</span>${esc(pages[id][0])}</a>`;
-  const nav = groups.map(([group, items]) =>
-    `<h2>${esc(group)}</h2>` + items.filter(id => pages[id]).map(id =>
-      `<a href="${path(id)}"${id === slug ? ' aria-current="page"' : ''}>${esc(pages[id][0])}</a>`).join('')).join('');
-  const article = esc(body).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/\x60([^\x60]+)\x60/g,'<code>$1</code>').replace(/\n/g,'<br>');
-  return `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>${esc(title)} · Panduan BeresKonten</title><link rel="icon" href="/favicon.ico"><style>${readingStyles}</style></head>
-    <body>${publicHeader(section)}
-    <div class="reading">
-      <aside class="doc-list">
-        <button id="search-docs" aria-haspopup="dialog">Cari panduan <kbd>Ctrl K</kbd></button>
-        <details open><summary>Topik panduan</summary><nav aria-label="Topik panduan">${nav}</nav></details>
-      </aside>
-      <main id="utama" tabindex="-1">
-        <div class="eyebrow">Panduan / ${esc(groups.find(([,items]) => items.includes(slug))?.[0] || 'Mulai')}</div>
-        <h1>${esc(title)}</h1><p>${article}</p>
-        <div class="page-tools"><a href="/dashboard">Buka dasbor</a><a href="/docs/checklist">Checklist fitur</a><a href="/docs/api-reference">Referensi API</a></div>
-        <nav class="next-links" aria-label="Topik terkait">${link(topics[index-1],'Sebelumnya')}${link(topics[index+1],'Berikutnya')}</nav>
-      </main>
-    </div>${publicFooter}
-    <dialog aria-labelledby="search-heading" id="finder">
-      <div class="dialog-title"><h2 id="search-heading">Cari panduan</h2><form method="dialog"><button>Tutup</button></form></div>
-      <input id="term" type="search" aria-label="Cari judul panduan" placeholder="Ketik judul atau topik" autofocus>
-      <div id="found" role="status"></div>
-      <nav aria-label="Hasil pencarian" class="results">${Object.entries(pages).map(([id,[text]]) =>
-        `<a href="${path(id)}">${esc(text)}</a>`).join('')}</nav>
-    </dialog>
-    <script>
-      ${readingClient}
-      const dialog = document.getElementById('finder');
-      const term = document.getElementById('term');
-      const results = Array.from(dialog.querySelectorAll('a'));
-      const update = () => {
-        const query = term.value.trim().toLowerCase();
-        let count = 0;
-        for (const a of results) {
-          a.hidden = !a.textContent.toLowerCase().includes(query);
-          if (!a.hidden) count++;
-        }
-        document.getElementById('found').textContent = count ? count + ' topik ditemukan' : 'Tidak ada topik yang cocok.';
-      };
-      function openSearch() {
-        update();
-        if (!dialog.open) dialog.showModal();
-        term.focus();
-        term.select();
-      }
-      document.getElementById('search-docs').onclick = openSearch;
-      term.oninput = update;
-      document.addEventListener('keydown', event => {
-        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
-          event.preventDefault();
-          openSearch();
-        }
-      });
-    </script></body></html>`;
+export function docsView({ slug }) {
+  return renderDocs(slug, { readingStyles, readingClient, publicHeader, publicFooter });
 }
 
 export const readingClient = `
