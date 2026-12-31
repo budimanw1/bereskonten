@@ -1,3 +1,5 @@
+import { adminView } from './admin-view.js';
+
 // Entry Pages fisik (apps/web): aset statis dari Pages, sisanya proxy ke Worker API.
 export default {
   async fetch(request, env) {
@@ -7,6 +9,15 @@ export default {
     const headers = new Headers(request.headers);
     headers.set('x-forwarded-host', url.host);
     headers.set('x-forwarded-proto', 'https');
-    return fetch(target, { method: request.method, headers, body: request.body, redirect: 'manual' });
+    const response = await fetch(target, { method: request.method, headers, body: request.body, redirect: 'manual' });
+    // Only the existing, authorized admin HTML gets a new presentation.
+    // Pass through authentication redirects, access denials and all API responses.
+    if (request.method !== 'GET' || url.pathname !== '/admin' || response.status !== 200 ||
+        !response.headers.get('content-type')?.startsWith('text/html')) return response;
+    const html = await response.text();
+    const output = html.includes('<h1>Dashboard Master Admin</h1>') ? adminView() : html;
+    const rendered = new Response(output, response);
+    for (const key of ['content-length', 'content-encoding', 'etag']) rendered.headers.delete(key);
+    return rendered;
   }
 };
