@@ -2,7 +2,7 @@
 // Caption copies require a deliberate action and are never part of a form dump.
 export function backupAllowed(value) {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 30000 &&
-    !/(?:https?:|www\.|\w+@\S+\.|\d{4,}|[A-Za-z0-9_-]{28,}|password|kata sandi|otp|pin\b|bearer|api[ _-]?key|token|secret|kode verifikasi)/i.test(value);
+    !/(?:https?:|www\.|\w+@\S+\.|\d{4,}|[A-Za-z0-9_-]{28,}|password|kata sandi|otp|\bpin\b|bearer|api[ _-]?key|token|secret|kode verifikasi|\b(?:bk_|sk-|ghp_|eyJ))/i.test(value);
 }
 export const recoveryClient = `
 (() => {

@@ -227,7 +227,7 @@ export async function acceptInvite(env, user, token) {
     throw fail(410, 'invite_expired', 'Undangan ini sudah kedaluwarsa. Minta undangan baru ke pemilik workspace');
   }
   if (normalizeEmail(user.email) !== invite.email) {
-    throw fail(403, 'email_mismatch', `Undangan ini untuk ${invite.email}. Masuk dengan email itu untuk menerimanya`);
+    throw fail(403, 'email_mismatch', 'Akun ini tidak sesuai. Gunakan alamat email yang menerima undangan.');
   }
   const ws = await env.DB.prepare('SELECT * FROM workspaces WHERE id = ?').bind(invite.workspace_id).first();
   if (!ws) throw fail(404, 'workspace_not_found', 'Workspace undangan sudah tidak ada');

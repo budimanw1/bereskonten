@@ -60,17 +60,35 @@ const retry = document.getElementById('retry');
 retry.addEventListener('click', () => { retry.disabled = true; location.reload(); });
 const msg = document.getElementById('msg');
 if (!token) { msg.textContent = 'Tautan undangan tidak lengkap. Minta tautan baru ke pemilik workspace.'; }
-else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }) })
+else if (!navigator.onLine) { msg.textContent = 'Kamu offline. Sambungkan internet untuk menerima undangan.'; retry.hidden = false; }
+else fetch('/invite/accept', { mode:'same-origin', redirect:'error', method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }) })
   .then(async r => { const d = await r.json().catch(() => ({}));
-    if (r.ok) {
+    if (r.ok && d.ok === true && d.workspace) {
       history.replaceState(null, '', location.pathname);
       msg.innerHTML = 'Kamu sekarang anggota workspace <b></b>. <a href="/dashboard/members">Buka halaman anggota</a>';
       msg.querySelector('b').textContent = d.workspace?.name || 'yang mengundangmu'; }
     else if (r.status === 401) { msg.textContent = 'Masuk dulu dengan email yang diundang, lalu buka lagi tautan ini.';
       document.getElementById('actions').hidden = false; }
     else {
-      msg.textContent = d.error?.message || 'Undangan tidak bisa diterima. Minta pemilik workspace memeriksa undangan.';
-      if (r.status >= 500 || r.status === 429) retry.hidden = false;
+      const reason = d.error?.code;
+      const reasons = {
+        email_mismatch:'Akun ini berbeda. Buka tautan asli di jendela pribadi lalu masuk dengan alamat email yang diundang.',
+        invite_used:'Undangan sudah digunakan atau dicabut. Periksa daftar workspace sebelum meminta tautan baru.',
+        invite_expired:'Undangan kedaluwarsa. Minta tautan baru kepada pemilik workspace.',
+        invite_revoked:'Pemilik workspace sudah mencabut undangan. Hubungi pemilik jika kamu masih perlu akses.',
+        workspace_not_found:'Workspace sudah tidak tersedia. Hubungi pengundang.',
+        invalid_token:'Tautan tidak valid. Buka kembali tautan lengkap dari pengundang.',
+        invite_not_found:'Undangan tidak ditemukan. Minta tautan baru kepada pemilik workspace.'
+      };
+      msg.textContent = Object.hasOwn(reasons,reason) ? reasons[reason] :
+        'Penerimaan belum terkonfirmasi. Periksa keanggotaan sebelum mencoba lagi.';
+      if (reason==='invite_used') {
+        const link = document.createElement('a');
+        link.href = '/dashboard/workspaces';
+        link.textContent = 'Lihat workspace';
+        msg.append(' ',link);
+      }
+      if (r.status >= 500 || r.status === 429 || r.ok) retry.hidden = false;
     }
   }).catch(() => { msg.textContent = 'Status belum diketahui. Periksa koneksi dan keanggotaan sebelum mencoba lagi.'; retry.hidden = false; });
 </script>`);
@@ -107,9 +125,10 @@ export function demoForm(origin) {
 })();</script>`;
 }
 export function demoStatus(body, id) {
-  const status = body?.data?.status;
+  const status = typeof body?.data?.status === 'string' ? body.data.status : '';
   const labels = { PUBLISH_COMPLETE:'Terbit', SEND_TO_USER_INBOX:'Terkirim ke kotak masuk', FAILED:'Gagal', PROCESSING_UPLOAD:'Sedang diunggah', PROCESSING_DOWNLOAD:'Sedang diunduh' };
   const label = Object.hasOwn(labels, status) ? labels[status] : status;
+  if (body === null && !id) return '<p>ID kiriman belum tersedia. Periksa aplikasi TikTok.</p><a href="/demo">Kembali ke demo</a>';
   return `<p role="status">${esc(label || 'Status belum tersedia. Periksa kembali sebelum mengirim ulang.')}</p>
   ${id ? `<p>ID kiriman · ${esc(id)}</p><a class="primary" href="/demo/status?publish_id=${encodeURIComponent(id)}">Periksa status</a>` : ''}
   <footer><a href="/demo">Kembali ke demo</a></footer>`;
