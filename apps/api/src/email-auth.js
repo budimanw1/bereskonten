@@ -1,3 +1,4 @@
+import { welcomeTarget } from './welcome-target.js';
 // Daftar/masuk email + kata sandi BeresKonten.
 // Kata sandi: PBKDF2-SHA256 (WebCrypto) + salt acak, tidak pernah plaintext.
 // Token verifikasi: acak 32 byte, yang disimpan hanya hash SHA-256, kedaluwarsa 48 jam.
@@ -6,8 +7,8 @@
 // menyatakan pengiriman belum aktif (token tetap dibuat dan tersimpan hash-nya).
 import { trustedHost } from './http-security.js';
 import { ensureAuthTables, createSession, loginPage, currentUser } from './google-auth.js';
-import { A11Y_CSS } from '../../../packages/ui/src/a11y-css.js';
-import { AUTH_CSS, AUTH_BRAND_HTML, GOOGLE_G } from '../../../packages/ui/src/auth-css.js';
+import { authDocument } from '../../../packages/ui/src/auth-card.js';
+import { GOOGLE_G } from '../../../packages/ui/src/auth-css.js';
 import { sendVerifyEmail, emailProviderStatus } from './email-provider.js';
 import { claimTrial, requestIp } from './trial-guard.js';
 
@@ -23,7 +24,7 @@ const b64url = (bytes) => b64(bytes).replace(/\+/g, '-').replace(/\//g, '_').rep
 const hex = (bytes) => [...bytes].map((x) => x.toString(16).padStart(2, '0')).join('');
 
 function html(body, status = 200, extraHeaders = {}) {
-  return new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8', ...extraHeaders } });
+  return new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-store', ...extraHeaders } });
 }
 function redirect(location, cookies = []) {
   const headers = new Headers({ location });
@@ -74,14 +75,7 @@ async function sendVerificationEmail(env, request, url, email, name, token) {
 }
 
 function authCard({ title, sub, inner, split = false }) {
-  return `<!doctype html><html lang="id"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)} | BeresKonten</title><link rel="icon" href="/favicon.ico">
-<style>${A11Y_CSS}\n${AUTH_CSS}</style></head>
-<body>${split ? `<div class="auth-split">${AUTH_BRAND_HTML}` : ''}<main class="card">${split ? '' : '<p class="logo">Beres<span>Konten</span></p><p class="tagline">Konten tayang, urusan beres.</p>'}
-<h1>${esc(title)}</h1><p class="sub">${esc(sub)}</p>${inner}
-<p class="legal">Dengan melanjutkan, kamu menyetujui <a href="/terms">Syarat Layanan</a> dan <a href="/privacy">Kebijakan Privasi</a> BeresKonten.</p>
-</main>${split ? '</div>' : ''}</body></html>`;
+  return authDocument({title, sub, inner, split});
 }
 
 export function registerPage({ message = '', name = '', email = '' } = {}) {
@@ -207,7 +201,7 @@ export async function handleEmailAuth(request, env, url, path) {
       ? await env.DB.prepare('SELECT id, password_hash, email_verified_at, status FROM users WHERE email = ?').bind(email).first()
       : null;
     const ok = user?.password_hash ? await verifyPassword(password, user.password_hash) : false;
-    if (!ok) return html(loginPage({ message: 'Email atau kata sandi salah. Coba lagi, ya.' }), 401);
+    if (!ok) return html(loginPage({ email: validEmail(email) ? email : '', message: 'Email atau kata sandi salah. Coba lagi, ya.' }), 401);
     if (!user.email_verified_at) {
       return html(checkEmailPage({ email, sent: emailProviderStatus(env).configured, message: 'Email kamu belum terkonfirmasi, jadi belum bisa masuk. Selesaikan konfirmasi dulu, ya.' }),
         403, { 'set-cookie': pendingCookie(email) });
@@ -301,12 +295,10 @@ export async function handleOnboarding(request, env, url, path) {
     if (!['creator-bisnis', 'freelancer', 'agency'].includes(type)) {
       return html(authCard({ title: 'Tipe akun tidak dikenal', sub: 'Pilih Kreator & Bisnis, Freelancer, atau Agency.', inner: '<p><a href="/welcome">Kembali ke langkah awal</a></p>' }), 400);
     }
-    const start = String(form?.get('start') || 'dashboard');
     await ensureAuthTables(env);
     await env.DB.prepare('UPDATE users SET account_type = ?, onboarded_at = ?, updated_at = ? WHERE id = ?')
       .bind(type, new Date().toISOString(), new Date().toISOString(), user.id).run();
-    const target = { post: '/dashboard#buat-post', kalender: '/dashboard#buat-post', ai: '/dashboard/mcp', dashboard: '/dashboard' }[start] || '/dashboard';
-    return redirect(target);
+    return redirect(welcomeTarget(form));
   }
   if (user.onboarded_at) return redirect('/dashboard');
   const firstName = esc((user.name || user.email || '').split(/[\s@]/)[0]);
@@ -326,7 +318,7 @@ export async function handleOnboarding(request, env, url, path) {
         <h2 tabindex="-1">Langkah 2 dari 3 · Hubungkan akun pertamamu</h2>
         <a class="google" href="/auth/meta/start">Hubungkan Instagram / Fanspage</a>
         <a class="google" href="/auth/threads/start">Hubungkan Threads</a>
-        <p class="trial">Kamu juga bisa menambahkan akun lain dari menu Koneksi akun di dasbor.</p>
+        <p class="trial">Kamu bisa melewati langkah ini. Untuk menambah akun nanti, buka Pengaturan → Akun sosial.</p>
         <button class="btn" type="button" data-next>Lanjut tanpa menghubungkan akun</button>
         <button class="step-back" type="button" data-back>Kembali</button>
       </section>
@@ -336,7 +328,7 @@ export async function handleOnboarding(request, env, url, path) {
         ${[['post','Tulis post pertamaku'],['kalender','Susun kalender konten'],['ai','Ngobrol dengan AI (Claude/ChatGPT) lewat MCP']].map(([v,t],i)=>`
         <label><input type="radio" name="start" value="${v}" ${i===0?'checked':''}><b>${t}</b></label>`).join('')}
         <button class="btn" type="submit">Mulai</button>
-        <button class="btn ghost" type="submit" name="start" value="dashboard">Lewati, ke dashboard</button>
+        <button class="btn ghost" type="submit" name="start" value="dashboard">Lewati, ke dasbor</button>
         <button class="step-back" type="button" data-back>Kembali</button>
       </section>
     </form>

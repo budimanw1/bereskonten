@@ -1,22 +1,22 @@
 import { escapeUI as esc } from '../../../packages/ui/src/ui-system.js';
-import { QRIS_PLAN_PRICES_IDR, QRIS_PERIOD_DISCOUNTS, QRIS_UNIQUE_CODE_MIN,
-  QRIS_UNIQUE_CODE_MAX, qrisBaseAmountIdr } from '../../api/src/qris-payments.js';
+import { plans } from './plan-catalog.js';
+import { QRIS_PERIOD_DISCOUNTS, QRIS_UNIQUE_CODE_MIN,
+  QRIS_UNIQUE_CODE_MAX } from '../../api/src/qris-payments.js';
 import { PLAN_ACCOUNT_LIMITS } from '../../api/src/accounts.js';
 import { billingClient } from './billing-client.js';
 import { billingStyles } from './billing-styles.js';
 
-const storage = { starter:5, basic:10, pro:25, agency:100 };
 const price = amount => 'Rp'+amount.toLocaleString('id-ID');
 const button = (id,label,primary=false) => `<button type="button" id="bi-${id}" class="bk-button${primary?' bk-button--primary':''}">${label}</button>`;
 
-function planCard([id,amount]) {
-  const totals = Object.keys(QRIS_PERIOD_DISCOUNTS).map(months=>
-    `data-m${months}="${qrisBaseAmountIdr(id,Number(months))}"`).join(' ');
+function planCard({id,amount,name,accounts,storage,totals:prices}) {
+  const totals = Object.keys(prices).map(months=>
+    `data-m${months}="${prices[months]}"`).join(' ');
   return `<label class="bi-plan">
-    <span class="bi-row"><strong>${esc(id[0].toUpperCase()+id.slice(1))}</strong>
+    <span class="bi-row"><strong>${esc(name)}</strong>
       <input type="radio" name="plan" required value="${esc(id)}" data-rate="${amount}" ${totals}></span>
     <span><b>${price(amount)}</b> / bulan</span>
-    <small>${PLAN_ACCOUNT_LIMITS[id]} akun · ${storage[id]} GB</small>
+    <small>${accounts} akun · ${storage} GB</small>
   </label>`;
 }
 
@@ -44,7 +44,7 @@ export function billingView(user={}) {
     <form id="bi-order" class="bk-card" method="post">
       <div class="bi-row"><h2 class="bk-heading">Pilih paket</h2><a href="#bi-history">Riwayat invoice</a></div>
       <fieldset class="bi-plans"><legend class="sr-only">Paket bulanan</legend>
-        ${Object.entries(QRIS_PLAN_PRICES_IDR).map(planCard).join('')}
+        ${plans.map(planCard).join('')}
       </fieldset>
       <p>Paket Gratis mencakup ${PLAN_ACCOUNT_LIMITS.free} akun, 30 post per bulan, dan 1 GB penyimpanan.</p>
       <div class="bi-checkout">
@@ -62,7 +62,7 @@ export function billingView(user={}) {
         <div class="bi-box">
           <h3>Ringkasan biaya</h3>
           <div id="bi-cost" aria-live="polite">Pilih paket untuk melihat biaya.</div>
-          <p>Siapkan QRIS resmi BeresKonten. Gambar QR tidak tersedia di halaman ini.</p>
+          <p>Pastikan kamu sudah memiliki QRIS resmi BeresKonten sebelum membuat invoice. Gambar QR tidak tersedia di sini. <a href="/docs/bantuan">Panduan pembayaran</a></p>
           <p>Kode unik ${price(QRIS_UNIQUE_CODE_MIN)}–${price(QRIS_UNIQUE_CODE_MAX)} ditambahkan saat invoice dibuat. Bayar sesuai nominal akhir di invoice.</p>
           <button class="bk-button bk-button--primary" id="bi-create" type="submit" disabled>Buat invoice QRIS</button>
           <p role="alert" id="bi-error"></p>

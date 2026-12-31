@@ -1143,7 +1143,7 @@ dialog select{appearance:auto;background-image:none}
         <h2 id="price-title">Pilih paket sesuai kebutuhan</h2>
         <p id="paket-gratis">Paket Gratis mencakup 2 akun sosial, 30 post per bulan, dan penyimpanan 1 GB. <a class="text-link" href="/register">Daftar gratis</a></p>
       </div>
-      <!-- Match billing-view.js, accounts.js and QRIS_PLAN_PRICES_IDR / QRIS_PERIOD_DISCOUNTS. -->
+      <!-- Static snapshot of apps/web/src/plan-catalog.js. Compare with npm run lint:ui. -->
       <div class="payment" data-reveal>
         <fieldset class="period">
           <legend class="sr">Periode langganan</legend>
@@ -1155,28 +1155,28 @@ dialog select{appearance:auto;background-image:none}
       </div>
       <p class="sr" id="pricing-status" role="status" aria-atomic="true"></p>
       <div class="plans" data-reveal>
-        <article class="plan" id="paket-kreator" data-price="9900">
+        <article class="plan" id="paket-kreator" data-plan="starter" data-m1="9900" data-m3="27621" data-m6="53460" data-m12="98604">
           <h3>Starter</h3>
           <p class="price"><strong>Rp9.900</strong> <span>/bulan</span></p>
           <p class="price-note">Harga bulanan</p>
           <ul class="checks"><li><svg class="icon" aria-hidden="true"><use href="#check"></use></svg>10 akun sosial</li><li><svg class="icon" aria-hidden="true"><use href="#check"></use></svg>5 GB penyimpanan</li></ul>
           <a class="btn secondary" href="/dashboard/billing" aria-label="Lihat langganan untuk paket Starter">Lihat langganan</a>
         </article>
-        <article class="plan" id="paket-basic" data-price="14900">
+        <article class="plan" id="paket-basic" data-plan="basic" data-m1="14900" data-m3="41571" data-m6="80460" data-m12="148404">
           <h3>Basic</h3>
           <p class="price"><strong>Rp14.900</strong> <span>/bulan</span></p>
           <p class="price-note">Harga bulanan</p>
           <ul class="checks"><li><svg class="icon" aria-hidden="true"><use href="#check"></use></svg>25 akun sosial</li><li><svg class="icon" aria-hidden="true"><use href="#check"></use></svg>10 GB penyimpanan</li></ul>
           <a class="btn secondary" href="/dashboard/billing" aria-label="Lihat langganan untuk paket Basic">Lihat langganan</a>
         </article>
-        <article class="plan" id="paket-bisnis" data-price="19900">
+        <article class="plan" id="paket-bisnis" data-plan="pro" data-m1="19900" data-m3="55521" data-m6="107460" data-m12="198204">
           <h3>Pro</h3>
           <p class="price"><strong>Rp19.900</strong> <span>/bulan</span></p>
           <p class="price-note">Harga bulanan</p>
           <ul class="checks"><li><svg class="icon" aria-hidden="true"><use href="#check"></use></svg>50 akun sosial</li><li><svg class="icon" aria-hidden="true"><use href="#check"></use></svg>25 GB penyimpanan</li></ul>
           <a class="btn secondary" href="/dashboard/billing" aria-label="Lihat langganan untuk paket Pro">Lihat langganan</a>
         </article>
-        <article class="plan" id="paket-developer" data-price="99000">
+        <article class="plan" id="paket-developer" data-plan="agency" data-m1="99000" data-m3="276210" data-m6="534600" data-m12="986040">
           <h3>Agency</h3>
           <p class="price"><strong>Rp99.000</strong> <span>/bulan</span></p>
           <p class="price-note">Harga bulanan</p>
@@ -1509,7 +1509,13 @@ dialog select{appearance:auto;background-image:none}
     const period = $('.period input:checked');
     const months = Number(period.value), discount = Number(period.dataset.discount);
     const list = $$('.plan').map(plan => {
-      const total = Math.round(Number(plan.dataset.price) * months * (100 - discount) / 100);
+      const total = Number(plan.dataset['m'+months]);
+      if (!Number.isSafeInteger(total) || total <= 0) {
+        plan.querySelector('.price strong').textContent = 'Cek Langganan';
+        plan.querySelector('.price span').textContent = '';
+        plan.querySelector('.price-note').textContent = 'Harga periode ini belum tersedia.';
+        return plan.querySelector('h3').textContent + ' belum tersedia';
+      }
       const text = 'Rp' + total.toLocaleString('id-ID');
       plan.querySelector('.price strong').textContent = text;
       plan.querySelector('.price span').textContent = months === 1 ? '/bulan' : '/'+months+' bulan';

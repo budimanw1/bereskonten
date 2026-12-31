@@ -3,8 +3,8 @@
 // mengembalikan Response untuk /login dan /auth/google/*, atau null kalau bukan rute ini.
 // Butuh secret Cloudflare GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET.
 
-import { A11Y_CSS } from '../../../packages/ui/src/a11y-css.js';
-import { AUTH_CSS, AUTH_BRAND_HTML, GOOGLE_G } from '../../../packages/ui/src/auth-css.js';
+import { authDocument } from '../../../packages/ui/src/auth-card.js';
+import { GOOGLE_G } from '../../../packages/ui/src/auth-css.js';
 import { claimTrial, requestIp } from './trial-guard.js';
 import { trustedHost } from './http-security.js';
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -17,38 +17,24 @@ const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 
 
 
-export function loginPage({ message = '' } = {}) {
+export function loginPage({ message = '', email = '' } = {}) {
   const banner = message
     ? `<p class="banner" role="alert">${esc(message)}</p>`
     : '';
-  return `<!doctype html>
-<html lang="id">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Masuk | BeresKonten</title>
-<meta name="description" content="Masuk ke BeresKonten dengan Google atau email. Konten tayang, urusan beres.">
-<link rel="icon" href="/favicon.ico"><style>${A11Y_CSS}\n${AUTH_CSS}</style>
-</head>
-<body>
-  <div class="auth-split">${AUTH_BRAND_HTML}
-  <main class="card">
-    <h1>Masuk ke BeresKonten</h1>
-    <p class="sub">Lanjutkan mengelola jadwal dan akunmu.</p>
-    ${banner}
+  return authDocument({
+    title: 'Masuk ke BeresKonten', split: true, login: true,
+    sub: 'Selamat datang kembali.',
+    inner: `${banner}
     <a class="google-btn" href="/auth/google/start">${GOOGLE_G}Masuk dengan Google</a>
     <p class="divider">atau pakai email</p>
     <form class="auth-form" method="post" action="/login">
-      <div class="field"><label for="f-email">Email</label><input id="f-email" name="email" type="email" required autocomplete="email"></div>
+      <div class="field"><label for="f-email">Email</label><input id="f-email" name="email" type="email" required autocomplete="username" value="${esc(email)}"></div>
       <div class="field"><label for="f-password">Kata sandi</label><input id="f-password" name="password" type="password" required autocomplete="current-password"></div>
       <button class="btn" type="submit">Masuk</button>
     </form>
     <p class="trial switch">Belum punya akun? <a href="/register">Daftar gratis</a></p>
-    <div class="auth-foot"><a class="back" href="/">&larr; Kembali ke beranda</a>
-    <p class="legal">Dengan masuk, kamu menyetujui <a href="/terms">Syarat Layanan</a> dan <a href="/privacy">Kebijakan Privasi</a> BeresKonten.</p></div>
-  </main></div>
-</body>
-</html>`;
+    `,
+  });
 }
 
 function redirectUri(request, url) {
@@ -61,10 +47,10 @@ function googleConfigured(env) {
   return Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
 }
 
-const NOT_CONFIGURED = 'Login Google belum dikonfigurasi di server BeresKonten (GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET belum diset), jadi tombol ini belum bisa dipakai. Coba lagi nanti, ya.';
+const NOT_CONFIGURED = 'Masuk dengan Google belum tersedia. Gunakan email dan kata sandi jika sudah terdaftar.';
 
 function htmlResponse(body, status = 200) {
-  return new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8' } });
+  return new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-store' } });
 }
 
 export async function ensureAuthTables(env) {

@@ -1,3 +1,4 @@
+import { publicBoot } from '../../../packages/ui/src/public-theme.js';
 import { publicPalette, tokens, accessibility, wordmarkStyles, publicBrand } from '../../../packages/ui/src/ui-system.js';
 // Halaman callback Meta — hasil enhance ChatGPT (6.3 Astra High), dipasang Arya.
 // Dipanggil metaCallbackPage({ ok: true, destinations }) / ({ ok: false, error }).
@@ -13,8 +14,6 @@ export function metaCallbackPage({ ok, destinations = [], error, platform = 'Met
   const success = ok === true;
   const accounts = Array.isArray(destinations) ? destinations.filter((d) => d && typeof d === 'object') : [];
   const title = success ? `${platform} berhasil tersambung` : `${platform} belum tersambung`;
-  const errorText = typeof error === 'string' ? error : (error?.error_message || error?.message || '');
-  const errorType = (error && typeof error === 'object' && (error.error_type || error.type)) || '';
   const starts = { Meta: URLS.meta, Threads: URLS.threads, YouTube: '/auth/youtube/start',
     LinkedIn: '/auth/linkedin/start', Pinterest: '/auth/pinterest/start', TikTok: URLS.tiktok };
   const retry = retryUrl || starts[platform] || '/dashboard/accounts';
@@ -53,7 +52,7 @@ export function metaCallbackPage({ ok, destinations = [], error, platform = 'Met
     </div>
     <section class="section" aria-labelledby="accounts-title">
       <div class="section-heading"><h2 id="accounts-title">Akun terhubung</h2><span class="count">${accounts.length} akun</span></div>
-      ${accounts.length ? `<ul class="account-list">${cards}</ul>` : '<p class="empty-state">Belum ada akun tujuan yang terdeteksi. Periksa pilihan akun dan izin akses platform, lalu hubungkan kembali jika diperlukan.</p>'}
+      ${accounts.length ? `<ul class="account-list">${cards}</ul>` : '<p class="empty-state">Belum ada akun tujuan yang terdeteksi. <a href="/dashboard/accounts">Periksa Akun sosial</a> dan izin akses platform, lalu hubungkan kembali jika diperlukan.</p>'}
     </section>
     <section class="guide" aria-labelledby="next-title">
       <h2 id="next-title">Langkah selanjutnya</h2>
@@ -73,8 +72,7 @@ export function metaCallbackPage({ ok, destinations = [], error, platform = 'Met
     <div class="hero">
       <div class="status-icon failure">${icons.error}</div>
       <h1 id="page-title">${esc(platform)} belum tersambung</h1>
-      <p class="description">Proses menghubungkan akun ${esc(platform)} belum berhasil. Tenang, kamu bisa mencobanya kembali.</p>
-      ${errorText ? `<p class="description" role="alert">Pesan dari ${esc(platform)}: ${esc(errorText)}${errorType ? ` (${esc(errorType)})` : ''}</p>` : ''}
+      <p class="description" role="alert">Proses menghubungkan akun ${esc(platform)} belum berhasil. Tenang, kamu bisa mencobanya kembali.</p>
     </div>
     <section class="guide" aria-labelledby="retry-title">
       <h2 id="retry-title">Sebelum mencoba lagi</h2>
@@ -90,7 +88,7 @@ export function metaCallbackPage({ ok, destinations = [], error, platform = 'Met
     </nav>`;
 
   return `<!DOCTYPE html>
-<html lang="id"><head>
+<html lang="id"><head><script>${publicBoot}</script>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#1C2C50"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer">
 <title>${esc(title)} | BeresKonten</title>

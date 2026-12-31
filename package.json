@@ -8,6 +8,7 @@
   "scripts": {
     "start": "node src/server.js",
     "test": "node --test",
+    "lint:ui": "node scripts/lint-ui.mjs",
     "check:monorepo": "node --check apps/web/src/index.js && node --check apps/api/src/index.js && node --check packages/ui/src/index.js && node --check packages/shared/src/index.js"
   },
   "type": "module",

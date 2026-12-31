@@ -1,3 +1,4 @@
+import { webhookPanel } from './webhook-panel.js';
 import { displayAccount } from '../../../packages/ui/src/account-label.js';
 // Presentation only. Keep action, method, input names and option values aligned with the existing forms.
 import { connectButton } from '../../../packages/ui/src/connect-button.js';
@@ -12,7 +13,6 @@ const note = text => `<p class="preview-msg">${text}</p>`;
 const choices = (legend, children) => `<fieldset><legend>${legend}</legend><div class="choices">${children}</div></fieldset>`;
 const copy = (id, label) => `<button type="button" data-copy="${id}" aria-describedby="${id}-status">${label}</button>`;
 const feedback = id => `<p role="status" id="${id}-status"></p>`;
-const unavailable = text => `<button type="button" disabled>${text}</button>`;
 const entry = (name, text) => `<div class="subtle"><h3>${name}</h3><p>${text}</p></div>`;
 const radios = (name, options, current) => options.map(([value, text]) =>
   `<label class="choice"><input type="radio" name="${name}" value="${value}"${value === current ? ' checked' : ''}>${text}</label>`).join('');
@@ -75,6 +75,7 @@ export function accountsView(data = {}, notice = '', connect = {}) {
     if (!value || isNaN(d.getTime())) return '—';
     return d.getUTCDate() + ' ' + 'Jan Feb Mar Apr Mei Jun Jul Agu Sep Okt Nov Des'.split(' ')[d.getUTCMonth()] + ' ' + d.getUTCFullYear();
   };
+  const reconnect = accounts.filter(a=>a.platform==='threads' && a.status==='needs_reauth');
   const rows = accounts.map(a => {
     const platformName = platforms.find(p => p[0] === a.platform)?.[1] || a.platform || 'Platform tidak tersedia';
     const label = a.name || a.username || platformName;
@@ -99,6 +100,11 @@ export function accountsView(data = {}, notice = '', connect = {}) {
   return `<div class="bk-ui social-content"><p class="plan bk-help" data-billing-plan="${esc(s.plan_label || '')}" data-billing-usage="${esc(s.active_accounts)}" data-billing-limit="${esc(s.account_limit)}">${ready ? `<span>${esc(s.active_accounts)}${s.account_limit != null ? ' dari ' + esc(s.account_limit) : ''} akun aktif${s.plan_label ? ' · Paket ' + esc(s.plan_label) : ''}.</span>` : ''}
     <a href="/dashboard/billing">Ganti paket</a></p>
     ${notice ? `<p class="feedback" role="${success ? 'status' : 'alert'}">${esc(notice)}</p>` : ''}
+    ${ready && reconnect.length ? `<section class="bk-card bk-stack" role="status" aria-labelledby="threads-reconnect">
+      <h2 id="threads-reconnect" class="bk-heading">Hubungkan ulang Threads</h2>
+      <p>Koneksi perlu diperbarui untuk ${reconnect.map(a=>esc(a.name || a.username || 'akun Threads')).join(', ')}. Hubungkan kembali akun yang sama sebelum menjadwalkan post.</p>
+      <div class="bk-row"><a class="bk-button bk-button--primary" href="/auth/threads/start">Hubungkan ulang Threads</a></div>
+    </section>` : ''}
     <p id="social-busy" role="status" hidden>Memuat…</p>
     <section class="bk-card social-panel"><h2 id="linked" class="bk-heading">Akun terhubung</h2>
     ${!ready ? `<div class="surface empty" role="alert">Daftar akun gagal dimuat. <a href="/dashboard/accounts">Coba lagi</a></div>` :
@@ -232,14 +238,8 @@ export function membersView(user, data = {}) {
 }
 
 export function integrationsView() {
-  const events = ['Post terbit','Post gagal','Post terjadwal','Post dihapus','Akun terhubung','Akun terputus','Akun perlu hubung ulang'];
-  return block('link','Webhook',`<p>Terima pemberitahuan peristiwa BeresKonten melalui permintaan POST ke server kamu.</p>
-    ${note('Penambahan webhook dari halaman ini belum tersedia.')}
-    <fieldset disabled><legend>Konfigurasi webhook</legend><div class="options-stack">
-    <label>URL tujuan<input type="url" placeholder="https://server-kamu.example/webhook"></label>
-    ${choices('Peristiwa',events.map(e=>`<label class="choice"><input type="checkbox"> ${e}</label>`).join(''))}
-    ${unavailable('Tambah webhook')}</div></fieldset><a href="/docs/api/webhook">Panduan webhook</a>`)
-    + block('gear','Aplikasi OAuth','<p>Belum ada aplikasi yang ditampilkan.</p>');
+  return block('link','Webhook',webhookPanel)
+    + block('gear','Aplikasi OAuth','<p>Daftar aplikasi OAuth belum tersedia di halaman ini.</p><a href="/dashboard/accounts">Kelola koneksi akun sosial</a>');
 }
 
 export function mcpView() {
@@ -253,8 +253,8 @@ export function mcpView() {
 }
 
 export function affiliateView() {
-  return block('user','Program afiliasi',`<p>Komisi 20% dari pembayaran teman yang kamu ajak masuk ke saldo BeresKonten.</p>
-    ${note('Tautan referral pribadi belum tersedia.')}
-    <a href="/dashboard/billing">Lihat langganan</a>`) + block('chart','Referral kamu','<p>Belum ada referral, konversi, atau komisi yang ditampilkan.</p>');
+  return block('user','Program afiliasi',`<p>Tautan rujukan pribadi dan ketentuan komisi belum tersedia di dasbor.</p>
+    <p>Jika ingin mengajak rekan mengelola konten, gunakan undangan ruang kerja. Undangan ini tidak melacak komisi.</p>
+    <div class="lineup"><a href="/dashboard/members">Kelola anggota</a><a href="/dashboard/billing">Lihat langganan</a></div>`)
+    + block('chart','Rujukan kamu','<p>Data konversi dan saldo komisi belum tersedia. Jumlahnya belum dapat ditampilkan.</p>');
 }
-

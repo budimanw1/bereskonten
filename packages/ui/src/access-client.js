@@ -31,9 +31,9 @@ export const accessClient = `
     progress.hidden=false;
     const timeout=setTimeout(()=>current.abort(),2500);
     try {
-      // This read-only shell is gated by currentUser for HEAD as well as GET.
+      // The dashboard gate answers HEAD without rendering account data.
       // Manual redirects keep the signed-out 302 distinct from a successful HTML document.
-      const response=await fetch('/dashboard/affiliate',{
+      const response=await fetch('/dashboard',{
         method:'HEAD',mode:'same-origin',credentials:'same-origin',redirect:'manual',
         cache:'no-store',referrerPolicy:'no-referrer',signal:current.signal
       });
