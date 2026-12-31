@@ -23,6 +23,7 @@
 // + tabel anaknya), keanggotaan/invite di workspace orang lain, lalu baris
 // users. Baris lama tanpa pemilik (user_id/workspace_id NULL) tidak dihapus
 // karena tidak bisa diatribusikan ke user ini.
+import { trustedHost } from './http-security.js';
 import { ensureAuthTables, currentUser } from './google-auth.js';
 import { A11Y_CSS } from '../../../packages/ui/src/a11y-css.js';
 import { AUTH_CSS } from '../../../packages/ui/src/auth-css.js';
@@ -153,7 +154,7 @@ export function resetPasswordPage() {
 
 // Mengembalikan true hanya bila email benar-benar terkirim lewat provider.
 async function sendResetEmail(env, request, url, email, name, token) {
-  const host = request.headers.get('x-forwarded-host') || url.host;
+  const host = trustedHost(request, url);
   const link = `https://${host}/reset-password#token=${token}`;
   const result = await sendResetTemplate(env, { to: email, name, link, expiresMinutes: RESET_MINUTES });
   return result.ok;
