@@ -71,7 +71,7 @@ async function upsertGoogleUser(env, profile, request = null) {
   await ensureAuthTables(env);
   const nowIso = new Date().toISOString();
   const bySub = profile.sub
-    ? await env.DB.prepare('SELECT id, provider, password_hash FROM users WHERE google_sub = ?').bind(profile.sub).first().catch(() => null)
+    ? await env.DB.prepare('SELECT id, provider, password_hash FROM users WHERE google_sub = ?').bind(profile.sub).first()
     : null;
   const existing = bySub || await env.DB.prepare('SELECT id, provider, password_hash FROM users WHERE email = ?').bind(profile.email).first();
   if (existing) {
@@ -104,8 +104,9 @@ export async function createSession(env, userId) {
   // lewat jalur login mana pun (Google, email, konfirmasi email).
   await ensureAuthTables(env).catch(() => {});
   const owner = await env.DB.prepare('SELECT status FROM users WHERE id = ?')
-    .bind(userId).first().catch(() => null);
-  if (owner?.status === 'disabled') {
+    .bind(userId).first();
+  if (!owner) throw new Error('Pemilik sesi tidak tersedia');
+  if (owner.status === 'disabled') {
     throw Object.assign(new Error('Akun ini dinonaktifkan oleh admin BeresKonten. Hubungi admin bila ini keliru.'),
       { code: 'account_disabled', status: 403 });
   }

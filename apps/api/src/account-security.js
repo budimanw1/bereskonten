@@ -180,13 +180,13 @@ async function handleForgotPassword(request, env, url) {
   // Google tanpa kata sandi, atau permintaan yang kena throttle.
   // Yang jujur disampaikan hanya status pengiriman email secara umum.
   const message = active
-    ? 'Kalau email itu terdaftar dengan kata sandi, link reset sudah kami kirim ke inbox-nya. Link berlaku 1 jam; cek juga folder spam/promosi.'
+    ? 'Jika akun memakai kata sandi dan permintaan bisa diproses, tautan akan dikirim ke email tersebut. Tautan berlaku 1 jam. Periksa juga folder spam.'
     : 'Kalau email itu terdaftar dengan kata sandi, permintaan resetmu sudah dicatat. Tapi pengiriman email BeresKonten belum aktif, jadi link reset belum bisa terkirim ke inbox kamu. Coba lagi setelah pengiriman email aktif, ya.';
   if (validEmail(email)) {
     await ensureAccountSecuritySchema(env);
     const user = await env.DB.prepare(
       'SELECT id, name, password_hash, reset_token_issued_at FROM users WHERE email = ?'
-    ).bind(email).first().catch(() => null);
+    ).bind(email).first();
     const throttled = user?.reset_token_issued_at &&
       Date.now() - new Date(user.reset_token_issued_at).getTime() < RESET_THROTTLE_SECONDS * 1000;
     if (user?.password_hash && !throttled) {
@@ -196,7 +196,7 @@ async function handleForgotPassword(request, env, url) {
       await env.DB.prepare(
         'UPDATE users SET reset_token_hash = ?, reset_token_expires_at = ?, reset_token_issued_at = ?, updated_at = ? WHERE id = ?'
       ).bind(await tokenHash(token), expires, nowIso(), nowIso(), user.id).run();
-      await sendResetEmail(env, request, url, email, user.name, token);
+      await sendResetEmail(env, request, url, email, user.name, token).catch(() => false);
     }
   }
   if (wantsJson(request)) return json({ ok: true, email_delivery_active: active, message });
@@ -219,7 +219,7 @@ async function handleResetPassword(request, env) {
   const hash = await tokenHash(token);
   const user = await env.DB.prepare(
     'SELECT id, reset_token_expires_at FROM users WHERE reset_token_hash = ?'
-  ).bind(hash).first().catch(() => null);
+  ).bind(hash).first();
   if (!user) return fail('Link reset tidak berlaku. Minta link baru dari halaman lupa kata sandi.');
   if (!user.reset_token_expires_at || new Date(user.reset_token_expires_at).getTime() <= Date.now()) {
     return fail('Link reset sudah kedaluwarsa (berlaku 1 jam). Minta link baru dari halaman lupa kata sandi.');

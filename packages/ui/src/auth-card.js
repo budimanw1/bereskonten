@@ -29,6 +29,7 @@ const assist = `<script>(() => {
     const clear = () => { form.removeAttribute('aria-busy'); note.textContent = ''; };
     addEventListener('pageshow', clear);
     form.addEventListener('submit', e => {
+      if (e.defaultPrevented) return;
       if (form.hasAttribute('aria-busy')) return e.preventDefault();
       if (!navigator.onLine) {
         note.textContent = 'Kamu offline. Sambungkan internet, lalu coba lagi.';

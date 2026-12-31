@@ -1001,7 +1001,15 @@ function callbackFailure(status = 400) {
   return new Response(html, {status,headers:{'content-type':'text/html; charset=utf-8'}});
 }
 
+// Map fixed codes on both sides of the redirect. Never reflect query text or provider/DB exceptions.
 const settingsErrors = new Map(Object.entries({
+  workspace_not_found:'Workspace tidak ditemukan atau tidak dapat diakses.',
+  invalid_expires_hours:'Masa berlaku tautan harus antara 1 dan 720 jam.',
+  invalid_platform:'Pilih platform yang didukung.',
+  connect_link_not_found:'Tautan tidak ditemukan. Muat ulang daftar.',
+  invalid_email:'Periksa alamat email penerima.',
+  already_member:'Pengguna sudah menjadi anggota workspace.',
+  invalid_role:'Pilih peran yang tersedia.',
   session_expired:'Sesi berakhir. Masuk kembali sebelum menghubungkan Google.',
   google_conflict:'Akun Google sudah ditautkan ke akun lain.',
   weak_password:'Gunakan minimal 8 karakter.', password_mismatch:'Konfirmasi kata sandi tidak cocok.',
@@ -1010,6 +1018,11 @@ const settingsErrors = new Map(Object.entries({
   invalid_timezone:'Periksa zona waktu.', invalid_posting_time:'Periksa format jam tayang.',
   too_many_posting_times:'Maksimal 12 jam tayang.', workspace_read_only:'Perlu akses pengelola workspace.'
 }));
+
+function accountNotice(url) {
+  if (!url.searchParams.has('error')) return '';
+  return settingsErrors.get(url.searchParams.get('error')) || 'Perubahan belum terkonfirmasi. Periksa daftar dan izin akun sebelum mengulangi.';
+}
 
 async function handleRequestInner(request, env) {
     const url = new URL(request.url);
@@ -1045,7 +1058,10 @@ async function handleRequestInner(request, env) {
         if (!inviteUser) return fail(401, 'unauthorized', 'Masuk dulu dengan email yang diundang');
         const payload = await request.json().catch(() => ({}));
         try { return json(await acceptInvite(env, inviteUser, payload.token)); }
-        catch (err) { return fail(err.status || 400, err.code || 'invite_failed', err.message); }
+        catch (err) {
+          if (err.status >= 400 && err.status < 500) return fail(err.status, err.code || 'invite_failed', 'Undangan tidak dapat diterima.');
+          return fail(503, 'invite_failed', 'Periksa keanggotaan sebelum mencoba lagi.');
+        }
       }
 
       if (path === '/admin') { const r = await handleAdmin(env, request, path); if (r) return r; }
@@ -1670,7 +1686,7 @@ async function handleRequestInner(request, env) {
           await disconnectAccount(env, request.__bkUser, String(form.get('id') || ''));
           return new Response(null, { status: 302, headers: { location: '/dashboard/accounts?ok=1' } });
         } catch (err) {
-          return new Response(null, { status: 302, headers: { location: '/dashboard/accounts?error=' + encodeURIComponent(err.message) } });
+          return new Response(null, { status: 302, headers: { location: '/dashboard/accounts?error=' + (settingsErrors.has(err.code) ? err.code : 'save_failed') } });
         }
       }
       if (path === '/dashboard/accounts/connect-link' && method === 'POST') {
@@ -1693,7 +1709,7 @@ async function handleRequestInner(request, env) {
           };
           return new Response(shellPage({ title: 'Akun sosial', active: 'accounts', user: request.__bkUser, body: accountsView(data, 'Tautan sambung berhasil dibuat. Salin sekarang, tautan hanya ditampilkan sekali.', connect) }), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
         } catch (err) {
-          return new Response(null, { status: 302, headers: { location: '/dashboard/accounts?error=' + encodeURIComponent(err.message) } });
+          return new Response(null, { status: 302, headers: { location: '/dashboard/accounts?error=' + (settingsErrors.has(err.code) ? err.code : 'save_failed') } });
         }
       }
       if (path === '/dashboard/accounts/connect-link/revoke' && method === 'POST') {
@@ -1702,7 +1718,7 @@ async function handleRequestInner(request, env) {
           await revokeConnectLink(env, request.__bkUser.id, String(form.get('id') || ''));
           return new Response(null, { status: 302, headers: { location: '/dashboard/accounts?ok=link-revoked' } });
         } catch (err) {
-          return new Response(null, { status: 302, headers: { location: '/dashboard/accounts?error=' + encodeURIComponent(err.message) } });
+          return new Response(null, { status: 302, headers: { location: '/dashboard/accounts?error=' + (settingsErrors.has(err.code) ? err.code : 'save_failed') } });
         }
       }
       if (path === '/dashboard/accounts') {
@@ -1714,7 +1730,7 @@ async function handleRequestInner(request, env) {
           status: url.searchParams.get('status') || undefined,
         }).catch(() => ({ data: [], total: 0, page: 1, limit: 20, total_pages: 1, summary: {} }));
         const notice = url.searchParams.get('ok') === 'link-revoked' ? 'Tautan sambung berhasil dicabut.'
-          : url.searchParams.get('ok') ? 'Akun berhasil diputuskan.' : (url.searchParams.get('error') || '');
+          : url.searchParams.get('ok') ? 'Akun berhasil diputuskan.' : accountNotice(url);
         const connect = {
           links: await listConnectLinks(env, request.__bkUser.id).catch(() => []),
           workspaces: await listWorkspaces(env, request.__bkUser.id).catch(() => []),
@@ -1728,11 +1744,11 @@ async function handleRequestInner(request, env) {
             await createWorkspace(env, request.__bkUser.id, { name: form.get('name'), colour: form.get('colour'), timezone: form.get('timezone') });
             return new Response(null, { status: 302, headers: { location: '/dashboard/workspaces?ok=1' } });
           } catch (err) {
-            return new Response(null, { status: 302, headers: { location: '/dashboard/workspaces?error=' + encodeURIComponent(err.message) } });
+            return new Response(null, { status: 302, headers: { location: '/dashboard/workspaces?error=' + (settingsErrors.has(err.code) ? err.code : 'save_failed') } });
           }
         }
         const workspaces = await listWorkspaces(env, request.__bkUser.id);
-        const notice = url.searchParams.get('ok') ? 'Workspace berhasil dibuat.' : (url.searchParams.get('error') || '');
+        const notice = url.searchParams.get('ok') ? 'Workspace berhasil dibuat.' : accountNotice(url);
         return new Response(shellPage({ title: 'Workspace', active: 'workspaces', user: request.__bkUser, body: workspacesView(workspaces, notice) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
       }
       if (path === '/dashboard/members' || path.startsWith('/dashboard/members/')) {
@@ -1754,16 +1770,16 @@ async function handleRequestInner(request, env) {
             else return fail(404, 'not_found', 'Halaman tidak ditemukan');
             return new Response(null, { status: 302, headers: { location: '/dashboard/members' + (wsId ? '?workspace_id=' + encodeURIComponent(wsId) : '') } });
           } catch (err) {
-            return new Response(null, { status: 302, headers: { location: '/dashboard/members?error=' + encodeURIComponent(err.message) } });
+            return new Response(null, { status: 302, headers: { location: '/dashboard/members?error=' + (settingsErrors.has(err.code) ? err.code : 'save_failed') } });
           }
         }
         try {
           const data = await listMembers(env, request.__bkUser, url.searchParams.get('workspace_id') || undefined);
           data.workspaces = await accessibleWorkspaces(env, request.__bkUser);
-          if (url.searchParams.get('error')) data.notice = url.searchParams.get('error');
+          if (url.searchParams.has('error')) data.notice = accountNotice(url);
           return new Response(shellPage({ title: 'Anggota', active: 'members', user: request.__bkUser, body: membersView(request.__bkUser, data) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
         } catch (err) {
-          return new Response(shellPage({ title: 'Anggota', active: 'members', user: request.__bkUser, body: membersView(request.__bkUser, { notice: err.message }) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+          return new Response(shellPage({ title: 'Anggota', active: 'members', user: request.__bkUser, body: membersView(request.__bkUser, { notice: 'Daftar anggota tidak tersedia. Periksa akses workspace dan muat ulang.' }) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
         }
       }
       if (path === '/dashboard/integrations') return new Response(shellPage({ title: 'Integrasi', active: 'integrations', user: request.__bkUser, body: integrationsView() }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -1802,7 +1818,7 @@ async function handleRequestInner(request, env) {
       if (!code) { await failConnectAttempt(env, connectCtx); return new Response(metaCallbackPage({ ok: false, error: 'Kode tidak ada' }), { headers: { 'content-type': 'text/html; charset=utf-8' } }); }
       const redirect = trustedOrigin(request, url) + '/auth/meta/callback';
       const res = await fetch('https://graph.facebook.com/v21.0/oauth/access_token', {
-        method:'POST', redirect:'error', body:new URLSearchParams({
+        method:'POST', redirect:'error', headers:{'content-type':'application/x-www-form-urlencoded'}, body:new URLSearchParams({
           client_id:env.META_APP_ID || '1602644126258566', redirect_uri:redirect, client_secret:env.META_APP_SECRET || '', code
         })
       });

@@ -81,10 +81,15 @@ export function newKeyView(key='',id='') {
     ${feedback('created-key')}
     <p>Gunakan header <code>Authorization: Bearer &lt;API_KEY&gt;</code> untuk REST API atau MCP di <code>/mcp</code>.</p>`)}</div>
     <script>
-      addEventListener('pagehide',()=>{
-        document.getElementById('created-key').textContent='';
-        document.getElementById('one-time-key').hidden=true;
-      });
+      (() => {
+        const clear=()=>{
+          document.getElementById('created-key').textContent='';
+          document.getElementById('one-time-key').hidden=true;
+        };
+        addEventListener('pagehide',clear);
+        addEventListener('storage',e=>{if (!e.key || e.key==='bk.choices.v1.clear') clear();});
+        document.addEventListener('bk-account-removed',clear);
+      })();
     </script>`;
 }
 
