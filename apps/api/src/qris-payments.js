@@ -422,9 +422,13 @@ export function parseAmountIdr(value) {
 }
 
 function pickField(body, names) {
+  // Payload asli qris-listener: payment.paid -> data.invoice.payable,
+  // payment.unmatched -> data.amount. Keduanya harus terbaca.
+  const scopes = [body, body?.data, body?.data?.invoice, body?.data?.payment, body?.invoice, body?.payment];
   for (const name of names) {
-    if (body?.[name] !== undefined && body?.[name] !== null && body?.[name] !== '') return body[name];
-    if (body?.data?.[name] !== undefined && body?.data?.[name] !== null && body?.data?.[name] !== '') return body.data[name];
+    for (const scope of scopes) {
+      if (scope?.[name] !== undefined && scope?.[name] !== null && scope?.[name] !== '') return scope[name];
+    }
   }
   return null;
 }
@@ -474,7 +478,7 @@ export async function processQrisPaymentEvent(env, { eventId, body, rawBody, sch
   const userCols = await ensureQrisSchema(env);
   await expireStaleQrisInvoices(env, nowMs);
 
-  const amount = parseAmountIdr(pickField(body, ['amount_idr', 'amount', 'nominal', 'total_idr', 'total']));
+  const amount = parseAmountIdr(pickField(body, ['amount_idr', 'payable', 'amount', 'nominal', 'total_idr', 'total']));
   const type = cleanText(pickField(body, ['type', 'event', 'event_type']), 80);
   const source = cleanText(pickField(body, ['source', 'app', 'package_name', 'provider']));
   const merchantId = cleanText(pickField(body, ['merchant_id', 'merchantId']));

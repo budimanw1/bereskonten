@@ -157,6 +157,23 @@ test('Standard Webhooks whsec: cocok persis mengaktifkan paket + expiry', async 
   assert.equal(stored.plan_expires_at, outcome.plan_expires_at);
 });
 
+test('payload asli qris-listener payment.paid data.invoice.payable cocok', async () => {
+  const env = makeEnv({ QRIS_LISTENER_WEBHOOK_SECRET: WHSEC });
+  await seedUser(env);
+  const { invoice } = await createQrisInvoice(env, 'user-a', { plan: 'starter' }, NOW);
+  const raw = JSON.stringify({
+    id: 'evt_listener_paid', type: 'payment.paid', livemode: true,
+    data: { invoice: { id: 'inv_listener', payable: invoice.amount_idr, status: 'paid' } },
+  });
+  const res = await handleQrisListenerWebhook(
+    env, webhookRequest(raw, standardHeaders(WHSEC, 'evt_listener_paid', raw)), NOW
+  );
+  assert.equal(res.status, 200);
+  const outcome = await res.json();
+  assert.equal(outcome.matched, true);
+  assert.equal(outcome.amount_idr, invoice.amount_idr);
+});
+
 test('event duplikat dicatat, tidak mengaktifkan dua kali', async () => {
   const env = makeEnv({ QRIS_LISTENER_WEBHOOK_SECRET: WHSEC });
   await seedUser(env);

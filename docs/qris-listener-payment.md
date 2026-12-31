@@ -115,15 +115,20 @@ Header `x-qris-timestamp` (detik atau milidetik) dan
 
 ### Body
 
+Payload asli qris-listener yang diterima:
+
 ```json
 {
-  "event_id": "evt_...",
-  "type": "payment.received",
-  "amount_idr": 10023,
-  "source": "qris-listener",
-  "merchant_id": "opsional"
+  "id": "evt_...",
+  "type": "payment.paid",
+  "livemode": true,
+  "data": { "invoice": { "payable": 10023, "status": "paid" } }
 }
 ```
+
+Event `payment.unmatched` dari qris-listener (`data.amount`) juga
+dicocokkan ke invoice BeresKonten, karena invoice BeresKonten tidak
+dibuat di server listener. Bentuk generik `amount_idr` tetap diterima.
 
 `amount_idr` juga diterima sebagai `amount`/`nominal`/`total`, berupa
 angka bulat atau teks format Indonesia (`"Rp10.023"`, `"10.023,00"`);
