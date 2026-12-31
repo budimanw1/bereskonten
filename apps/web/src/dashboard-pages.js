@@ -1,4 +1,4 @@
-import { listIdeas, createIdea, createIdeaColumn, moveIdea } from '../../api/src/ideas.js';
+import { listIdeas, createIdea, createIdeaColumn, moveIdea, updateIdea, deleteIdea, ideaToPost } from '../../api/src/ideas.js';
 import { calendarPosts, importPostsCsv } from '../../api/src/calendar.js';
 import { listLinks, createLink, linkStats } from '../../api/src/links.js';
 import { listAutomations, createAutomation, updateAutomation, deleteAutomation, listAutomationRuns } from '../../api/src/automations.js';
@@ -28,6 +28,16 @@ export async function dashboardPage(env, request, url, model, csrfGuard) {
       switch (page + '/' + field('action')) {
         case 'ideas/column': await createIdeaColumn(env, uid, {...scope,name:field('name')}); break;
         case 'ideas/add': await createIdea(env, uid, {...scope,text:field('text'),column_id:field('column_id')}); break;
+        case 'ideas/edit':
+          await updateIdea(env, uid, id, {...scope, text:field('text'), column_id:field('column_id')});
+          break;
+        case 'ideas/delete':
+          await deleteIdea(env, uid, id, scope.workspace_id);
+          break;
+        case 'ideas/draft':
+          await ideaToPost(env, uid, id, {...scope, text:field('text'),
+            destination_ids:form.getAll('destination_ids').map(String).filter(Boolean)});
+          break;
         case 'ideas/move': await moveIdea(env, uid, id, {...scope,column_id:field('column_id')}); break;
         case 'links/create': await createLink(env, uid, {...scope,url:field('url'),slug:field('slug')}, url.origin); break;
         case 'inbox/create': await createAutomation(env, uid, {...scope,
@@ -55,10 +65,17 @@ export async function dashboardPage(env, request, url, model, csrfGuard) {
         }
         default: return new Response('Aksi tidak tersedia.', {status:405});
       }
+      if (page === 'ideas') {
+        url.searchParams.set('result',field('action'));
+        if (scope.workspace_id) url.searchParams.set('workspace_id',scope.workspace_id);
+      }
       url.searchParams.set('ok','1');
       return Response.redirect(url.href,303);
     }
-    if (page === 'ideas') data.board = await listIdeas(env,uid,ws);
+    if (page === 'ideas') {
+      data.board = await listIdeas(env,uid,ws);
+      data.ideaResult = q.get('result');
+    }
     if (page === 'links') {
       data.links = await listLinks(env,uid,ws,url.origin);
       if (q.get('link')) data.detail = await linkStats(env,uid,q.get('link'),{workspace_id:ws,origin:url.origin,days:30});
