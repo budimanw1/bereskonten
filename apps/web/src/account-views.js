@@ -38,25 +38,7 @@ export function newKeyView(key) {
     <p>Gunakan header <code>Authorization: Bearer &lt;API_KEY&gt;</code> untuk REST API atau MCP di <code>/mcp</code>.</p>`);
 }
 
-export function billingView(user) {
-  const plans = [['Starter','9.900','10 akun · 5 GB'],['Basic','14.900','25 akun · 10 GB'],['Pro','19.900','50 akun · 25 GB'],['Agency','99.000','200 akun · 100 GB']];
-  return block('clock','Status langganan',`
-    <div class="lineup"><strong>${user?.trial_active ? `Pro Trial · sisa ${esc(user.trial_days_left)} hari` : 'Masa uji coba tidak aktif'}</strong>
-    <a href="/docs/paket">Panduan paket</a></div>
-    <p>Pro Trial berlangsung 14 hari, dengan kuota 50 akun, penyimpanan 25 GB, post tanpa batas, serta akses API dan MCP.</p>
-    ${note('Pembayaran, isi saldo, dan penggunaan voucher belum tersedia di halaman ini.')}
-    <fieldset disabled><legend>Saldo & perpanjangan</legend><div class="options-stack">
-      <div class="row wrap">${unavailable('Riwayat')}${unavailable('Top up')}</div>
-      <label class="choice"><input type="checkbox">Perpanjang otomatis dari saldo</label>
-      <div class="lineup align-end"><label>Kode voucher<input></label>${unavailable('Pakai')}</div>
-    </div></fieldset>`) +
-    block('list','Perbandingan paket',`
-      <p>Gratis · 2 akun, 30 post per bulan, 1 GB, tanpa API dan MCP.</p>
-      <div class="plans">${plans.map(([name,price,quota]) => `<div class="subtle"><h3>${name}</h3>
-        <p class="price">Rp${price}<small> /bulan</small></p><p>${quota}</p></div>`).join('')}</div>
-      <p>Periode bulanan, 3 bulan (hemat 7%), 6 bulan (hemat 10%), atau 12 bulan (hemat 17%). Metode pembayaran meliputi QRIS, VA, dan e-wallet.</p>`) +
-    block('feed','Riwayat invoice','<p>Belum ada invoice yang ditampilkan.</p>');
-}
+export { billingView } from './billing-view.js';
 
 // Brand marks from Simple Icons (https://simpleicons.org), bundled locally.
 const brandPaths = {
@@ -113,7 +95,7 @@ export function accountsView(data = {}, notice = '', connect = {}) {
   const pagination = pages > 1 ? `<nav class="account-pages" aria-label="Halaman akun sosial">
     ${page > 1 ? pageLink(page-1,'Sebelumnya') : ''}<span>Halaman ${page} dari ${pages}</span>
     ${page < pages ? pageLink(page+1,'Berikutnya') : ''}</nav>` : '';
-  return `<div class="bk-ui social-content"><p class="plan bk-help">${ready ? `<span>${esc(s.active_accounts)}${s.account_limit != null ? ' dari ' + esc(s.account_limit) : ''} akun aktif${s.plan_label ? ' · Paket ' + esc(s.plan_label) : ''}.</span>` : ''}
+  return `<div class="bk-ui social-content"><p class="plan bk-help" data-billing-plan="${esc(s.plan_label || '')}" data-billing-usage="${esc(s.active_accounts)}" data-billing-limit="${esc(s.account_limit)}">${ready ? `<span>${esc(s.active_accounts)}${s.account_limit != null ? ' dari ' + esc(s.account_limit) : ''} akun aktif${s.plan_label ? ' · Paket ' + esc(s.plan_label) : ''}.</span>` : ''}
     <a href="/dashboard/billing">Ganti paket</a></p>
     ${notice ? `<p class="feedback" role="${success ? 'status' : 'alert'}">${esc(notice)}</p>` : ''}
     <p id="social-busy" role="status" hidden>Memuat…</p>
