@@ -2,6 +2,12 @@
 
 ## 31 Desember 2026
 
+- Endpoint baca super admin tahap 3: ringkasan menambah
+  `trial_ending_7d`, `GET /v1/admin/users` dengan pagination server,
+  pencarian nama/email, filter paket efektif/status, dan sorting allowlist
+  anti N+1, serta `GET /v1/admin/users/{id}` berisi workspace, akun sosial
+  tanpa token, dan post terakhir beserta alasan gagal tersanitasi. Semua
+  melewati middleware tahap 1, query parameterized, dan audit pembacaan.
 - Database super admin tahap 2: `users.status`/`disabled_at`, audit log
   diperluas target, nilai sebelum/sesudah, dan alasan, index users
   email/nama/paket/status/tanggal daftar/trial, migrasi idempoten plus

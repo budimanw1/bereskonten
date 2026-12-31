@@ -153,20 +153,45 @@ retensi, dan dievaluasi berkala untuk alert ambang. Webhook alert opsional
 memakai secret `ERROR_ALERT_WEBHOOK_URL`; tanpa webhook, alert tetap masuk
 Workers Logs. Readiness hanya menampilkan boolean dan konfigurasi aman.
 
-## Ringkasan super admin
+## Endpoint baca super admin
 
 Semua `/v1/admin/*` melewati middleware `requireSuperAdmin`: tanpa login
 401, bukan super admin 403 `super_admin_required`, rate limit 60/menit,
 dan aksi sesi POST/PATCH/PUT/DELETE wajib CSRF. Super admin hanya
 `users.is_admin = 1` di database, ditetapkan lewat migrasi/database, tidak
-lewat API, env, atau data klien. `GET /v1/admin/summary` menerima sesi super
-admin atau API key scope `admin` milik super admin. Role workspace dan tipe
-akun publik tidak memberi akses. Isinya
-ringkasan jumlah user (baru 7/30 hari, trial, berbayar, gratis, per paket
-dan provider), workspace dan anggota, akun sosial per platform, post dan
+lewat API, env, atau data klien. Endpoint baca menerima sesi super admin
+atau API key scope `admin` milik super admin. Role workspace dan tipe akun
+publik tidak memberi akses. Hash kata sandi, token OAuth, dan API key tidak
+pernah dikirim; alasan gagal delivery disanitasi dari token.
+
+`GET /v1/admin/summary` berisi ringkasan jumlah user (baru 7/30 hari,
+trial aktif, `trial_ending_7d` untuk trial yang berakhir lebih dari
+sekarang sampai 7 hari ke depan inklusif, berbayar, gratis, per paket dan
+provider), workspace dan anggota, akun sosial per platform, post dan
 delivery per status, revenue invoice QRIS terbayar (total, 30 hari,
-pending, per paket), voucher, dan error 24 jam/7 hari. Setiap pembacaan
-dicatat ke `admin_audit_logs` sebagai `admin.summary.view`.
+pending, per paket), voucher, dan error 24 jam/7 hari.
+
+`GET /v1/admin/users` adalah daftar pengguna dengan pagination di server
+(`page` mulai 1, `limit` 1-100, bawaan 20), `search` nama/email maksimal
+100 karakter (karakter `%`/`_` literal), filter `plan` efektif
+(`free`, `pro_trial` alias `trial`, `starter`, `basic`, `pro`, `agency`),
+filter `status` (`active`, `disabled`), serta `sort` allowlist
+(`created_at`, `name`, `email`, `plan`, `status`, `trial_ends_at`,
+`plan_expires_at`, `workspaces`, `accounts`, `posts`) dan `order`
+`asc`/`desc`. Query tidak valid ditolak 400. Respons berisi `data`,
+`total`, `page`, `limit`, `total_pages`, dan `filters`; tiap pengguna
+membawa paket efektif, status, trial, dan hitungan workspace/akun/post
+dari satu query agregat, tanpa query per pengguna.
+
+`GET /v1/admin/users/{id}` berisi detail pengguna yang sama, workspace
+yang dimiliki/diikuti beserta role dan hitungannya, akun sosial dari
+workspace tersebut tanpa token (hanya status dan kedaluwarsa koneksi),
+serta `recent_posts` (`posts_limit` 1-50, bawaan 10) beserta delivery dan
+`failure_reason` gagal terakhir yang tersanitasi. Pengguna tidak ditemukan
+ditolak 404 `user_not_found`. Setiap pembacaan ringkasan, daftar, dan
+detail dicatat ke `admin_audit_logs` sebagai `admin.summary.view`,
+`admin.users.list`, dan `admin.user.view`; audit daftar tidak menyimpan
+teks pencarian.
 
 Database super admin tahap 2: `users.status` (`active` bawaan,
 `disabled` untuk akun nonaktif) dan `users.disabled_at`;
