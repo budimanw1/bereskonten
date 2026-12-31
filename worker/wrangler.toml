@@ -30,3 +30,8 @@ PINTEREST_API_BASE = "https://api-sandbox.pinterest.com/v5"
 # [[r2_buckets]]
 # binding = "MEDIA"
 # bucket_name = "bereskonten-media"
+#   wrangler secret put QRIS_LISTENER_WEBHOOK_SECRET
+#     Secret webhook qris-listener (Standard Webhooks whsec_... dari server
+#     qris-listener, atau string acak >=16 karakter untuk HMAC generik).
+#     Tanpa secret ini invoice QRIS ditolak 503 dan webhook tidak diproses.
+#     Lihat docs/qris-listener-payment.md.

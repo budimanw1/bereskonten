@@ -28,6 +28,7 @@ import { emailProviderStatus } from './email-provider.js';
 import { hasTokenEncryptionKey } from './security.js';
 import { enforceRateLimit, encryptTokenValue, decryptToken, verifyCsrf } from './security.js';
 import { handleAccountSecurity } from './account-security.js';
+import { handleQrisListenerWebhook, handleQrisBillingRequest, isQrisBillingPath, qrisListenerConfigured } from './qris-payments.js';
 import { handleAdmin } from './admin.js';
 import { getProfile, updateProfile, listPostingTimes, replacePostingTimes, addPostingTime, deletePostingTime, updateWorkspaceTimezone, nextQueueSlot, changePassword } from './profile-prefs.js';
 import { linkedinConfigured, linkedinScopes, linkedinAuthUrl, linkedinExchangeCode, linkedinProfile, linkedinToken, syncLinkedinDestinations, linkedinPost, linkedinPosts, linkedinInsights } from './linkedin.js';
@@ -50,6 +51,7 @@ const ENDPOINTS = [
   'GET /v1/posts', 'POST /v1/posts', 'GET /v1/posts/{id}', 'PATCH /v1/posts/{id}', 'DELETE /v1/posts/{id}',
   'POST /v1/posts/{id}/schedule', 'POST /v1/posts/{id}/publish-now', 'POST /v1/posts/{id}/cancel',
   'GET /v1/deliveries', 'POST /v1/deliveries/{id}/retry', 'POST /v1/deliveries/{id}/mark-done',
+  'POST /v1/billing/qris-invoices', 'GET /v1/billing/qris-invoices', 'GET /v1/billing/qris-invoices/{id}', 'POST /webhooks/qris-listener',
   'POST /v1/pinterest/affiliate-pins', 'GET /v1/shopee/products', 'POST /v1/shopee/products', 'GET /v1/shopee/products/{id}', 'PATCH /v1/shopee/products/{id}', 'DELETE /v1/shopee/products/{id}', 'GET /v1/shopee/products/{id}/stats', 'POST /v1/shopee/products/{id}/to-post', 'POST /v1/shopee/products/import-offer', 'GET /v1/shopee/credentials', 'PUT /v1/shopee/credentials', 'DELETE /v1/shopee/credentials', 'GET /v1/shopee/product-offers', 'POST /v1/shopee/generate-short-link', 'GET /v1/shopee/conversion-report', 'GET /v1/insights/summary', 'GET /v1/workspaces', 'POST /v1/workspaces', 'GET /v1/workspaces/{id}/members', 'POST /v1/workspaces/{id}/invites', 'GET /v1/connect-links', 'POST /v1/connect-links', 'DELETE /v1/connect-links/{id}', 'GET /v1/ideas', 'POST /v1/ideas', 'PATCH /v1/ideas/{id}', 'DELETE /v1/ideas/{id}', 'POST /v1/ideas/{id}/move', 'POST /v1/ideas/{id}/to-post', 'GET /v1/idea-columns', 'POST /v1/idea-columns', 'PATCH /v1/idea-columns/{id}', 'DELETE /v1/idea-columns/{id}', 'GET /v1/calendar', 'POST /v1/posts/import-csv', 'GET /v1/links', 'POST /v1/links', 'PATCH /v1/links/{id}', 'DELETE /v1/links/{id}', 'GET /v1/links/{id}/stats', 'GET /l/{slug}',
 ];
 
@@ -1203,6 +1205,9 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           { name: 'list_api_keys', description: 'Daftar API key sendiri scope expiry last used revoked tanpa secret', inputSchema: { type: 'object', properties: {} } },
           { name: 'revoke_api_key', description: 'Cabut API key sendiri', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'insights_summary', description: 'Ringkasan statistik', inputSchema: { type: 'object', properties: {} } },
+          { name: 'create_qris_invoice', description: 'Buat invoice paket QRIS nominal unik (starter Rp9.900, basic Rp14.900, pro Rp19.900, agency Rp99.000 per bulan; months 1/3/6/12 diskon 0/7/10/17%). Paket aktif otomatis setelah pembayaran QRIS tepat nominal terkonfirmasi listener; gagal jujur bila secret listener belum dipasang', inputSchema: { type: 'object', properties: { plan: { type: 'string', enum: ['starter','basic','pro','agency'] }, months: { type: 'number', enum: [1,3,6,12] }, expires_in_minutes: { type: 'number' } }, required: ['plan'] } },
+          { name: 'list_qris_invoices', description: 'Daftar invoice QRIS milik pemilik API key (filter status pending/paid/expired)', inputSchema: { type: 'object', properties: { status: { type: 'string' }, limit: { type: 'number' } } } },
+          { name: 'get_qris_invoice', description: 'Detail satu invoice QRIS milik pemilik API key', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
         ];
         const reply = (result) => json({ jsonrpc: '2.0', id: rpc.id ?? null, result });
         if (rpc.method === 'initialize') return reply({ protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'bereskonten', version: '0.1.0' } });
@@ -1221,6 +1226,9 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           if (name === 'publish_post') route = ['POST', `/v1/posts/${args.id}/publish-now`]; if (name === 'schedule_post') route = ['POST', `/v1/posts/${args.id}/schedule`]; if (name === 'get_post_status') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'cancel_scheduled') route = ['POST', `/v1/posts/${args.id}/cancel`]; if (name === 'get_post') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'update_post') route = ['PATCH', `/v1/posts/${args.id}`]; if (name === 'retry_delivery') route = ['POST', `/v1/deliveries/${args.id}/retry`]; if (name === 'account_insights') route = ['GET', `/v1/accounts/${args.id}/insights`]; if (name === 'check_api_quota') route = ['GET', `/v1/accounts/${args.id}/quota`]; if (name === 'disconnect_account') route = ['DELETE', `/v1/accounts/${args.id}`]; if (name === 'delete_idea') route = ['DELETE', `/v1/ideas/${args.id}`]; if (name === 'update_idea') route = ['PATCH', `/v1/ideas/${args.id}`]; if (name === 'move_idea') route = ['POST', `/v1/ideas/${args.id}/move`]; if (name === 'idea_to_post') route = ['POST', `/v1/ideas/${args.id}/to-post`]; if (name === 'delete_link') route = ['DELETE', `/v1/links/${args.id}`]; if (name === 'update_link') route = ['PATCH', `/v1/links/${args.id}`]; if (name === 'link_stats') route = ['GET', `/v1/links/${args.id}/stats`]; if (name === 'update_automation') route = ['PATCH', `/v1/automations/${args.id}`]; if (name === 'delete_automation') route = ['DELETE', `/v1/automations/${args.id}`]; if (name === 'delete_webhook') route = ['DELETE', `/v1/webhooks/${args.id}`]; if (name === 'delete_post') route = ['DELETE', `/v1/posts/${args.id}`];
           if (name === 'delete_media') route = ['DELETE', `/v1/media/${args.id}`];
           if (name === 'revoke_api_key') route = ['DELETE', `/v1/api-keys/${args.id}`];
+          if (name === 'create_qris_invoice') route = ['POST', '/v1/billing/qris-invoices'];
+          if (name === 'list_qris_invoices') route = ['GET', '/v1/billing/qris-invoices'];
+          if (name === 'get_qris_invoice') route = ['GET', `/v1/billing/qris-invoices/${args.id}`];
           if (name === 'update_shopee_affiliate_product') route = ['PATCH', `/v1/shopee/products/${args.id}`];
           if (name === 'delete_shopee_affiliate_product') route = ['DELETE', `/v1/shopee/products/${args.id}`];
           if (name === 'shopee_affiliate_product_stats') route = ['GET', `/v1/shopee/products/${args.id}/stats`];
@@ -1660,7 +1668,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       if (path === '/sitemap.xml') { const base='https://bereskonten.pages.dev'; const urls=['/','/login','/register','/terms','/privacy','/docs',...Object.keys(DOC_PAGES).filter(Boolean).map(s=>'/docs/'+s)]; const xml='<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'+urls.map(u=>`  <url><loc>${base}${u}</loc></url>`).join('\n')+'\n</urlset>\n'; return new Response(xml,{headers:{'content-type':'application/xml; charset=utf-8'}}); }
       if (path === '/robots.txt') return new Response('User-agent: *\nAllow: /\nDisallow: /dashboard\nDisallow: /dashboard/\nDisallow: /v1/\nDisallow: /auth/\nSitemap: https://bereskonten.pages.dev/sitemap.xml\n',{headers:{'content-type':'text/plain; charset=utf-8'}});
       if (path === '/health') return json({ ok: true, service: 'bereskonten', version: '0.1.0' });
-      if (path === '/health/ready') { let db=false; try{db=Boolean(await env.DB.prepare('SELECT 1 AS ok').first());}catch{} const email=emailProviderStatus(env); const media=mediaStorageStatus(env); return json({ok:db,service:'bereskonten',version:'0.1.0',checks:{database:db,token_encryption_configured:hasTokenEncryptionKey(env),email_configured:email.configured,email_provider:email.provider,media_storage_configured:media.configured,meta_webhook_configured:Boolean(env.META_WEBHOOK_VERIFY_TOKEN),pinterest_configured:Boolean(env.PINTEREST_CLIENT_ID&&env.PINTEREST_CLIENT_SECRET)}},db?200:503); }
+      if (path === '/health/ready') { let db=false; try{db=Boolean(await env.DB.prepare('SELECT 1 AS ok').first());}catch{} const email=emailProviderStatus(env); const media=mediaStorageStatus(env); return json({ok:db,service:'bereskonten',version:'0.1.0',checks:{database:db,token_encryption_configured:hasTokenEncryptionKey(env),email_configured:email.configured,email_provider:email.provider,media_storage_configured:media.configured,meta_webhook_configured:Boolean(env.META_WEBHOOK_VERIFY_TOKEN),qris_listener_configured:qrisListenerConfigured(env),pinterest_configured:Boolean(env.PINTEREST_CLIENT_ID&&env.PINTEREST_CLIENT_SECRET)}},db?200:503); }
       const publicMedia=path.match(/^\/media\/([^/]+)$/); if(publicMedia&&(method==='GET'||method==='HEAD')) return serveMedia(env,decodeURIComponent(publicMedia[1]),{request});
       const accountSecurity = await handleAccountSecurity(request, env, url, path).catch((e) => fail(500, 'account_security_failed', e.message));
       if (accountSecurity) return accountSecurity;
@@ -1723,6 +1731,27 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           return json({ ok: true, outcomes });
         }
       }
+      // Webhook qris-listener: autentikasi tanda tangan HMAC/Standard
+      // Webhooks di modul qris-payments, bukan API key/sesi. Tanpa secret
+      // terpasang menjawab 503 jujur dan tidak memproses apa pun.
+      if (path === '/webhooks/qris-listener') {
+        if (method !== 'POST') return fail(405, 'method_not_allowed', 'Webhook QRIS listener hanya menerima POST');
+        const limited = await enforceRateLimit(env, request, { limit: 120, route: 'POST /webhooks/qris-listener' }).catch(() => null);
+        if (limited) return limited;
+        return handleQrisListenerWebhook(env, request);
+      }
+      // Invoice QRIS juga bisa diakses sesi dashboard (selain API key di
+      // bawah); POST sesi wajib lolos CSRF same-origin seperti dashboard.
+      if (isQrisBillingPath(path)) {
+        const sessionUser = await currentUser(env, request).catch(() => null);
+        if (sessionUser) {
+          if (method === 'POST' && !(await csrfGuard(env, request, url))) return fail(403, 'csrf_failed', 'Permintaan ditolak: asal form tidak cocok. Muat ulang halaman lalu coba lagi.');
+          const limited = await enforceRateLimit(env, request, { limit: 60, route: method + ' /v1/billing/qris-invoices' }).catch(() => null);
+          if (limited) return limited;
+          const billingBody = method === 'GET' || method === 'DELETE' ? {} : await request.json().catch(() => ({}));
+          return handleQrisBillingRequest(env, { userId: sessionUser.id, method, path, body: billingBody, query: Object.fromEntries(url.searchParams) });
+        }
+      }
       if (path === '/v1/openapi.json') return json({ openapi: '3.1.0', info: { title: 'BeresKonten API', version: '0.1.0' }, endpoints: ENDPOINTS });
       // REST /v1 selalu wajib API key. Key dari dashboard terikat user
       // pemiliknya; key lama/master tanpa user tidak bisa akses data per-user.
@@ -1755,6 +1784,9 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       }
       const body = method === 'GET' || method === 'DELETE' ? {} : (path === '/v1/posts/import-csv' && (request.headers.get('content-type') || '').includes('csv') ? { csv: await request.text() } : await request.json().catch(() => ({})));
 
+      if (isQrisBillingPath(path)) {
+        return handleQrisBillingRequest(env, { userId: apiUserId, method, path, body, query: Object.fromEntries(url.searchParams) });
+      }
       if (path === '/v1/me' && method === 'GET') {
         const profile = apiUserId ? await getProfile(env, apiUserId).catch(() => null) : null;
         return json({ name: 'BeresKonten', timezone: profile?.timezone || 'Asia/Jakarta', mode: profile?.mode || 'creator', profile, platforms: PLATFORMS });
@@ -2309,7 +2341,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         let hash = null;
         let idemClaim=null;
         if (idempotencyKey) { hash=await sha256(JSON.stringify(body)); idemClaim=await claimIdempotency(env,{userId:apiUserId,route:'POST /v1/posts',key:idempotencyKey,requestHash:hash}); if(idemClaim.state==='conflict') return fail(409,'idempotency_conflict','Idempotency-Key sama tetapi isi permintaan berbeda'); if(!idemClaim.claimed&&idemClaim.response_body) return new Response(idemClaim.response_body,{status:idemClaim.response_status||201,headers:{'content-type':'application/json; charset=utf-8','idempotency-replayed':'true'}}); if(!idemClaim.claimed) return fail(409,'idempotency_in_progress','Permintaan dengan Idempotency-Key sama sedang diproses'); }
-        try { const planRow=await env.DB.prepare('SELECT plan,trial_ends_at FROM users WHERE id=?').bind(apiUserId).first().catch(()=>null); const monthStart=new Date(); monthStart.setUTCDate(1); monthStart.setUTCHours(0,0,0,0); const usedRow=await env.DB.prepare('SELECT COUNT(*) AS n FROM posts WHERE user_id=? AND created_at>=?').bind(apiUserId,monthStart.toISOString()).first().catch(()=>({n:0})); assertQuota(effectivePlan(planRow),'posts_per_month',usedRow?.n||0,1); }
+        try { const planRow=await env.DB.prepare('SELECT plan,trial_ends_at,plan_expires_at FROM users WHERE id=?').bind(apiUserId).first().catch(()=>null); const monthStart=new Date(); monthStart.setUTCDate(1); monthStart.setUTCHours(0,0,0,0); const usedRow=await env.DB.prepare('SELECT COUNT(*) AS n FROM posts WHERE user_id=? AND created_at>=?').bind(apiUserId,monthStart.toISOString()).first().catch(()=>({n:0})); assertQuota(effectivePlan(planRow),'posts_per_month',usedRow?.n||0,1); }
         catch(err){ if(idemClaim) await releaseIdempotency(env,{userId:apiUserId,route:'POST /v1/posts',key:idempotencyKey}).catch(()=>{}); return fail(err.status||403,err.code||'quota_exceeded',err.message); }
         if (!body.text || typeof body.text !== 'string') return fail(400, 'invalid_text', 'text wajib diisi');
         if (!Array.isArray(body.destination_ids) || !body.destination_ids.length) return fail(400, 'invalid_destinations', 'destination_ids wajib berisi minimal satu tujuan');

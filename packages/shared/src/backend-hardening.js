@@ -252,16 +252,22 @@ export function effectivePlan(userOrPlan, now) {
   const stored = normalizePlan(row.plan);
   const trialEndsAt = row.trial_ends_at || null;
   const trialActive = !!trialEndsAt && toEpochMs(trialEndsAt, NaN) > toEpochMs(now);
+  // plan_expires_at (pembayaran QRIS): paket berbayar yang expiry-nya
+  // sudah lewat turun ke free/trial. Null = tanpa expiry (baris lama).
+  const planExpiresAt = row.plan_expires_at || null;
+  const paidExpired = PAID_PLANS.includes(stored) && !!planExpiresAt
+    && !(toEpochMs(planExpiresAt, NaN) > toEpochMs(now));
 
   let plan; let source; let downgraded = false;
-  if (PAID_PLANS.includes(stored)) {
+  if (PAID_PLANS.includes(stored) && !paidExpired) {
     plan = stored; source = 'paid';
   } else if (trialActive) {
     plan = 'pro_trial'; source = 'trial';
   } else {
     plan = 'free';
-    source = stored === 'pro_trial' || trialEndsAt ? 'trial_expired' : 'free';
-    downgraded = source === 'trial_expired';
+    source = paidExpired ? 'plan_expired'
+      : stored === 'pro_trial' || trialEndsAt ? 'trial_expired' : 'free';
+    downgraded = source === 'trial_expired' || source === 'plan_expired';
   }
   return {
     plan,
@@ -269,6 +275,7 @@ export function effectivePlan(userOrPlan, now) {
     limits: PLAN_LIMITS[plan],
     trial_active: plan === 'pro_trial',
     trial_ends_at: trialEndsAt,
+    plan_expires_at: planExpiresAt,
     downgraded,
     source,
   };
