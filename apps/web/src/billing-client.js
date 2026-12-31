@@ -256,9 +256,11 @@ export const billingClient = `
         }
       };
       total.append(copy);
-      detail.append(element('strong','Bayar sebelum '+date(row.expires_at)),
-        element('p','Gunakan QRIS resmi BeresKonten. Masukkan nominal persis, termasuk kode unik. Jika sudah membayar, cek status tanpa membayar ulang.'),
-        element('p','Gambar QR merchant tidak tersedia di sini. Jika belum memiliki QR resmi, minta bantuan sebelum membayar.'));
+      const steps = element('ol');
+      steps.append(element('li','Pindai QRIS resmi BeresKonten dan periksa nama merchant. Gambar QR tidak tersedia di halaman ini.'),
+        element('li','Masukkan '+money(row.amount_idr)+' persis, termasuk kode unik.'),
+        element('li','Setelah membayar, cek status invoice. Jangan bayar dua kali.'));
+      detail.append(element('strong','Bayar sebelum '+date(row.expires_at)),steps);
       const help = element('a','Buka bantuan di tab baru');
       help.href = '/docs/bantuan';
       help.target = '_blank';
