@@ -43,7 +43,7 @@ const assist = `<script>(() => {
 export function authDocument({title, sub, inner, split = false, login = false}) {
   return `<!doctype html><html lang="id"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title.replace(/ BeresKonten$/, ''))} | BeresKonten</title>
+<title>${esc(title.replace(/ (?:ke )?BeresKonten$/, ''))} | BeresKonten</title>
 ${login ? '<meta name="description" content="Masuk ke BeresKonten dengan Google atau email. Konten tayang, urusan beres.">' : ''}<link rel="icon" href="/favicon.ico">
 <script>${publicBoot}</script><style>${A11Y_CSS}${AUTH_CSS}
 main.card .visibility{min-height:2.75rem;padding:.5rem;background:transparent;color:var(--bk-link);border:0;text-decoration:underline;cursor:pointer}

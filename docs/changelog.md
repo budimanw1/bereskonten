@@ -24,7 +24,7 @@
   ulang, klaim komisi referral tanpa sumber dihapus, dan panel
   webhook mengelola URL dengan kunci API per tindakan; pencabutan
   melaporkan hasil database sebenarnya dan kegagalan tidak
-  diklaim sukses. Ditambah 7 tes perilaku; total 203 tes lulus.
+  diklaim sukses. Ditambah 8 tes perilaku; total 204 tes lulus.
   Batas jujur: gambar QR merchant resmi, aturan/ledger referral,
   pilihan event dan riwayat pengiriman webhook, serta verifikasi
   visual/WCAG browser nyata belum tersedia; Workers Builds masih

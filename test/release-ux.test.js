@@ -7,6 +7,7 @@ import { demoStatus, demoProfile, inviteDocument } from '../apps/web/src/legacy-
 import { backupAllowed } from '../packages/ui/src/form-recovery.js';
 import { billingView } from '../apps/web/src/billing-view.js';
 import { plans } from '../apps/web/src/plan-catalog.js';
+import { loginPage } from '../apps/api/src/google-auth.js';
 
 test('Skip overrides the checked radio and unknown destinations stay internal',()=>{
   for (const [query,expected] of [
@@ -14,6 +15,11 @@ test('Skip overrides the checked radio and unknown destinations stay internal',(
     ['start=ai','/dashboard/mcp'], ['start=ai&start=dashboard','/dashboard'],
     ['start=https://example.org','/dashboard'], ['start=constructor','/dashboard']
   ]) assert.equal(welcomeTarget(new URLSearchParams(query)),expected);
+});
+
+test('Login document title stays grammatical while heading keeps full name',()=>{
+  assert.match(loginPage(),/<title>Masuk \| BeresKonten<\/title>/);
+  assert.match(loginPage(),/<h1>Masuk ke BeresKonten<\/h1>/);
 });
 
 test('No referral earnings or percentages without a source',()=>{
