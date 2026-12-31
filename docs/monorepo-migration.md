@@ -1,13 +1,14 @@
 # Migrasi monorepo BeresKonten
 
-Status: tahap 2 selesai (modul daun fisik), cutover deploy belum dilakukan.
+Status: tahap 3 selesai (domain API inti fisik di apps/api), cutover deploy belum dilakukan.
 
 ```text
 bereskonten/
 ├─ apps/
 │  ├─ web/src/    # public-views, legal-pages, meta-callback (fisik)
 │  │              # index.js shim ke pages/_worker.js (Pages live)
-│  └─ api/src/    # pinterest-affiliate (fisik)
+│  └─ api/src/    # pinterest-affiliate, workspaces, workspace-members,
+│                 # accounts, calendar, ideas, links, automations (fisik)
 │                 # index.js shim ke worker/src/index.js (Worker live)
 ├─ packages/
 │  ├─ ui/src/     # ui-system, dashboard-icons/type, a11y/auth-css,
@@ -19,7 +20,7 @@ bereskonten/
 └─ package.json  # workspaces apps/* + packages/*
 ```
 
-Modul tahap 2 dipindah fisik ke apps/packages; path lama di `worker/src`
+Modul tahap 2-3 dipindah fisik ke apps/packages; path lama di `worker/src`
 menjadi re-export shim satu baris agar import lama, entry Worker, dan deploy
 Cloudflare tidak berubah. Tes `test/monorepo-structure.test.js` menjaga
 pasangan fisik/shim itu.
@@ -45,8 +46,9 @@ pasangan fisik/shim itu.
 
 - Ekstrak `packages/ui` shell/komponen dashboard oleh pemilik UI (ChatGPT);
   tahap 2 baru token/style/ikon, shell masih di `worker/src`.
-- Pisahkan modul API per domain lain di `apps/api/src` (accounts, calendar,
-  ideas, links, automations, platform) dengan shim lama, satu domain per PR.
+- Pisahkan modul API per domain sisa di `apps/api/src` (connect-links,
+  profile-prefs, media-storage, email-provider, account-security, admin,
+  platform linkedin/pinterest/shopee-affiliate, auth) dengan shim lama.
 - Pindahkan view web lain (dashboard-home/pages, account-views) ke
   `apps/web/src` setelah shell UI pindah.
 - Terakhir ganti konfigurasi Cloudflare ke entry apps (wrangler main dan

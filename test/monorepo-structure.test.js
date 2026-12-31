@@ -1,4 +1,4 @@
-// Migrasi monorepo tahap 2: modul fisik di apps/packages, path lama shim.
+// Migrasi monorepo tahap 2-3: modul fisik di apps/packages, path lama shim.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
@@ -18,9 +18,16 @@ const physical = [
   'apps/web/src/public-views.js',
   'apps/web/src/legal-pages.js',
   'apps/web/src/meta-callback.js',
+  'apps/api/src/workspaces.js',
+  'apps/api/src/workspace-members.js',
+  'apps/api/src/accounts.js',
+  'apps/api/src/calendar.js',
+  'apps/api/src/ideas.js',
+  'apps/api/src/links.js',
+  'apps/api/src/automations.js',
 ];
 
-test('modul fisik tahap 2 ada di apps/packages dan shim lama menunjuk ke sana', () => {
+test('modul fisik tahap 2-3 ada di apps/packages dan shim lama menunjuk ke sana', () => {
   for (const path of physical) {
     assert.ok(existsSync(new URL(`../${path}`, import.meta.url)), path);
     const name = path.split('/').pop();
@@ -36,6 +43,9 @@ test('shim lama me-re-export implementasi fisik yang sama', async () => {
   const uiLama = await import('../worker/src/ui-system.js');
   const uiFisik = await import('../packages/ui/src/ui-system.js');
   assert.equal(uiLama.tokens, uiFisik.tokens);
+  const accLama = await import('../worker/src/accounts.js');
+  const accFisik = await import('../apps/api/src/accounts.js');
+  assert.equal(accLama.ensureAccountSchema, accFisik.ensureAccountSchema);
   const web = await import('../apps/web/src/legal-pages.js');
   assert.equal(typeof web.termsPage, 'function');
 });
