@@ -2,6 +2,30 @@
 
 ## 1 Januari 2027
 
+- UX pascalogin (PR #39): kalender, grid Statistik dan Langganan,
+  aksen Navy, Jam tayang, sesi, dan 404 statis. Kalender mengisi
+  baris Senin–Minggu penuh dengan tanggal luar bulan noninteraktif,
+  menghilangkan blok pucat sel kosong dan tinggi minimum berlebih;
+  sel kosong tetap membuka Buat post. Statistik dan Langganan tidak
+  lagi memanjang satu kolom penuh: prioritas selektor `:is()` yang
+  menimpa breakpoint diturunkan dengan `:where()`, lebar konten
+  dibatasi, dan kartu ringkasan/paket/rincian biaya berkelompok
+  sesuai ruang. Aksen tersimpan dari Profil kini terhubung ke token
+  shell dengan Navy sebagai bawaan bila belum ada preferensi, pilihan
+  eksplisit lain tetap tersedia, dan admin memakai Navy. Istilah
+  "Posting times" menjadi "Jam tayang" di Pengaturan dan petunjuk
+  editor. Halaman masuk/daftar memeriksa sesi dari browser dan
+  mengarahkan pengguna yang sudah masuk ke dasbor, dengan pengaman
+  pengalihan berulang dan pengecualian URL undangan/pemulihan.
+  Ditambah `pages/404.html` bertema dengan tautan beranda, dasbor,
+  dan panduan. Hanya frontend, tanpa dependensi baru atau perubahan
+  backend/harga. Batas jujur: 404 statis belum mencakup URL yang
+  diteruskan ke Worker API (tindak lanjut terpisah di pages-worker);
+  pemeriksaan sesi bersifat UX di browser, jadi tanpa JavaScript
+  formulir tetap tersedia; pada browser tanpa cache pilihan aksen
+  selain Navy baru diketahui setelah membuka Pengaturan; verifikasi
+  visual login dan WCAG menyeluruh masih diperlukan.
+
 - UX lanjutan (PR #38): tema publik dan admin, pemulihan formulir,
   callback, dan harga landing. Beranda mengganti simulasi harga dengan
   paket Gratis, Starter, Basic, Pro, dan Agency serta total
