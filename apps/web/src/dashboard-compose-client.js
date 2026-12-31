@@ -40,6 +40,7 @@ export const composeClient = String.raw`
   function edit(id) {
     version.value = id;
     caption.value = variants.get(id) || '';
+    editor.dispatchEvent(new Event('bk-caption-version'));
     get('label').textContent = id ? 'Caption khusus' : 'Caption utama';
     caption.placeholder = id ? 'Kosongkan untuk mengikuti caption utama' : 'Tulis caption untuk semua akun…';
     get('tip').textContent = id ? 'Hanya untuk akun ini. Jika kosong, caption utama yang dikirim.' :

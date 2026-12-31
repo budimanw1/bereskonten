@@ -1,4 +1,9 @@
-// Store only enumerated choices and schedule controls, never arbitrary form values.
+// Automatic recovery is restricted to enumerated choices and schedules.
+// Caption copies require a deliberate action and are never part of a form dump.
+export function backupAllowed(value) {
+  return typeof value === 'string' && value.trim().length > 0 && value.length <= 30000 &&
+    !/(?:https?:|www\.|\w+@\S+\.|\d{4,}|[A-Za-z0-9_-]{28,}|password|kata sandi|otp|pin\b|bearer|api[ _-]?key|token|secret|kode verifikasi)/i.test(value);
+}
 export const recoveryClient = `
 (() => {
   const owner=document.querySelector('script[data-user]')?.dataset.user;
@@ -106,6 +111,63 @@ export const recoveryClient = `
   const compose=document.getElementById('cp-editor');
   const workspace=compose?.closest('[data-recovery-workspace]')?.dataset.recoveryWorkspace;
   if (workspace) bind(compose,['compose',workspace],'input[type=checkbox][data-id],#cp-date,input[name=cp-mode][value=date],input[name=cp-mode][value=queue]','Pilihan akun dan jadwal (tanpa caption atau media)');
+  const panel = document.getElementById('cp-backup');
+  if (workspace && panel) {
+    const allowed = (${backupAllowed.toString()});
+    const field = document.getElementById('cp-text');
+    const version = document.getElementById('cp-version');
+    const restore = document.getElementById('cp-restore');
+    const discard = document.getElementById('cp-forget');
+    const note = document.getElementById('cp-backup-note');
+    const scope = prefix+JSON.stringify([owner,'compose-text',workspace])+':';
+    const current = () => scope+JSON.stringify(version.value);
+    let timer;
+    function update(message) {
+      clearTimeout(timer);
+      panel.hidden = !active || compose.hidden;
+      const saved = read(current());
+      const available = !!saved && allowed(saved.choices[0]);
+      restore.hidden = discard.hidden = !available;
+      panel.querySelector('summary').textContent = available ? 'Cadangan tersedia untuk caption ini' : 'Cadangan caption di tab ini';
+      note.textContent = message || (available ? 'Tersedia sampai '+new Date(saved.until).toLocaleTimeString('id-ID')+'.' : '');
+      if (available) timer = setTimeout(()=>update(),saved.until-Date.now()+50);
+    }
+    document.getElementById('cp-keep').onclick = () => {
+      if (!active || field.disabled) return;
+      if (!allowed(field.value)) return update('Gunakan caption berisi teks biasa tanpa URL, kode, atau informasi sensitif. Untuk konten lain, gunakan Simpan draf.');
+      const key = current();
+      if (!confirm('Simpan caption ini di browser selama 30 menit dan ganti cadangan versi ini? Pastikan teks bebas data pribadi dan rahasia.')) return;
+      try {
+        sessionStorage.setItem(key,JSON.stringify({owner,until:Date.now()+lifetime,choices:[field.value]}));
+        setTimeout(()=>read(key),lifetime+100);
+        update();
+      } catch { update('Browser tidak dapat menyimpan salinan. Gunakan Simpan draf.'); }
+    };
+    restore.onclick = () => {
+      if (!active || field.disabled) return;
+      const text = read(current())?.choices[0];
+      if (!allowed(text)) return update('Cadangan tidak tersedia atau sudah kedaluwarsa.');
+      if (field.value && field.value!==text && !confirm('Ganti caption yang sedang ditulis dengan cadangan?')) return;
+      field.value = text;
+      field.dispatchEvent(new Event('input',{bubbles:true}));
+      update('Teks dipulihkan. Periksa kembali sebelum mengirim.');
+      field.focus();
+    };
+    discard.onclick = () => {
+      if (!confirm('Hapus cadangan caption ini dari tab?')) return;
+      forget(current());
+      update('Cadangan dihapus.');
+      field.focus();
+    };
+    compose.addEventListener('bk-caption-version',()=>update());
+    compose.addEventListener('bk-saved',()=>{
+      try { for (const key of Object.keys(sessionStorage)) if (key.startsWith(scope)) forget(key); } catch {}
+      clearTimeout(timer);
+    });
+    window.addEventListener('pageshow',()=>update());
+    window.addEventListener('storage',e=>{if(e.key===signal||!e.key) update();});
+    update();
+  }
   function bindSettings(form) {
     const id=form.closest('section')?.id;
     const selector={

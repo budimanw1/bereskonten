@@ -53,7 +53,17 @@ export function compose({destinations=[], slot, times, queueMessage, error}) {
         <label class="bk-field">Versi caption<select class="bk-input" id="cp-version"><option value="">Semua akun</option></select></label>
         <label class="bk-field"><span id="cp-label">Caption utama</span>
           <textarea class="bk-input" rows="7" id="cp-text" aria-describedby="cp-tip cp-count cp-recovery" placeholder="Tulis caption untuk semua akun…"></textarea>
-          <small id="cp-recovery" class="bk-help">Caption dan media tidak dicadangkan di browser. Simpan draf sebelum meninggalkan halaman.</small></label>
+          <small id="cp-recovery" class="bk-help">Simpan draf untuk melanjutkan nanti. Media tidak ikut dalam cadangan teks.</small></label>
+        <details hidden id="cp-backup">
+          <summary style="min-height:2.75rem;cursor:pointer">Cadangan caption di tab ini</summary>
+          <p class="bk-help">Hanya versi caption yang sedang dibuka. Berlaku 30 menit atau sampai post disimpan, dikirim, atau kamu keluar. Jangan cadangkan data pribadi atau rahasia di perangkat bersama.</p>
+          <div class="cp-between">
+            <button type="button" class="bk-button" id="cp-keep">Cadangkan teks</button>
+            <button type="button" class="bk-button" id="cp-restore" hidden>Pulihkan teks</button>
+            <button type="button" class="bk-button" id="cp-forget" hidden>Hapus cadangan</button>
+          </div>
+          <p role="status" class="bk-help" id="cp-backup-note"></p>
+        </details>
         <div class="cp-between"><p class="bk-help" id="cp-tip"></p>
           <button class="bk-button" type="button" id="cp-reset" hidden>Gunakan caption utama</button></div>
         <label class="bk-field">URL media<input class="bk-input" type="url" inputmode="url" id="cp-url" placeholder="https://" aria-describedby="cp-media"></label>
