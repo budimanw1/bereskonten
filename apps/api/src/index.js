@@ -29,6 +29,7 @@ import { hasTokenEncryptionKey } from '../../../packages/shared/src/security.js'
 import { enforceRateLimit, encryptTokenValue, decryptToken, verifyCsrf } from '../../../packages/shared/src/security.js';
 import { handleAccountSecurity } from './account-security.js';
 import { handleQrisListenerWebhook, handleQrisBillingRequest, isQrisBillingPath, qrisListenerConfigured } from './qris-payments.js';
+import { handleBillingVoucherRequest, isBillingVoucherPath, createVoucher, listVouchers, deactivateVoucher, expireBillingInvoices } from './billing-vouchers.js';
 import { handleAdmin } from './admin.js';
 import { getProfile, updateProfile, listPostingTimes, replacePostingTimes, addPostingTime, deletePostingTime, updateWorkspaceTimezone, nextQueueSlot, changePassword } from './profile-prefs.js';
 import { linkedinConfigured, linkedinScopes, linkedinAuthUrl, linkedinExchangeCode, linkedinProfile, linkedinToken, syncLinkedinDestinations, linkedinPost, linkedinPosts, linkedinInsights } from './linkedin.js';
@@ -54,7 +55,7 @@ const ENDPOINTS = [
   'GET /v1/posts', 'POST /v1/posts', 'GET /v1/posts/{id}', 'PATCH /v1/posts/{id}', 'DELETE /v1/posts/{id}',
   'POST /v1/posts/{id}/schedule', 'POST /v1/posts/{id}/publish-now', 'POST /v1/posts/{id}/cancel',
   'GET /v1/deliveries', 'POST /v1/deliveries/{id}/retry', 'POST /v1/deliveries/{id}/mark-done',
-  'POST /v1/billing/qris-invoices', 'GET /v1/billing/qris-invoices', 'GET /v1/billing/qris-invoices/{id}', 'POST /webhooks/qris-listener',
+  'POST /v1/billing/qris-invoices', 'GET /v1/billing/qris-invoices', 'GET /v1/billing/qris-invoices/{id}', 'POST /webhooks/qris-listener', 'POST /v1/billing/vouchers/validate', 'POST /v1/billing/invoices', 'GET /v1/billing/invoices', 'GET /v1/billing/invoices/{id}', 'POST /v1/billing/invoices/{id}/cancel', 'GET /v1/billing/vouchers', 'POST /v1/billing/vouchers', 'DELETE /v1/billing/vouchers/{code}',
   'POST /v1/pinterest/affiliate-pins', 'GET /v1/shopee/products', 'POST /v1/shopee/products', 'GET /v1/shopee/products/{id}', 'PATCH /v1/shopee/products/{id}', 'DELETE /v1/shopee/products/{id}', 'GET /v1/shopee/products/{id}/stats', 'POST /v1/shopee/products/{id}/to-post', 'POST /v1/shopee/products/import-offer', 'GET /v1/shopee/credentials', 'PUT /v1/shopee/credentials', 'DELETE /v1/shopee/credentials', 'GET /v1/shopee/product-offers', 'POST /v1/shopee/generate-short-link', 'GET /v1/shopee/conversion-report', 'GET /v1/insights/summary', 'GET /v1/workspaces', 'POST /v1/workspaces', 'GET /v1/workspaces/{id}/members', 'POST /v1/workspaces/{id}/invites', 'GET /v1/connect-links', 'POST /v1/connect-links', 'DELETE /v1/connect-links/{id}', 'GET /v1/ideas', 'POST /v1/ideas', 'PATCH /v1/ideas/{id}', 'DELETE /v1/ideas/{id}', 'POST /v1/ideas/{id}/move', 'POST /v1/ideas/{id}/to-post', 'GET /v1/idea-columns', 'POST /v1/idea-columns', 'PATCH /v1/idea-columns/{id}', 'DELETE /v1/idea-columns/{id}', 'GET /v1/calendar', 'POST /v1/posts/import-csv', 'GET /v1/links', 'POST /v1/links', 'PATCH /v1/links/{id}', 'DELETE /v1/links/{id}', 'GET /v1/links/{id}/stats', 'GET /l/{slug}',
 ];
 
@@ -404,7 +405,7 @@ async function syncYoutubeDestination(env, opts = {}) {
 }
 async function youtubeUpload(env, post, text, destination) {
   if (!post.media_url) throw platformError('YouTube butuh media_url video publik', 400);
-  const token = await youtubeToken(env, destination?.connection_id);
+  const token = await youtubeToken(env, destination?.connection_id, destination?.user_id || null);
   const media = await fetch(post.media_url);
   if (!media.ok) throw platformError('Video media_url tidak bisa diambil: HTTP ' + media.status, 400);
   const declaredLen = Number(media.headers.get('content-length')) || 0;
@@ -1279,6 +1280,11 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           { name: 'create_qris_invoice', description: 'Buat invoice paket QRIS nominal unik (starter Rp9.900, basic Rp14.900, pro Rp19.900, agency Rp99.000 per bulan; months 1/3/6/12 diskon 0/7/10/17%). Paket aktif otomatis setelah pembayaran QRIS tepat nominal terkonfirmasi listener; gagal jujur bila secret listener belum dipasang', inputSchema: { type: 'object', properties: { plan: { type: 'string', enum: ['starter','basic','pro','agency'] }, months: { type: 'number', enum: [1,3,6,12] }, expires_in_minutes: { type: 'number' } }, required: ['plan'] } },
           { name: 'list_qris_invoices', description: 'Daftar invoice QRIS milik pemilik API key (filter status pending/paid/expired)', inputSchema: { type: 'object', properties: { status: { type: 'string' }, limit: { type: 'number' } } } },
           { name: 'get_qris_invoice', description: 'Detail satu invoice QRIS milik pemilik API key', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
+          { name: 'validate_voucher', description: 'Pratinjau diskon voucher untuk paket dan periode tanpa reservasi kuota', inputSchema: { type: 'object', properties: { code: { type: 'string' }, plan: { type: 'string' }, months: { type: 'number' } }, required: ['code','plan'] } },
+          { name: 'create_billing_invoice', description: 'Buat invoice QRIS paket dengan voucher opsional; nominal unik dan aktivasi otomatis setelah listener mengonfirmasi pembayaran tepat', inputSchema: { type: 'object', properties: { plan: { type: 'string', enum: ['starter','basic','pro','agency'] }, months: { type: 'number', enum: [1,3,6,12] }, voucher_code: { type: 'string' }, expires_in_minutes: { type: 'number' } }, required: ['plan'] } },
+          { name: 'list_billing_invoices', description: 'Daftar invoice billing milik pemilik API key termasuk diskon voucher dan status cancelled', inputSchema: { type: 'object', properties: { status: { type: 'string' }, limit: { type: 'number' } } } },
+          { name: 'get_billing_invoice', description: 'Detail invoice billing milik pemilik API key', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
+          { name: 'cancel_billing_invoice', description: 'Batalkan invoice billing pending milik pemilik API key dan bebaskan kuota voucher', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
         ];
         const reply = (result) => json({ jsonrpc: '2.0', id: rpc.id ?? null, result });
         if (rpc.method === 'initialize') return reply({ protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'bereskonten', version: '0.1.0' } });
@@ -1300,6 +1306,11 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           if (name === 'create_qris_invoice') route = ['POST', '/v1/billing/qris-invoices'];
           if (name === 'list_qris_invoices') route = ['GET', '/v1/billing/qris-invoices'];
           if (name === 'get_qris_invoice') route = ['GET', `/v1/billing/qris-invoices/${args.id}`];
+          if (name === 'validate_voucher') route = ['POST', '/v1/billing/vouchers/validate'];
+          if (name === 'create_billing_invoice') route = ['POST', '/v1/billing/invoices'];
+          if (name === 'list_billing_invoices') route = ['GET', '/v1/billing/invoices'];
+          if (name === 'get_billing_invoice') route = ['GET', `/v1/billing/invoices/${args.id}`];
+          if (name === 'cancel_billing_invoice') route = ['POST', `/v1/billing/invoices/${args.id}/cancel`];
           if (name === 'update_shopee_affiliate_product') route = ['PATCH', `/v1/shopee/products/${args.id}`];
           if (name === 'delete_shopee_affiliate_product') route = ['DELETE', `/v1/shopee/products/${args.id}`];
           if (name === 'shopee_affiliate_product_stats') route = ['GET', `/v1/shopee/products/${args.id}/stats`];
@@ -1813,14 +1824,15 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       }
       // Invoice QRIS juga bisa diakses sesi dashboard (selain API key di
       // bawah); POST sesi wajib lolos CSRF same-origin seperti dashboard.
-      if (isQrisBillingPath(path)) {
+      if (isQrisBillingPath(path) || isBillingVoucherPath(path)) {
         const sessionUser = await currentUser(env, request).catch(() => null);
         if (sessionUser) {
           if (method === 'POST' && !(await csrfGuard(env, request, url))) return fail(403, 'csrf_failed', 'Permintaan ditolak: asal form tidak cocok. Muat ulang halaman lalu coba lagi.');
           const limited = await enforceRateLimit(env, request, { limit: 60, route: method + ' /v1/billing/qris-invoices' }).catch(() => null);
           if (limited) return limited;
           const billingBody = method === 'GET' || method === 'DELETE' ? {} : await request.json().catch(() => ({}));
-          return handleQrisBillingRequest(env, { userId: sessionUser.id, method, path, body: billingBody, query: Object.fromEntries(url.searchParams) });
+          const billingArgs = { userId: sessionUser.id, method, path, body: billingBody, query: Object.fromEntries(url.searchParams) };
+          return isBillingVoucherPath(path) ? handleBillingVoucherRequest(env, billingArgs) : handleQrisBillingRequest(env, billingArgs);
         }
       }
       if (path === '/v1/openapi.json') return json({ openapi: '3.1.0', info: { title: 'BeresKonten API', version: '0.1.0' }, endpoints: ENDPOINTS });
@@ -1836,7 +1848,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           const digest = presented ? await sha256(presented) : '';
           const found = presented ? await env.DB.prepare('SELECT * FROM api_keys WHERE key_hash = ?').bind(digest).first() : null;
           if (!found) return fail(401, 'unauthorized', 'Header Authorization: Bearer <api_key> wajib dan harus benar');
-          const requiredScope = path === '/v1/errors' ? 'admin' : (method === 'GET' || method === 'HEAD' ? 'read' : 'write');
+          const requiredScope = path === '/v1/errors' || (path === '/v1/billing/vouchers' || path.startsWith('/v1/billing/vouchers/')) && path !== '/v1/billing/vouchers/validate' ? 'admin' : (method === 'GET' || method === 'HEAD' ? 'read' : 'write');
           const authz = checkApiKeyRecord(found, requiredScope);
           if (!authz.ok) return fail(authz.status || 403, authz.code || 'api_key_forbidden', authz.message || 'API key tidak diizinkan');
           apiUserId = found.user_id || null;
@@ -1857,6 +1869,22 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
 
       if (isQrisBillingPath(path)) {
         return handleQrisBillingRequest(env, { userId: apiUserId, method, path, body, query: Object.fromEntries(url.searchParams) });
+      }
+      if (isBillingVoucherPath(path)) {
+        return handleBillingVoucherRequest(env, { userId: apiUserId, method, path, body, query: Object.fromEntries(url.searchParams) });
+      }
+      if (path === '/v1/billing/vouchers' && method === 'GET') {
+        try { return json({ data: await listVouchers(env, { limit: url.searchParams.get('limit') }) }); }
+        catch (err) { return fail(err.status || 400, err.code || 'voucher_list_failed', err.message); }
+      }
+      if (path === '/v1/billing/vouchers' && method === 'POST') {
+        try { return json({ data: await createVoucher(env, body) }, 201); }
+        catch (err) { return fail(err.status || 400, err.code || 'voucher_create_failed', err.message); }
+      }
+      const voucherMatch = path.match(/^\/v1\/billing\/vouchers\/([^/]+)$/);
+      if (voucherMatch && method === 'DELETE') {
+        try { return json({ data: await deactivateVoucher(env, decodeURIComponent(voucherMatch[1])) }); }
+        catch (err) { return fail(err.status || 400, err.code || 'voucher_deactivate_failed', err.message); }
       }
       if (path === '/v1/me' && method === 'GET') {
         const profile = apiUserId ? await getProfile(env, apiUserId).catch(() => null) : null;
@@ -1930,12 +1958,13 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           const destId = url.searchParams.get('destination_id') || body.destination_id;
           let destination = null;
           try { destination = await destinationByPlatform(env, 'linkedin', destId); } catch (e) { if (destId || path !== '/v1/linkedin/profile') throw e; }
+          if (destination && apiUserId && destination.user_id && destination.user_id !== apiUserId) return fail(403, 'forbidden', 'Destination LinkedIn ini milik user lain');
           if (path === '/v1/linkedin/profile' && method === 'GET') {
-            const token = await linkedinToken(env, destination?.connection_id);
+            const token = await linkedinToken(env, destination?.connection_id, apiUserId);
             return json({ destination_id: destination?.id || null, platform: 'linkedin', profile: await linkedinProfile(env, token) });
           }
-          if (path === '/v1/linkedin/posts' && method === 'GET') return json({ data: await linkedinPosts(env, destination, Math.min(Number(url.searchParams.get('limit')) || 25, 100)) });
-          if (path === '/v1/linkedin/insights' && method === 'GET') return json(await linkedinInsights(env, destination, url.searchParams.get('post_id')));
+          if (path === '/v1/linkedin/posts' && method === 'GET') return json({ data: await linkedinPosts(env, destination, Math.min(Number(url.searchParams.get('limit')) || 25, 100), apiUserId) });
+          if (path === '/v1/linkedin/insights' && method === 'GET') return json(await linkedinInsights(env, destination, url.searchParams.get('post_id'), apiUserId));
           return fail(405, 'method_not_allowed', 'Method tidak didukung untuk ' + path);
         } catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message); }
       }
@@ -1975,8 +2004,8 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
             const token = await pinterestToken(env, destination?.connection_id, apiUserId);
             return json({ data: await pinterestBoards(env, token, Math.min(Number(url.searchParams.get('limit')) || 100, 100)) });
           }
-          if (path === '/v1/pinterest/pins' && method === 'GET') return json({ data: await pinterestPins(env, destination, Math.min(Number(url.searchParams.get('limit')) || 25, 100)) });
-          if (path === '/v1/pinterest/insights' && method === 'GET') return json(await pinterestInsights(env, destination, { pin_id: url.searchParams.get('pin_id'), start_date: url.searchParams.get('start_date'), end_date: url.searchParams.get('end_date'), metric_types: url.searchParams.get('metric_types') }));
+          if (path === '/v1/pinterest/pins' && method === 'GET') return json({ data: await pinterestPins(env, destination, Math.min(Number(url.searchParams.get('limit')) || 25, 100), apiUserId) });
+          if (path === '/v1/pinterest/insights' && method === 'GET') return json(await pinterestInsights(env, destination, { pin_id: url.searchParams.get('pin_id'), start_date: url.searchParams.get('start_date'), end_date: url.searchParams.get('end_date'), metric_types: url.searchParams.get('metric_types'), ownerUserId: apiUserId }));
           return fail(405, 'method_not_allowed', 'Method tidak didukung untuk ' + path);
         } catch (err) { return fail(err.status || (err.code === 'needs_reauth' ? 401 : 502), err.code || 'failed', err.message); }
       }
@@ -2626,7 +2655,7 @@ async function handleRequest(request, env) {
 export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(runDueDeliveries(env));
-    if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() === 0) ctx.waitUntil(pruneExpiredIdempotency(env).catch(() => null));
+    if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() === 0) ctx.waitUntil(pruneExpiredIdempotency(env).catch(() => null)); ctx.waitUntil(expireBillingInvoices(env).catch(() => null));
     if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() % 5 === 0) {
       ctx.waitUntil(pollAutomations(env).catch(() => null));
     }

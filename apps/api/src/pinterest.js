@@ -165,15 +165,27 @@ export async function pinterestToken(env, connectionId, ownerUserId) {
     ).run().catch(() => {});
   return data.access_token;
 }
+// Destination milik user lain ditolak sebelum token/API disentuh, bila
+// pemanggil memberi ownerUserId (route API). Jalur delivery terjadwal
+// tidak memberi ownerUserId: kepemilikan sudah dicek saat post dibuat,
+// dan token dibatasi pemilik destination di bawah.
+function assertDestinationOwner(destination, ownerUserId) {
+  if (ownerUserId && destination?.user_id && destination.user_id !== ownerUserId) {
+    throw err('Destination Pinterest ini milik user lain', 'forbidden', 403);
+  }
+}
 // Posting Pin gambar ke board tujuan. Pin Pinterest wajib gambar (atau video);
-// teks saja tidak bisa, jadi media_url publik wajib ada.
-export async function pinterestPost(env, destination, post, text) {
+// teks saja tidak bisa, jadi media_url publik wajib ada. ownerUserId
+// opsional; tanpa itu token dibatasi pemilik destination agar destination
+// tanpa connection_id tidak memakai token koneksi terakhir milik user lain.
+export async function pinterestPost(env, destination, post, text, ownerUserId) {
+  assertDestinationOwner(destination, ownerUserId);
   const boardId = destination?.chat_id;
   if (!boardId || boardId.startsWith('account:')) {
     throw err('Tujuan Pinterest belum punya board. Buat board di Pinterest lalu sinkronkan ulang akunnya.', 'invalid', 400);
   }
   if (!post.media_url) throw err('Pinterest butuh media_url gambar publik; Pin teks saja tidak didukung Pinterest', 'invalid', 400);
-  const token = await pinterestToken(env, destination.connection_id);
+  const token = await pinterestToken(env, destination.connection_id, ownerUserId || destination.user_id || null);
   const lines = String(text || '').split('\n').filter(Boolean);
   const title = String(post.title || lines[0] || 'Pin BeresKonten').trim().slice(0, 100);
   const body = {
@@ -190,8 +202,9 @@ export async function pinterestPost(env, destination, post, text) {
   return { provider_message_id: String(data.id) };
 }
 // Daftar Pin pada board tujuan (atau semua Pin akun bila tujuan akun).
-export async function pinterestPins(env, destination, limit = 25) {
-  const token = await pinterestToken(env, destination?.connection_id);
+export async function pinterestPins(env, destination, limit = 25, ownerUserId) {
+  assertDestinationOwner(destination, ownerUserId);
+  const token = await pinterestToken(env, destination?.connection_id, ownerUserId || destination?.user_id || null);
   const boardId = destination?.chat_id;
   const q = new URLSearchParams({ page_size: String(Math.min(limit, 100)) });
   const path = boardId && !boardId.startsWith('account:')
@@ -208,7 +221,8 @@ export async function pinterestPins(env, destination, limit = 25) {
 // Analytics akun (business account) atau satu Pin bila pin_id diisi.
 // Rentang bawaan 28 hari, maksimal 90 hari ke belakang menurut Pinterest.
 export async function pinterestInsights(env, destination, opts = {}) {
-  const token = await pinterestToken(env, destination?.connection_id);
+  assertDestinationOwner(destination, opts.ownerUserId);
+  const token = await pinterestToken(env, destination?.connection_id, opts.ownerUserId || destination?.user_id || null);
   const end = opts.end_date || new Date().toISOString().slice(0, 10);
   const start = opts.start_date || new Date(Date.now() - 27 * 86400000).toISOString().slice(0, 10);
   const metrics = opts.metric_types || 'IMPRESSION,SAVE,PIN_CLICK,OUTBOUND_CLICK,ENGAGEMENT';

@@ -8,6 +8,15 @@
 // Scope organisasi (w_organization_social, r_organization_social,
 // r_organization_admin) hanya diminta bila LINKEDIN_ENABLE_ORG=1, karena
 // meminta scope yang belum disetujui LinkedIn menggagalkan seluruh OAuth.
+//
+// Token di tabel connections tersimpan terenkripsi (callback OAuth di
+// index.js memakai encryptTokenValue dari packages/shared), jadi modul ini
+// wajib mendekripsi sebelum memakai dan mengenkripsi ulang hasil refresh,
+// sama seperti pinterest.js. Lookup tanpa connection_id dibatasi pemilik
+// (ownerUserId) agar token tidak bocor antar-user; koneksi legacy tanpa
+// user_id hanya untuk pemanggil tanpa pemilik (master/legacy).
+import { decryptToken, encryptTokenValue } from '../../../packages/shared/src/security.js';
+
 export const LINKEDIN_MEMBER_SCOPES = 'openid profile email w_member_social';
 export const LINKEDIN_ORG_SCOPES = 'w_organization_social r_organization_social r_organization_admin';
 
@@ -100,7 +109,7 @@ async function linkedinOrganizations(env, token) {
 // Sinkronkan profil (+ Page bila scope organisasi ada) jadi destination.
 // upsertDestination disuntik dari index.js agar kepemilikan/workspace sama.
 export async function syncLinkedinDestinations(env, upsertDestination, opts = {}) {
-  const token = opts.accessToken || await linkedinToken(env, opts.connectionId);
+  const token = opts.accessToken || await linkedinToken(env, opts.connectionId, opts.ownerUserId);
   const me = await linkedinProfile(env, token);
   const saved = [await upsertDestination(env, {
     platform: 'linkedin',
@@ -125,17 +134,37 @@ export async function syncLinkedinDestinations(env, upsertDestination, opts = {}
   }
   return { destinations: saved, profile: me, organization_note: orgNote };
 }
-export async function linkedinConnection(env, connectionId) {
+export async function linkedinConnection(env, connectionId, ownerUserId) {
+  // Token tidak bocor antar-user: tanpa connection_id eksplisit hanya
+  // koneksi milik pemilik yang dipakai (sejalan pinterestConnection).
   const row = connectionId
     ? await env.DB.prepare("SELECT * FROM connections WHERE id = ? AND platform = 'linkedin'").bind(connectionId).first().catch(() => null)
-    : await env.DB.prepare("SELECT * FROM connections WHERE platform = 'linkedin' ORDER BY created_at DESC LIMIT 1").first().catch(() => null);
+    : ownerUserId
+      ? await env.DB.prepare("SELECT * FROM connections WHERE platform = 'linkedin' AND user_id = ? ORDER BY created_at DESC LIMIT 1").bind(ownerUserId).first().catch(() => null)
+      : await env.DB.prepare("SELECT * FROM connections WHERE platform = 'linkedin' ORDER BY created_at DESC LIMIT 1").first().catch(() => null);
+  if (row && ownerUserId && row.user_id && row.user_id !== ownerUserId) {
+    throw err('Koneksi LinkedIn ini milik user lain', 'needs_reauth', 403);
+  }
   if (!row?.access_token && !row?.refresh_token) {
     throw err('LinkedIn belum terhubung. Buka /auth/linkedin/start dulu.', 'needs_reauth', 401);
   }
-  return row;
+  return {
+    ...row,
+    access_token: row.access_token ? await decryptToken(env, row.access_token) : null,
+    refresh_token: row.refresh_token ? await decryptToken(env, row.refresh_token) : null,
+  };
 }
-export async function linkedinToken(env, connectionId) {
-  const row = await linkedinConnection(env, connectionId);
+// Destination milik user lain ditolak sebelum token/API disentuh, bila
+// pemanggil memberi ownerUserId (route API). Jalur delivery terjadwal
+// tidak memberi ownerUserId: kepemilikan sudah dicek saat post dibuat,
+// dan token dibatasi pemilik destination di bawah.
+function assertDestinationOwner(destination, ownerUserId, platformLabel) {
+  if (ownerUserId && destination?.user_id && destination.user_id !== ownerUserId) {
+    throw err(`Destination ${platformLabel} ini milik user lain`, 'forbidden', 403);
+  }
+}
+export async function linkedinToken(env, connectionId, ownerUserId) {
+  const row = await linkedinConnection(env, connectionId, ownerUserId);
   const exp = Number(row.expires_at) || Date.parse(row.expires_at) || 0;
   if (row.access_token && exp > Date.now() + 60000) return row.access_token;
   // Refresh token programatik hanya untuk partner yang disetujui LinkedIn;
@@ -153,7 +182,10 @@ export async function linkedinToken(env, connectionId) {
   const data = await res.json().catch(() => ({}));
   if (!data.access_token) throw err('Refresh token LinkedIn ditolak: ' + (data.error_description || data.error || res.status) + '. Hubungkan ulang di /auth/linkedin/start', 'needs_reauth', 401);
   await env.DB.prepare('UPDATE connections SET access_token = ?, refresh_token = ?, expires_at = ?, updated_at = ? WHERE id = ?')
-    .bind(data.access_token, data.refresh_token || row.refresh_token, Date.now() + (data.expires_in || 5184000) * 1000, new Date().toISOString(), row.id).run().catch(() => {});
+    .bind(
+      await encryptTokenValue(env, data.access_token),
+      await encryptTokenValue(env, data.refresh_token || row.refresh_token),
+      Date.now() + (data.expires_in || 5184000) * 1000, new Date().toISOString(), row.id).run().catch(() => {});
   return data.access_token;
 }
 async function uploadLinkedinImage(env, token, ownerUrn, mediaUrl) {
@@ -176,10 +208,14 @@ async function uploadLinkedinImage(env, token, ownerUrn, mediaUrl) {
   return imageUrn;
 }
 // Posting teks atau satu gambar ke profil/Page tujuan (chat_id = URN penulis).
-export async function linkedinPost(env, destination, post, text) {
+// ownerUserId opsional (route API); tanpa itu token dibatasi pemilik
+// destination agar destination tanpa connection_id tidak memakai token
+// koneksi LinkedIn terakhir milik user lain.
+export async function linkedinPost(env, destination, post, text, ownerUserId) {
+  assertDestinationOwner(destination, ownerUserId, 'LinkedIn');
   const author = destination?.chat_id;
   if (!author || !author.startsWith('urn:li:')) throw err('Tujuan LinkedIn belum sinkron (URN penulis kosong), hubungkan lalu sinkronkan dulu', 'needs_reauth', 401);
-  const token = await linkedinToken(env, destination.connection_id);
+  const token = await linkedinToken(env, destination.connection_id, ownerUserId || destination.user_id || null);
   const body = {
     author,
     commentary: String(text || '').slice(0, 3000),
@@ -200,10 +236,11 @@ export async function linkedinPost(env, destination, post, text) {
 // Daftar postingan penulis. Membaca postingan anggota butuh r_member_social
 // (tertutup/terbatas) dan Page butuh r_organization_social; penolakan
 // LinkedIn diteruskan apa adanya.
-export async function linkedinPosts(env, destination, limit = 25) {
+export async function linkedinPosts(env, destination, limit = 25, ownerUserId) {
+  assertDestinationOwner(destination, ownerUserId, 'LinkedIn');
   const author = destination?.chat_id;
   if (!author) throw err('Tujuan LinkedIn belum sinkron', 'needs_reauth', 401);
-  const token = await linkedinToken(env, destination.connection_id);
+  const token = await linkedinToken(env, destination.connection_id, ownerUserId || destination.user_id || null);
   const q = new URLSearchParams({ q: 'author', author, count: String(Math.min(limit, 100)), sortBy: 'LAST_MODIFIED' });
   const { data } = await linkedinFetch(env, token, 'rest/posts?' + q);
   return (data.elements || []).map((p) => ({
@@ -216,10 +253,11 @@ export async function linkedinPosts(env, destination, limit = 25) {
 // Insights sejauh API resmi: statistik Page (Community Management API) atau
 // ringkasan suka/komentar satu postingan. Profil pribadi tidak punya API
 // analytics organik terbuka, jadi dinyatakan apa adanya.
-export async function linkedinInsights(env, destination, postId) {
+export async function linkedinInsights(env, destination, postId, ownerUserId) {
+  assertDestinationOwner(destination, ownerUserId, 'LinkedIn');
   const author = destination?.chat_id;
   if (!author) throw err('Tujuan LinkedIn belum sinkron', 'needs_reauth', 401);
-  const token = await linkedinToken(env, destination.connection_id);
+  const token = await linkedinToken(env, destination.connection_id, ownerUserId || destination.user_id || null);
   if (postId) {
     const { data } = await linkedinFetch(env, token, 'rest/socialActions/' + encodeURIComponent(postId));
     return {
