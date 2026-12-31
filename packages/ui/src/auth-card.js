@@ -1,3 +1,4 @@
+import { callbackCleanup } from './callback-cleanup.js';
 import { A11Y_CSS } from './a11y-css.js';
 import { AUTH_CSS, AUTH_BRAND_HTML } from './auth-css.js';
 import { publicBoot } from './public-theme.js';
@@ -41,7 +42,7 @@ const assist = `<script>(() => {
 })();</script>`;
 
 export function authDocument({title, sub, inner, split = false, login = false}) {
-  return `<!doctype html><html lang="id"><head><meta charset="utf-8">
+  return `<!doctype html><html lang="id"><head>${callbackCleanup}<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title.replace(/ (?:ke )?BeresKonten$/, ''))} | BeresKonten</title>
 ${login ? '<meta name="description" content="Masuk ke BeresKonten dengan Google atau email. Konten tayang, urusan beres.">' : ''}<link rel="icon" href="/favicon.ico">

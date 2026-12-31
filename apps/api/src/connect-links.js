@@ -1,3 +1,4 @@
+import { callbackCleanup } from '../../../packages/ui/src/callback-cleanup.js';
 // Backend Connect with a link: pemilik workspace membuat tautan sambung,
 // klien menyambungkan akun platformnya tanpa login BeresKonten, dan akun itu
 // tersimpan sebagai destination milik pemilik/workspace pembuat tautan.
@@ -234,20 +235,22 @@ export async function startConnectAttempt(env, token) {
 }
 
 // Konteks connect-link untuk callback OAuth, dari state bkcl_<attemptId>
-// atau cookie bk_connect. Null bila ini alur sambung biasa dari dashboard.
+// Cookie saja tidak boleh mengalihkan koneksi dasbor ke workspace lain.
 export async function connectContext(env, request, url, platform) {
   const state = url.searchParams.get('state') || '';
-  const cookie = (request.headers.get('cookie') || '').match(/bk_connect=([0-9a-f-]{36})/)?.[1];
-  const attemptId = state.startsWith('bkcl_') ? state.slice(5) : cookie;
-  if (!attemptId) return null;
+  if (!state.startsWith('bkcl_')) return null;
+  const cookie = (request.headers.get('cookie') || '').match(/(?:^|;\s*)bk_connect=([0-9a-f-]{36})(?:;|$)/)?.[1];
+  const attemptId = state.slice(5);
+  if (!cookie || cookie !== attemptId) return { invalid: true };
   await ensureConnectLinkSchema(env);
   const row = await env.DB.prepare(
     `SELECT a.id AS attempt_id, a.status AS attempt_status, a.expires_at AS attempt_expires_at,
-            c.id, c.workspace_id, c.owner_user_id, c.platform, c.single_use, c.status, c.expires_at
+            c.id, c.workspace_id, c.owner_user_id, c.platform, c.single_use, c.status, c.expires_at, c.active_attempt_id
        FROM connect_link_attempts a JOIN connect_links c ON c.id = a.connect_link_id
       WHERE a.id = ?`
   ).bind(attemptId).first().catch(() => null);
   if (!row || row.platform !== platform) return { invalid: true };
+  if (row.single_use && row.active_attempt_id !== attemptId) return { invalid: true };
   if (row.attempt_status !== 'started' || Date.parse(row.attempt_expires_at) <= Date.now()) return { invalid: true };
   if (row.status !== 'pending' || Date.parse(row.expires_at) <= Date.now()) return { invalid: true };
   return {
@@ -308,7 +311,7 @@ export function connectPage({ link, token, error, done, destinations = [] } = {}
       <p class="muted">Tautan ini ${link.single_use ? 'hanya bisa dipakai sekali dan ' : ''}berlaku sampai ${escapeUI(new Date(link.expires_at).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }))} WIB. Akses bisa dicabut kapan saja dari pengaturan ${escapeUI(platformLabel)}.</p>`;
   }
   return `<!DOCTYPE html>
-<html lang="id"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="id"><head>${callbackCleanup}<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer">
 <title>Sambungkan akun | BeresKonten</title>
 <style>${tokens}${accessibility}${wordmarkStyles}

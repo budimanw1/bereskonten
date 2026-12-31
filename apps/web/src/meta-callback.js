@@ -1,3 +1,4 @@
+import { callbackCleanup } from '../../../packages/ui/src/callback-cleanup.js';
 import { publicBoot } from '../../../packages/ui/src/public-theme.js';
 import { publicPalette, tokens, accessibility, wordmarkStyles, publicBrand } from '../../../packages/ui/src/ui-system.js';
 // Halaman callback Meta — hasil enhance ChatGPT (6.3 Astra High), dipasang Arya.
@@ -88,7 +89,7 @@ export function metaCallbackPage({ ok, destinations = [], error, platform = 'Met
     </nav>`;
 
   return `<!DOCTYPE html>
-<html lang="id"><head><script>${publicBoot}</script>
+<html lang="id"><head>${callbackCleanup}<script>${publicBoot}</script>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#1C2C50"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer">
 <title>${esc(title)} | BeresKonten</title>

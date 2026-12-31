@@ -113,6 +113,7 @@ export function normalizeRoute(input) {
   if (/^[a-z][a-z0-9_-]*:[A-Za-z0-9._-]+$/i.test(path)) return redactString(path).slice(0, 120);
   try { path = new URL(path, 'https://observability.invalid').pathname; } catch { /* pakai apa adanya */ }
   path = path.split('?')[0] || '/';
+  if (path.startsWith('/connect/')) return '/connect/:token';
   const segments = path.split('/').map((seg) => {
     if (!seg) return seg;
     let decoded = seg;
@@ -402,9 +403,11 @@ export function withObservability(handler, {
       }
       return withRequestIdHeader(response, requestId);
     } catch (err) {
-      const classified = classifyError(err);
+      const sensitive = /^\/(?:auth|account|connect|dashboard|invite|login|register|verify-email|check-email|reset-password|forgot-password|v1|mcp|webhooks|admin)(?:\/|$)/.test(route);
+      const safeError = sensitive ? new Error('Permintaan gagal diproses') : err;
+      const classified = classifyError(safeError);
       const pending = recordObservedError(env, {
-        error: err,
+        error: safeError,
         request, requestId, route,
         status: classified.status,
         durationMs: now() - started,

@@ -121,7 +121,7 @@ export async function createSession(env, userId) {
 
 export async function handleGoogleAuth(request, env, url, path) {
   if (path === '/login') {
-    const message = url.searchParams.get('error') || (googleConfigured(env) ? '' : NOT_CONFIGURED);
+    const message = url.searchParams.has('error') ? 'Masuk belum berhasil. Coba lagi.' : (googleConfigured(env) ? '' : NOT_CONFIGURED);
     return htmlResponse(loginPage({ message }));
   }
 
@@ -164,7 +164,7 @@ export async function handleGoogleAuth(request, env, url, path) {
       return fail('Sesi login tidak cocok, mungkin kedaluwarsa. Coba masuk lagi.');
     }
 
-    const tokenRes = await fetch(GOOGLE_TOKEN_URL, {
+    const tokenRes = await fetch(GOOGLE_TOKEN_URL, { redirect: 'error',
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
@@ -176,13 +176,13 @@ export async function handleGoogleAuth(request, env, url, path) {
       }),
     });
     const token = await tokenRes.json().catch(() => ({}));
-    if (!token.access_token) return fail('Google menolak kode login ini. Coba masuk lagi.');
+    if (!tokenRes.ok || !token.access_token) return fail('Google menolak kode login ini. Coba masuk lagi.');
 
-    const profileRes = await fetch(GOOGLE_USERINFO_URL, {
+    const profileRes = await fetch(GOOGLE_USERINFO_URL, { redirect: 'error',
       headers: { authorization: 'Bearer ' + token.access_token },
     });
     const profile = await profileRes.json().catch(() => ({}));
-    if (!profile.email) return fail('Profil Google tidak memuat email, jadi akun BeresKonten belum bisa dibuat.');
+    if (!profileRes.ok || !profile.sub || !profile.email) return fail('Profil Google tidak memuat email, jadi akun BeresKonten belum bisa dibuat.');
     // Email Google yang belum terverifikasi tidak boleh dicocokkan ke akun
     // BeresKonten yang sudah ada (pengambilalihan akun lewat email sama).
     if (!(profile.email_verified === true || profile.email_verified === 'true')) {
@@ -192,11 +192,11 @@ export async function handleGoogleAuth(request, env, url, path) {
     if (String(url.searchParams.get('state') || '').startsWith('connect:')) {
       const me = await currentUser(env, request);
       const back = (q) => new Response(null, { status: 302, headers: { location: '/dashboard/settings?' + q, 'set-cookie': 'bk_oauth_state=; Path=/auth/google; Max-Age=0; HttpOnly; Secure; SameSite=Lax' } });
-      if (!me) return back('error=' + encodeURIComponent('Sesi utama berakhir sebelum Google tersambung. Masuk lagi lalu ulangi.'));
+      if (!me) return back('error=session_expired');
       await ensureAuthTables(env);
       const clash = await env.DB.prepare('SELECT id FROM users WHERE id != ? AND (google_sub = ? OR email = ? OR google_email = ?)')
-        .bind(me.id, profile.sub || '', profile.email, profile.email).first().catch(() => null);
-      if (clash) return back('error=' + encodeURIComponent('Akun Google ini sudah terhubung ke akun BeresKonten lain.'));
+        .bind(me.id, profile.sub || '', profile.email, profile.email).first();
+      if (clash) return back('error=google_conflict');
       const nowIso = new Date().toISOString();
       await env.DB.prepare(`UPDATE users SET google_sub = ?, google_email = ?, google_connected_at = ?,
           picture = COALESCE(NULLIF(picture, ''), ?),
