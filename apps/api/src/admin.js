@@ -1,15 +1,211 @@
-// Dashboard master admin BeresKonten: hanya admin (env ADMIN_EMAILS atau is_admin=1).
+// Super admin BeresKonten: ringkasan backend (tahap pertama).
+// Hanya super admin: email di env ADMIN_EMAILS atau users.is_admin = 1.
+// Pemeriksaan selalu di backend; role workspace (owner/admin/member) dan
+// account_type publik (kreator/freelancer/agency) tidak memberi akses ini.
+// Setiap pembacaan ringkasan dicatat ke admin_audit_logs.
 import { currentUser } from './google-auth.js';
+
 const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const iso = (ms) => new Date(ms).toISOString();
+const num = (v) => Number(v || 0);
+
+function json(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+  });
+}
+
+export async function ensureAdminSchema(env) {
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS admin_audit_logs (
+    id TEXT PRIMARY KEY,
+    actor_user_id TEXT,
+    actor_email TEXT,
+    action TEXT NOT NULL,
+    auth_method TEXT,
+    detail TEXT,
+    created_at TEXT NOT NULL
+  )`).run();
+  await env.DB.prepare(
+    'CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit_logs(created_at DESC)'
+  ).run();
+  // Kolom super admin/paket ditambah aman bila DB lama belum punya.
+  for (const [col, type] of [
+    ['is_admin', 'INTEGER DEFAULT 0'], ['plan', 'TEXT'],
+    ['plan_expires_at', 'TEXT'], ['trial_ends_at', 'TEXT'],
+    ['provider', 'TEXT'], ['created_at', 'TEXT'],
+  ]) {
+    try { await env.DB.prepare(`ALTER TABLE users ADD COLUMN ${col} ${type}`).run(); } catch {}
+  }
+}
+
+export function superAdminEmails(env) {
+  return String(env?.ADMIN_EMAILS || 'devnoca@gmail.com')
+    .toLowerCase().split(',').map((s) => s.trim()).filter(Boolean);
+}
+
+export async function isSuperAdmin(env, user) {
+  if (!user?.id && !user?.email) return false;
+  if (user.email && superAdminEmails(env).includes(String(user.email).toLowerCase())) return true;
+  if (Number(user.is_admin) === 1) return true;
+  if (!user.id) return false;
+  await ensureAdminSchema(env).catch(() => {});
+  const row = await env.DB.prepare('SELECT is_admin FROM users WHERE id = ?')
+    .bind(user.id).first().catch(() => null);
+  return Number(row?.is_admin) === 1;
+}
+
+export async function recordAdminAudit(env, { actor, action, authMethod = null, detail = null, now = Date.now() }) {
+  await ensureAdminSchema(env);
+  const row = {
+    id: crypto.randomUUID(),
+    actor_user_id: actor?.id || null,
+    actor_email: actor?.email ? String(actor.email).toLowerCase() : null,
+    action: String(action).slice(0, 100),
+    auth_method: authMethod ? String(authMethod).slice(0, 30) : null,
+    detail: detail == null ? null : JSON.stringify(detail).slice(0, 2000),
+    created_at: iso(now),
+  };
+  await env.DB.prepare(
+    `INSERT INTO admin_audit_logs (id, actor_user_id, actor_email, action, auth_method, detail, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).bind(row.id, row.actor_user_id, row.actor_email, row.action,
+    row.auth_method, row.detail, row.created_at).run();
+  return row;
+}
+
+async function one(env, sql, binds = []) {
+  try { return await env.DB.prepare(sql).bind(...binds).first() || {}; } catch { return {}; }
+}
+async function all(env, sql, binds = []) {
+  try { return (await env.DB.prepare(sql).bind(...binds).all()).results || []; } catch { return []; }
+}
+const groupMap = (rows, key = 'k', val = 'n') =>
+  Object.fromEntries(rows.map((r) => [String(r[key] ?? 'unknown'), num(r[val])]));
+
+export async function getAdminSummary(env, { now = Date.now() } = {}) {
+  await ensureAdminSchema(env).catch(() => {});
+  const nowIso = iso(now);
+  const d7 = iso(now - 7 * 86400_000);
+  const d30 = iso(now - 30 * 86400_000);
+
+  const users = await one(env, `SELECT COUNT(*) total,
+    SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) new_7d,
+    SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) new_30d,
+    SUM(CASE WHEN trial_ends_at > ? THEN 1 ELSE 0 END) trial_active,
+    SUM(CASE WHEN plan IS NOT NULL AND plan NOT IN ('', 'free')
+      AND (plan_expires_at IS NULL OR plan_expires_at > ?) THEN 1 ELSE 0 END) paid_active
+    FROM users`, [d7, d30, nowIso, nowIso]);
+  const byPlan = await all(env, `SELECT CASE
+      WHEN plan IS NOT NULL AND plan NOT IN ('', 'free')
+        AND (plan_expires_at IS NULL OR plan_expires_at > ?) THEN plan
+      WHEN trial_ends_at > ? THEN 'pro_trial' ELSE 'free' END k, COUNT(*) n
+    FROM users GROUP BY k ORDER BY n DESC`, [nowIso, nowIso]);
+  const byProvider = await all(env,
+    "SELECT COALESCE(NULLIF(provider, ''), 'unknown') k, COUNT(*) n FROM users GROUP BY k ORDER BY n DESC");
+
+  const workspaces = await one(env, 'SELECT COUNT(*) total FROM workspaces');
+  const members = await one(env, 'SELECT COUNT(*) total FROM workspace_members');
+  const accounts = await one(env, 'SELECT COUNT(*) total FROM destinations');
+  const byPlatform = await all(env,
+    "SELECT COALESCE(NULLIF(platform, ''), 'unknown') k, COUNT(*) n FROM destinations GROUP BY k ORDER BY n DESC");
+  const posts = await one(env, 'SELECT COUNT(*) total FROM posts');
+  const postsByStatus = await all(env,
+    "SELECT COALESCE(NULLIF(status, ''), 'unknown') k, COUNT(*) n FROM posts GROUP BY k ORDER BY n DESC");
+  const deliveries = await one(env, 'SELECT COUNT(*) total FROM deliveries');
+  const deliveriesByStatus = await all(env,
+    "SELECT COALESCE(NULLIF(status, ''), 'unknown') k, COUNT(*) n FROM deliveries GROUP BY k ORDER BY n DESC");
+
+  // Revenue = nominal QRIS yang benar-benar dibayar (amount_idr, termasuk
+  // kode unik), hanya invoice berstatus paid.
+  const revenue = await one(env, `SELECT
+    SUM(CASE WHEN status = 'paid' THEN amount_idr ELSE 0 END) paid_total_idr,
+    SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END) paid_count,
+    SUM(CASE WHEN status = 'paid' AND paid_at >= ? THEN amount_idr ELSE 0 END) paid_30d_idr,
+    SUM(CASE WHEN status = 'paid' AND paid_at >= ? THEN 1 ELSE 0 END) paid_30d_count,
+    SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) pending_count,
+    SUM(CASE WHEN status = 'pending' THEN amount_idr ELSE 0 END) pending_total_idr
+    FROM qris_invoices`, [d30, d30]);
+  const revenueByPlan = await all(env, `SELECT plan, COUNT(*) count,
+    SUM(amount_idr) total_idr FROM qris_invoices WHERE status = 'paid'
+    GROUP BY plan ORDER BY total_idr DESC`);
+
+  const vouchers = await one(env, `SELECT COUNT(*) total,
+    SUM(CASE WHEN active = 1 THEN 1 ELSE 0 END) active FROM billing_vouchers`);
+  const redeemed = await one(env,
+    "SELECT COUNT(*) total FROM billing_voucher_redemptions WHERE status = 'redeemed'");
+
+  const errors = await one(env, `SELECT
+    SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) last_24h,
+    SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) last_7d
+    FROM error_logs`, [iso(now - 86400_000), d7]);
+  const errorsByCode = await all(env, `SELECT COALESCE(NULLIF(code, ''), 'unknown') k,
+    COUNT(*) n FROM error_logs WHERE created_at >= ? GROUP BY k ORDER BY n DESC LIMIT 5`, [d7]);
+
+  const totalUsers = num(users.total);
+  const trialActive = num(users.trial_active);
+  const paidActive = num(users.paid_active);
+  return {
+    generated_at: nowIso,
+    currency: 'IDR',
+    users: {
+      total: totalUsers,
+      new_7d: num(users.new_7d),
+      new_30d: num(users.new_30d),
+      trial_active: trialActive,
+      paid_active: paidActive,
+      free: Math.max(0, totalUsers - trialActive - paidActive),
+      by_plan: groupMap(byPlan),
+      by_provider: groupMap(byProvider),
+    },
+    workspaces: { total: num(workspaces.total), members: num(members.total) },
+    accounts: { total: num(accounts.total), by_platform: groupMap(byPlatform) },
+    posts: { total: num(posts.total), by_status: groupMap(postsByStatus) },
+    deliveries: { total: num(deliveries.total), by_status: groupMap(deliveriesByStatus) },
+    revenue: {
+      paid_total_idr: num(revenue.paid_total_idr),
+      paid_count: num(revenue.paid_count),
+      paid_30d_idr: num(revenue.paid_30d_idr),
+      paid_30d_count: num(revenue.paid_30d_count),
+      pending_count: num(revenue.pending_count),
+      pending_total_idr: num(revenue.pending_total_idr),
+      by_plan: revenueByPlan.map((r) => ({
+        plan: r.plan, count: num(r.count), total_idr: num(r.total_idr),
+      })),
+    },
+    vouchers: {
+      total: num(vouchers.total), active: num(vouchers.active),
+      redeemed: num(redeemed.total),
+    },
+    errors: {
+      last_24h: num(errors.last_24h), last_7d: num(errors.last_7d),
+      by_code_7d: groupMap(errorsByCode),
+    },
+  };
+}
+
+// GET /v1/admin/summary — user sudah terautentikasi (sesi atau API key
+// scope admin); di sini role super admin dicek lagi di backend.
+export async function handleAdminSummary(env, { user, authMethod = 'session', now = Date.now() } = {}) {
+  if (!user) {
+    return json({ error: { code: 'unauthorized', message: 'Masuk dulu sebagai super admin' } }, 401);
+  }
+  if (!(await isSuperAdmin(env, user))) {
+    return json({ error: { code: 'super_admin_required', message: 'Khusus super admin BeresKonten' } }, 403);
+  }
+  const data = await getAdminSummary(env, { now });
+  await recordAdminAudit(env, {
+    actor: user, action: 'admin.summary.view', authMethod, now,
+  });
+  return json({ data });
+}
+
 async function count(env, sql) { try { const r = await env.DB.prepare(sql).first(); return Number(r?.n || 0); } catch { return 0; } }
 export async function handleAdmin(env, request, path) {
   if (path !== '/admin') return null;
   const user = await currentUser(env, request).catch(() => null);
   if (!user) return new Response(null, { status: 302, headers: { location: '/login' } });
-  try { await env.DB.prepare('ALTER TABLE users ADD COLUMN is_admin INTEGER DEFAULT 0').run(); } catch {}
-  const admins = String(env.ADMIN_EMAILS || 'devnoca@gmail.com').toLowerCase().split(',').map(s => s.trim());
-  const row = await env.DB.prepare('SELECT is_admin FROM users WHERE id=?').bind(user.id).first().catch(() => null);
-  if (!admins.includes(String(user.email || '').toLowerCase()) && !row?.is_admin)
+  if (!(await isSuperAdmin(env, user)))
     return new Response('Khusus admin.', { status: 403, headers: { 'content-type': 'text/plain; charset=utf-8' } });
   const [users, workspaces, accounts, posts, scheduled, published] = await Promise.all([
     count(env, 'SELECT COUNT(*) n FROM users'), count(env, 'SELECT COUNT(*) n FROM workspaces'),

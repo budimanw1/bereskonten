@@ -152,3 +152,15 @@ diringkas lewat `GET /v1/errors/summary` scope admin, dibersihkan sesuai
 retensi, dan dievaluasi berkala untuk alert ambang. Webhook alert opsional
 memakai secret `ERROR_ALERT_WEBHOOK_URL`; tanpa webhook, alert tetap masuk
 Workers Logs. Readiness hanya menampilkan boolean dan konfigurasi aman.
+
+## Ringkasan super admin
+
+`GET /v1/admin/summary` hanya untuk super admin BeresKonten: sesi login
+dengan email di `ADMIN_EMAILS` (atau `users.is_admin = 1`), atau API key
+scope `admin` milik super admin. Role workspace dan tipe akun publik tidak
+memberi akses; user biasa menerima 403 `super_admin_required`. Isinya
+ringkasan jumlah user (baru 7/30 hari, trial, berbayar, gratis, per paket
+dan provider), workspace dan anggota, akun sosial per platform, post dan
+delivery per status, revenue invoice QRIS terbayar (total, 30 hari,
+pending, per paket), voucher, dan error 24 jam/7 hari. Setiap pembacaan
+dicatat ke `admin_audit_logs` sebagai `admin.summary.view`.

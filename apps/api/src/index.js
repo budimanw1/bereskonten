@@ -31,7 +31,7 @@ import { handleAccountSecurity } from './account-security.js';
 import { handleQrisListenerWebhook, handleQrisBillingRequest, isQrisBillingPath, qrisListenerConfigured } from './qris-payments.js';
 import { withObservability, observabilityReadiness, errorSummary, pruneErrorLogs, maybeSendErrorAlert, normalizeRoute, redactString } from './observability.js';
 import { handleBillingVoucherRequest, isBillingVoucherPath, createVoucher, listVouchers, deactivateVoucher, expireBillingInvoices } from './billing-vouchers.js';
-import { handleAdmin } from './admin.js';
+import { handleAdmin, handleAdminSummary } from './admin.js';
 import { getProfile, updateProfile, listPostingTimes, replacePostingTimes, addPostingTime, deletePostingTime, updateWorkspaceTimezone, nextQueueSlot, changePassword } from './profile-prefs.js';
 import { linkedinConfigured, linkedinScopes, linkedinAuthUrl, linkedinExchangeCode, linkedinProfile, linkedinToken, syncLinkedinDestinations, linkedinPost, linkedinPosts, linkedinInsights } from './linkedin.js';
 import { buildPinterestAffiliatePin, ensurePinterestPostColumns, validateHttpsUrl, validateShopeeAffiliateUrl, addAffiliateDisclosure, assertNoFalseClaims } from './pinterest-affiliate.js';
@@ -51,7 +51,7 @@ const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'fac
 const MAX_RETRIES = 3;
 const RETRY_DELAYS_MS = [30_000, 120_000, 600_000];
 const ENDPOINTS = [
-  'GET /health', 'GET /health/ready', 'GET /v1/api-keys', 'POST /v1/api-keys', 'DELETE /v1/api-keys/{id}', 'GET /v1/errors', 'GET /v1/errors/summary', 'GET /v1/media', 'POST /v1/media', 'GET /v1/media/{id}', 'DELETE /v1/media/{id}', 'POST /v1/media/from-url', 'GET /v1/openapi.json', 'GET /v1/me', 'GET /v1/accounts',
+  'GET /health', 'GET /health/ready', 'GET /v1/api-keys', 'POST /v1/api-keys', 'DELETE /v1/api-keys/{id}', 'GET /v1/errors', 'GET /v1/errors/summary', 'GET /v1/admin/summary', 'GET /v1/media', 'POST /v1/media', 'GET /v1/media/{id}', 'DELETE /v1/media/{id}', 'POST /v1/media/from-url', 'GET /v1/openapi.json', 'GET /v1/me', 'GET /v1/accounts',
   'GET /v1/destinations', 'POST /v1/destinations', 'GET /v1/destinations/{id}', 'DELETE /v1/destinations/{id}', 'POST /v1/destinations/{id}/test',
   'GET /v1/posts', 'POST /v1/posts', 'GET /v1/posts/{id}', 'PATCH /v1/posts/{id}', 'DELETE /v1/posts/{id}',
   'POST /v1/posts/{id}/schedule', 'POST /v1/posts/{id}/publish-now', 'POST /v1/posts/{id}/cancel',
@@ -1836,6 +1836,18 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           return isBillingVoucherPath(path) ? handleBillingVoucherRequest(env, billingArgs) : handleQrisBillingRequest(env, billingArgs);
         }
       }
+      // Ringkasan super admin: sesi login super admin langsung dilayani;
+      // tanpa sesi jatuh ke gerbang API key scope admin di bawah, lalu
+      // role super admin pemilik key dicek lagi di handleAdminSummary.
+      if (path === '/v1/admin/summary') {
+        if (method !== 'GET') return fail(405, 'method_not_allowed', 'Ringkasan super admin hanya menerima GET');
+        const adminSessionUser = await currentUser(env, request).catch(() => null);
+        if (adminSessionUser) {
+          const limited = await enforceRateLimit(env, request, { limit: 60, route: 'GET /v1/admin/summary' }).catch(() => null);
+          if (limited) return limited;
+          return handleAdminSummary(env, { user: adminSessionUser, authMethod: 'session' });
+        }
+      }
       if (path === '/v1/openapi.json') return json({ openapi: '3.1.0', info: { title: 'BeresKonten API', version: '0.1.0' }, endpoints: ENDPOINTS });
       // REST /v1 selalu wajib API key. Key dari dashboard terikat user
       // pemiliknya; key lama/master tanpa user tidak bisa akses data per-user.
@@ -1849,7 +1861,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           const digest = presented ? await sha256(presented) : '';
           const found = presented ? await env.DB.prepare('SELECT * FROM api_keys WHERE key_hash = ?').bind(digest).first() : null;
           if (!found) return fail(401, 'unauthorized', 'Header Authorization: Bearer <api_key> wajib dan harus benar');
-          const requiredScope = path === '/v1/errors' || path === '/v1/errors/summary' || (path === '/v1/billing/vouchers' || path.startsWith('/v1/billing/vouchers/')) && path !== '/v1/billing/vouchers/validate' ? 'admin' : (method === 'GET' || method === 'HEAD' ? 'read' : 'write');
+          const requiredScope = path === '/v1/errors' || path === '/v1/errors/summary' || path === '/v1/admin/summary' || (path === '/v1/billing/vouchers' || path.startsWith('/v1/billing/vouchers/')) && path !== '/v1/billing/vouchers/validate' ? 'admin' : (method === 'GET' || method === 'HEAD' ? 'read' : 'write');
           const authz = checkApiKeyRecord(found, requiredScope);
           if (!authz.ok) return fail(authz.status || 403, authz.code || 'api_key_forbidden', authz.message || 'API key tidak diizinkan');
           apiUserId = found.user_id || null;
@@ -1861,6 +1873,10 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       if (path.startsWith('/v1/') && path !== '/v1/openapi.json' && path !== '/v1/me') {
         await ensureIsolation(env).catch(() => {});
         if (!apiUserId) return fail(403, 'api_key_not_bound_to_user', 'API key ini belum terikat user. Buat API key baru dari dashboard agar data terisolasi per user');
+      }
+      if (path === '/v1/admin/summary' && method === 'GET') {
+        const keyOwner = await env.DB.prepare('SELECT id, email FROM users WHERE id = ?').bind(apiUserId).first().catch(() => null);
+        return handleAdminSummary(env, { user: keyOwner || { id: apiUserId }, authMethod: 'api_key' });
       }
       if (path === '/v1/media' && method === 'POST' && (request.headers.get('content-type') || '').includes('multipart/form-data')) {
         try { const form=await request.formData(); const file=form.get('file'); if(!file||typeof file.arrayBuffer!=='function') return fail(400,'media_file_required','Field file wajib diisi'); const plan=await planForUser(env,apiUserId); return json({data:await uploadMedia(env,{userId:apiUserId,workspaceId:form.get('workspace_id')||null,file,filename:file.name,contentType:file.type,altText:form.get('alt_text')||null,plan:plan.plan})},201); }

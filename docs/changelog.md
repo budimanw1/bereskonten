@@ -2,6 +2,12 @@
 
 ## 31 Desember 2026
 
+- Backend ringkasan super admin tahap pertama: `GET /v1/admin/summary`
+  khusus super admin (sesi atau API key scope admin milik super admin),
+  berisi user, workspace, akun, post, revenue invoice, voucher, dan error,
+  dengan audit log setiap pembacaan. Menu super admin lain menyusul satu
+  per satu.
+
 - Backend billing voucher dan invoice QRIS: validasi voucher, invoice
   berdiskon nominal unik, daftar, detail, pembatalan, kedaluwarsa otomatis,
   kuota voucher atomik, dan lima tool MCP baru sehingga total 124 tools.
