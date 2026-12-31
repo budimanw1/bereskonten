@@ -4,7 +4,7 @@ Hanya shell Dashboard dan Pengaturan yang mengadopsi fondasi tahap 1. Konten hal
 
 ## Mengubah tema
 
-Dari folder design-system, jalankan npm ci lalu npm run build:shell. Commit perubahan sumber bersama worker/src/shell-theme.generated.js. Jangan menyunting file hasil build. Worker mengimpor string CSS statis saat merender shell, tanpa Tailwind di runtime. npm run build tetap untuk preview lokal.
+Dari folder design-system, jalankan npm ci lalu npm run build:shell. Commit perubahan sumber bersama packages/ui/src/shell-theme.generated.js. Jangan menyunting file hasil build. Worker mengimpor string CSS statis saat merender shell, tanpa Tailwind di runtime. npm run build tetap untuk preview lokal.
 
 Gunakan tokens.css dan components.css sebagai sumber bersama. shell.css berisi penyesuaian khusus navigasi dan penghubung CSS lama. Gunakan kelas bk-ui hanya pada sidebar dan topbar. Jangan memindahkannya ke body atau pembungkus konten. Tetap gunakan satu h1 dan letakkan aksi halaman di sebelah judul.
 
