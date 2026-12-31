@@ -20,7 +20,7 @@ import { listMembers, inviteMember, revokeInvite, removeMember, acceptInvite, ac
 import { listIdeas, createIdea, updateIdea, deleteIdea, moveIdea, listIdeaColumns, createIdeaColumn, updateIdeaColumn, deleteIdeaColumn, ideaToPost } from './ideas.js';
 import { calendarPosts, importPostsCsv, ensurePostSchema } from './calendar.js';
 import { listLinks, createLink, updateLink, deleteLink, linkStats, handleShortLink } from './links.js';
-import { listAutomations, createAutomation, updateAutomation, deleteAutomation, processComment, recordInboxEvent, verifyMetaSignature, listAutomationRuns, testAutomation, ensureAutomationSchema } from './automations.js';
+import { listAutomations, createAutomation, updateAutomation, deleteAutomation, processComment, recordInboxEvent, verifyMetaSignature, listAutomationRuns, testAutomation, ensureAutomationSchema, automationAccountDisabled } from './automations.js';
 import { listAccounts, disconnectAccount, assertAccountLimit, ensureAccountSchema, canAccessDestination, legacyOwnerId, planForUser } from './accounts.js';
 import { ensureBackendHardeningSchema, checkApiKeyRecord, touchApiKeyLastUsed, validateScopes, serializeScopes, effectiveScopes, revokeApiKey, recordError, listErrorLogs, claimIdempotency, completeIdempotency, releaseIdempotency, pruneExpiredIdempotency, effectivePlan, assertQuota, quotaBackoff } from '../../../packages/shared/src/backend-hardening.js';
 import { listMedia, getMedia, deleteMedia, registerMediaFromUrl, uploadMedia, serveMedia, mediaStorageStatus } from './media-storage.js';
@@ -701,10 +701,11 @@ const automationCallbacks = (env) => [
 async function pollAutomations(env, { ownerUserId = null, platform = null, destinationId = null, limit = 10 } = {}) {
   await ensureAutomationSchema(env);
   const { results: rules } = await env.DB.prepare(
-    'SELECT DISTINCT platform, destination_id, workspace_id FROM automations WHERE enabled = 1'
+    'SELECT DISTINCT platform, destination_id, workspace_id, user_id FROM automations WHERE enabled = 1'
   ).all();
   const targets = new Map();
   for (const r of rules) {
+    if (await automationAccountDisabled(env, r)) continue;
     if (platform && r.platform !== platform) continue;
     if (destinationId && r.destination_id && r.destination_id !== destinationId) continue;
     const key = r.destination_id || (r.platform + ':any');

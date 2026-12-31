@@ -2,6 +2,15 @@
 
 ## 31 Desember 2026
 
+- Sisa audit backend internal: DM automation ditahan bila pemilik aturan
+  atau pemilik workspace nonaktif (run tidak diklaim, polling melewati
+  aturan itu), tipe akun `creator-bisnis`/`freelancer`/`agency` dan mode
+  `creator`/`developer` dikanonikkan serta divalidasi backend dan tidak
+  memberi akses apa pun, privasi menyebut enkripsi token AES-256-GCM yang
+  aktif beserta batas token lama, dan `PINTEREST_API_BASE` sandbox
+  direkonsiliasi sebagai var di `worker/wrangler.toml` sementara client
+  id/secret tetap secret Worker.
+
 - Aksi super admin tahap 4: perpanjang trial, ubah paket, dan
   nonaktifkan/aktifkan akun dengan alasan wajib, larangan
   menonaktifkan diri sendiri, audit pelaku/target/sebelum/sesudah/

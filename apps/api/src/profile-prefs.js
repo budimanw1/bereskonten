@@ -9,6 +9,10 @@ import { ensureWorkspaceSchema, ensureMainWorkspace } from './workspaces.js';
 import { accessibleWorkspaces } from './workspace-members.js';
 
 export const PROFILE_MODES = ['creator', 'developer'];
+// Tipe pemakaian publik dari onboarding. Ini BUKAN peran akses: nilai apa pun
+// di sini tidak memberi super admin, peran workspace, atau paket berbayar.
+// Akses tetap dari users.is_admin, workspace_members.role, dan plan efektif.
+export const ACCOUNT_TYPES = ['creator-bisnis', 'freelancer', 'agency'];
 export const DEFAULT_POSTING_TIMES = [
   { label: 'Morning', time: '06:30' },
   { label: 'Midday', time: '12:00' },
@@ -71,6 +75,14 @@ export function normalizeMode(mode) {
   return null;
 }
 
+export function normalizeAccountType(accountType) {
+  const value = String(accountType || '').trim().toLowerCase();
+  if (['creator-bisnis', 'creator & business', 'creator-business', 'creator', 'bisnis', 'business'].includes(value)) return 'creator-bisnis';
+  if (value === 'freelancer') return 'freelancer';
+  if (value === 'agency') return 'agency';
+  return null;
+}
+
 function parsePrefs(raw) {
   try { const v = raw ? JSON.parse(raw) : {}; return v && typeof v === 'object' ? v : {}; } catch { return {}; }
 }
@@ -85,7 +97,7 @@ export async function getProfile(env, userId) {
   if (!row) throw fail(404, 'user_not_found', 'User tidak ditemukan');
   return {
     id: row.id, email: row.email, name: row.name || '', picture: row.picture || '',
-    provider: row.provider || 'email', account_type: row.account_type || null,
+    provider: row.provider || 'email', account_type: normalizeAccountType(row.account_type),
     mode: normalizeMode(row.mode) || 'creator',
     timezone: row.timezone || 'Asia/Jakarta',
     preferences: parsePrefs(row.preferences_json),
@@ -113,6 +125,11 @@ export async function updateProfile(env, userId, input = {}) {
     const mode = normalizeMode(input.mode);
     if (!mode) throw fail(400, 'invalid_mode', 'Mode wajib creator atau developer');
     sets.push('mode = ?'); binds.push(mode);
+  }
+  if (input.account_type !== undefined) {
+    const accountType = normalizeAccountType(input.account_type);
+    if (!accountType) throw fail(400, 'invalid_account_type', 'Tipe akun wajib creator-bisnis, freelancer, atau agency');
+    sets.push('account_type = ?'); binds.push(accountType);
   }
   if (input.timezone !== undefined) {
     const timezone = String(input.timezone || '').trim();

@@ -284,7 +284,10 @@ export async function handleOnboarding(request, env, url, path) {
   if (!user) return redirect('/login');
   if (request.method === 'POST') {
     const form = await request.formData().catch(() => null);
-    const type = ['creator-bisnis', 'freelancer', 'agency'].includes(String(form?.get('account_type'))) ? String(form.get('account_type')) : 'creator-bisnis';
+    const type = String(form?.get('account_type') || '');
+    if (!['creator-bisnis', 'freelancer', 'agency'].includes(type)) {
+      return html(authCard({ title: 'Tipe akun tidak dikenal', sub: 'Pilih Kreator & Bisnis, Freelancer, atau Agency.', inner: '<p><a href="/welcome">Kembali ke langkah awal</a></p>' }), 400);
+    }
     const start = String(form?.get('start') || 'dashboard');
     await ensureAuthTables(env);
     await env.DB.prepare('UPDATE users SET account_type = ?, onboarded_at = ?, updated_at = ? WHERE id = ?')

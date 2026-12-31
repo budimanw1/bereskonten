@@ -232,6 +232,27 @@ async function finishRun(env, runId, status, error = null) {
     .bind(status, error, runId).run().catch(() => {});
 }
 
+// Akun nonaktif (super admin) menahan DM automation, sama seperti post
+// terjadwal ditahan: pemilik aturan ATAU pemilik workspace nonaktif berarti
+// tidak ada DM dan tidak ada balasan publik. Run tidak diklaim, jadi setelah
+// akun diaktifkan lagi polling masih bisa memproses komentar yang belum
+// kedaluwarsa. Database lama tanpa kolom status dianggap aktif.
+export async function automationAccountDisabled(env, rule) {
+  const ids = new Set();
+  if (rule?.user_id) ids.add(rule.user_id);
+  if (rule?.workspace_id) {
+    const ws = await env.DB.prepare('SELECT user_id FROM workspaces WHERE id = ?')
+      .bind(rule.workspace_id).first().catch(() => null);
+    if (ws?.user_id) ids.add(ws.user_id);
+  }
+  for (const id of ids) {
+    const row = await env.DB.prepare('SELECT status FROM users WHERE id = ?')
+      .bind(id).first().catch(() => null);
+    if (row?.status === 'disabled') return true;
+  }
+  return false;
+}
+
 // Proses satu komentar. sendDm(rule, comment, text) wajib; replyComment
 // opsional untuk balasan publik. Aturan ber-destination/post_id tertentu
 // TIDAK cocok bila komentar tidak membawa destination/post_id itu.
@@ -246,6 +267,10 @@ export async function processComment(env, comment, sendDm, replyComment = null) 
     if (rule.post_id && rule.post_id !== comment.post_id) continue;
     if (!rule.destination_id && comment.workspace_id && rule.workspace_id !== comment.workspace_id) continue;
     if (!keywordMatches(comment.text, rule.keyword, rule.match_type)) continue;
+    if (await automationAccountDisabled(env, rule)) {
+      outcomes.push({ automation_id: rule.id, status: 'skipped_account_disabled' });
+      continue;
+    }
     if (comment.commenter_id && comment.account_id && String(comment.commenter_id) === String(comment.account_id)) {
       outcomes.push({ automation_id: rule.id, status: 'skipped_own_comment' });
       continue;

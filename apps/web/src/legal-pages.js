@@ -4,8 +4,9 @@
 import { readingStyles, publicHeader, publicFooter, readingClient } from './public-views.js';
 
 const EFFECTIVE = '30 Desember 2026';
+const PRIVACY_EFFECTIVE = '31 Desember 2026';
 
-function legalPage({ title, intro, sections }) {
+function legalPage({ title, intro, sections, effective = EFFECTIVE }) {
   const toc = sections.map(([id, heading]) => `<li><a href="#${id}">${heading}</a></li>`).join('');
   const body = sections.map(([id, heading, html]) => `<section id="${id}" tabindex="-1" aria-labelledby="title-${id}"><h2 id="title-${id}">${heading}</h2>${html}</section>`).join('');
   return `<!doctype html><html lang="id"><head><meta charset="utf-8">
@@ -23,7 +24,7 @@ function legalPage({ title, intro, sections }) {
   <main id="utama" tabindex="-1">
     <p class="eyebrow">BeresKonten / Dokumen layanan</p>
     <h1>${title}</h1>
-    <p class="effective">Berlaku sejak ${EFFECTIVE}</p>
+    <p class="effective">Berlaku sejak ${effective}</p>
     <p class="intro">${intro}</p>
     ${body}
     <div class="page-tools"><a href="#utama">Kembali ke atas</a><a href="/terms">Syarat Layanan</a><a href="/privacy">Kebijakan Privasi</a></div>
@@ -66,6 +67,7 @@ export function termsPage() {
 
 export function privacyPage() {
   return legalPage({
+    effective: PRIVACY_EFFECTIVE,
     title: 'Kebijakan Privasi',
     intro: 'Halaman ini menjelaskan data apa yang BeresKonten simpan, untuk apa dipakai, dan pilihan yang kamu punya. Kami hanya memakai data yang diperlukan untuk menjalankan layanan penjadwalan dan penerbitan kontenmu.',
     sections: [
@@ -83,7 +85,7 @@ export function privacyPage() {
         <p>Kami tidak menjual data pribadimu dan tidak memakai kontenmu untuk iklan pihak lain.</p>`],
       ['berbagi', '3. Berbagi dengan pihak lain', `<p>Data hanya dikirim ke platform tujuan yang kamu hubungkan, sebatas yang diperlukan untuk menerbitkan atau membaca data yang kamu minta, serta ke penyedia infrastruktur yang menjalankan layanan ini, misalnya penyedia hosting/database dan pengiriman email. Masing-masing platform dan penyedia punya kebijakan privasinya sendiri.</p>`],
       ['google-youtube', '4. Data Google dan YouTube — Limited Use', `<p>Bila kamu menghubungkan akun Google atau channel YouTube, BeresKonten hanya memakai data Google/YouTube untuk menyediakan dan meningkatkan fitur yang kamu minta, misalnya masuk dengan Google, menampilkan channel, mengunggah dan menjadwalkan video, serta membaca komentar dan statistik channel. Penggunaan dan pemindahan informasi yang diterima dari Google API oleh BeresKonten mematuhi <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener noreferrer" target="_blank">Google API Services User Data Policy</a>, termasuk persyaratan Limited Use. Kami tidak menjual data Google/YouTube, tidak memakainya untuk iklan, dan tidak mengizinkan manusia membaca data tersebut kecuali dengan persetujuanmu, untuk keamanan, atau bila diwajibkan hukum. Kamu dapat mencabut akses kapan saja di <a href="https://myaccount.google.com/permissions" rel="noopener noreferrer" target="_blank">izin akun Google</a>.</p>`],
-      ['keamanan', '5. Keamanan', `<p>Akses ke data dibatasi pada sistem dan orang yang memerlukannya untuk menjalankan layanan. Kata sandi disimpan sebagai hash dengan salt. Token koneksi bersifat rahasia dan tidak kami tampilkan di dashboard. Meski begitu, tidak ada sistem yang sepenuhnya bebas risiko; jaga kata sandi dan API key kamu, dan cabut koneksi yang tidak lagi kamu pakai.</p>`],
+      ['keamanan', '5. Keamanan', `<p>Akses ke data dibatasi pada sistem dan orang yang memerlukannya untuk menjalankan layanan. Kata sandi disimpan sebagai hash dengan salt. Token akses platform yang baru disimpan atau diperbarui dienkripsi saat tersimpan (AES-256-GCM) dengan kunci terpisah dari database, dan token tidak kami tampilkan di dashboard. Token lama dari sebelum enkripsi ini aktif dapat masih berformat lama sampai koneksinya diperbarui atau dihubungkan ulang. Meski begitu, tidak ada sistem yang sepenuhnya bebas risiko; jaga kata sandi dan API key kamu, dan cabut koneksi yang tidak lagi kamu pakai.</p>`],
       ['hak', '6. Pilihan dan hakmu', `<ul>
         <li>Melihat dan memperbarui profil dari pengaturan akun.</li>
         <li>Mencabut koneksi platform kapan saja, dari BeresKonten atau pengaturan platform terkait.</li>
