@@ -15,52 +15,7 @@ const unavailable = text => `<button type="button" disabled>${text}</button>`;
 const entry = (name, text) => `<div class="subtle"><h3>${name}</h3><p>${text}</p></div>`;
 const radios = (name, options, current) => options.map(([value, text]) =>
   `<label class="choice"><input type="radio" name="${name}" value="${value}"${value === current ? ' checked' : ''}>${text}</label>`).join('');
-const select = (name, title, options, current) =>
-  `<label>${title}<select name="${name}">${options.map(opt => `<option${opt === current ? ' selected' : ''}>${opt}</option>`).join('')}</select></label>`;
-
-export function settingsView(user, values, saved) {
-  const v = values || {};
-  const times = [['morning','Pagi','06:30'],['midday','Siang','12:00'],['afternoon','Sore','16:00'],['evening','Malam','19:30']];
-  const notices = ['Post gagal','Akun perlu hubung ulang','Rekap mingguan','Post outlier','Mulai','Pengumuman BeresKonten'];
-  const firstVisit = Object.keys(v).length === 0;
-  return `${saved ? '<p class="notice" role="status">Pengaturan tersimpan.</p>' : ''}
-    <nav class="tabs" aria-label="Bagian pengaturan">
-      <a href="#profil">Profil</a><a href="#preferensi">Preferensi</a><a href="#jam-posting">Jadwal</a>
-      <a href="#notifikasi">Notifikasi</a><a href="#keamanan">Keamanan</a><a href="#hapus-akun">Hapus akun</a>
-    </nav>
-    <form method="post">
-    ${block('user', 'Profil', `
-      <div class="lineup">
-        <div><strong>${esc(user?.name || user?.email)}</strong><p>${esc(user?.email)} · ${user?.email_verified_at ? 'Email terverifikasi' : 'Verifikasi email belum tercatat'}</p></div>
-        <a href="/auth/logout">Keluar</a>
-      </div>
-      <div class="sets">
-        <label>Nama<input autocomplete="name" name="name" value="${esc(v.name ?? user?.name)}"></label>
-        <label>Email<input autocomplete="email" name="email" inputmode="email" value="${esc(v.email ?? user?.email)}"></label>
-      </div>
-      <p>Perubahan email profil tidak mengganti alamat yang dipakai untuk masuk.</p>`,'profil')}
-    ${block('gear','Preferensi',`
-      ${choices('Mode',radios('mode',[['creator','Creator & Bisnis'],['developer','Developer']],v.mode))}
-      ${choices('Bahasa',radios('lang',[['id','Bahasa Indonesia'],['en','English']],v.lang))}
-      <div class="sets">
-        ${select('theme','Tema',['Ikuti mode','Terang','Gelap','Sistem'],v.theme)}
-        ${select('accent','Warna aksen',['Pink','Navy','Ungu','Oranye','Monokrom'],v.accent)}
-      </div>`,'preferensi')}
-    ${block('clock','Jadwal & media',`
-      <p>Jam posting dalam Waktu Indonesia Barat (WIB).</p>
-      <div class="sets times">${times.map(([k,l,t]) => `<label>${l}<input type="time" name="${k}" value="${esc(v[k] ?? t)}"></label>`).join('')}</div>
-      ${select('media_delete','Hapus media setelah terbit',['Langsung','1 hari','7 hari','30 hari'],v.media_delete ?? '30 hari')}`,'jam-posting')}
-    ${block('bell','Notifikasi',`
-      ${choices('Pilih pemberitahuan yang ingin diterima', notices.map(n =>
-        `<label class="choice"><input type="checkbox" name="notif_${n}"${firstVisit || v['notif_' + n] ? ' checked' : ''}>${n}</label>`).join(''))}
-      <div class="actions"><button class="primary" type="submit">Simpan pengaturan</button></div>`,'notifikasi')}
-    </form>
-    ${block('gear','Keamanan',`<p>Metode masuk saat ini · ${esc(user?.provider || 'Akun BeresKonten')}</p>
-      ${note('Perubahan kata sandi dan penautan Google belum tersedia dari halaman ini.')}
-      <div class="row wrap">${unavailable('Ganti kata sandi')}${unavailable('Hubungkan Google')}</div>`,'keamanan')}
-    ${block('alert','Hapus akun',`<p>Penghapusan akun bersifat permanen dan mencakup post, media, akun terhubung, serta API key.</p>
-      <p>Penghapusan mandiri belum tersedia. <a href="/docs/bantuan">Buka bantuan</a></p>${unavailable('Hapus akun')}`,'hapus-akun','danger')}`;
-}
+export { settingsView } from './profile-settings.js';
 
 export function keyListView(keys) {
   return `<div class="split">
