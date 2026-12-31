@@ -304,6 +304,17 @@ bergantung pada URL/platform masing-masing. Bila R2 ditambahkan nanti
 Yang sudah ada di kode: `GET /health` (hidup/mati sederhana),
 `GET /v1/automations/status` (status webhook boolean + polling), cron
 scheduler tiap menit di `wrangler.toml`, dan rate limit berbasis D1.
+Modul `apps/api/src/observability.js` sudah tersedia dan teruji
+(`test/observability.test.js`): log JSON terstruktur dengan request-id dan
+redaksi secret/PII, pencatatan error ke D1 `error_logs`, wrapper fetch/cron,
+ringkasan error, dan retensi log. Modul ini **belum terpasang** di
+`index.js`; contoh integrasinya ada di header file tersebut (pasang
+`withObservability` di handler terluar, `observeScheduled` di cron, dan
+hapus `recordError` lama di catch terluar agar tidak tercatat ganda).
+Sampai terpasang, error yang tercatat hanya dari catch terluar lama.
+Backup/restore teruji lokal dengan fixture temp
+(`test/backup-restore.test.js`); export kini atomik (file sementara lalu
+rename) dan folder `backups/` masuk `.gitignore`.
 Sisanya adalah target operasi yang perlu dipasang operator:
 
 - Uptime: periksa `/health` dan halaman login dari luar Cloudflare tiap
@@ -382,3 +393,16 @@ Urutan aktivasi yang aman:
 
 Sampai langkah domain dan key selesai, email memang belum aktif dan halaman
 auth harus tetap jujur menyatakan itu.
+
+
+## 9. Monitoring, backup, dan restore drill
+
+- `x-request-id` tersedia pada respons untuk korelasi Workers Logs.
+- `GET /v1/errors/summary` scope admin memberi agregat error tanpa pesan
+  mentah. Alert ambang memakai `ERROR_ALERT_THRESHOLD`,
+  `ERROR_ALERT_WINDOW_MINUTES`, `ERROR_ALERT_COOLDOWN_MINUTES`, dan secret
+  opsional `ERROR_ALERT_WEBHOOK_URL`.
+- Backup D1 memakai `scripts/backup-d1.mjs`; restore memakai
+  `scripts/restore-d1.mjs` dengan checksum dan guard target. Drill lokal
+  fixture wajib lolos sebelum restore produksi dipertimbangkan.
+- Restore produksi tidak otomatis dan tidak dijalankan dari cron.

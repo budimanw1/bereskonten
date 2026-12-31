@@ -1,6 +1,6 @@
 # Tool MCP BeresKonten
 
-Server MCP BeresKonten menyediakan **119 tools** pada `POST /mcp`.
+Server MCP BeresKonten menyediakan **124 tools** pada `POST /mcp`.
 
 `tools/list` dapat dibaca untuk discovery. `tools/call` wajib memakai API key BeresKonten milik pengguna dengan scope yang sesuai; secret tidak pernah ditampilkan oleh tool status.
 
@@ -125,6 +125,11 @@ Server MCP BeresKonten menyediakan **119 tools** pada `POST /mcp`.
 - `create_qris_invoice` — Buat invoice paket QRIS nominal unik (starter Rp9.900, basic Rp14.900, pro Rp19.900, agency Rp99.000 per bulan; months 1/3/6/12 diskon 0/7/10/17%). Paket aktif otomatis setelah pembayaran QRIS tepat nominal terkonfirmasi listener; gagal jujur bila secret listener belum dipasang
 - `list_qris_invoices` — Daftar invoice QRIS milik pemilik API key (filter status pending/paid/expired)
 - `get_qris_invoice` — Detail satu invoice QRIS milik pemilik API key
+- `validate_voucher` — Pratinjau diskon voucher tanpa reservasi kuota
+- `create_billing_invoice` — Buat invoice QRIS paket dengan voucher opsional
+- `list_billing_invoices` — Daftar invoice billing termasuk diskon dan status cancelled
+- `get_billing_invoice` — Detail invoice billing
+- `cancel_billing_invoice` — Batalkan invoice pending dan bebaskan kuota voucher
 
 ## Catatan keamanan
 

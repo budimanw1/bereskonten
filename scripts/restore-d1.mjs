@@ -31,7 +31,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
-import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, open, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
@@ -54,6 +54,8 @@ const USAGE = `Pemakaian: node scripts/restore-d1.mjs --file=<backup.sql> [opsi]
   --sha256=<hex>           Checksum yang diharapkan (selain/peneganti sidecar)
   --allow-missing-checksum Izinkan jalan tanpa sidecar/--sha256 (tidak dianjurkan)
   --allow-database-mismatch Izinkan manifest backup berasal dari database lain
+  --allow-unrecognized-sql Izinkan file yang awalnya tidak tampak seperti
+                           dump SQL D1 (tetap wajib checksum cocok)
   --skip-pre-backup        Lewati export pra-restore untuk --remote (berisiko)
   --pre-backup-dir=<dir>   Folder backup pra-restore (default: backups/d1)
   --config=<file>          wrangler.toml (default: worker/wrangler.toml bila ada)
@@ -61,6 +63,12 @@ const USAGE = `Pemakaian: node scripts/restore-d1.mjs --file=<backup.sql> [opsi]
   --dry-run                Verifikasi checksum + cetak rencana, jangan import
   --help                   Bantuan ini
 `;
+
+function nonEmpty(arg, flag) {
+  const value = arg.slice(flag.length + 1);
+  if (!value.trim()) throw new Error(`${flag}= tidak boleh kosong.`);
+  return value;
+}
 
 export function parseArgs(argv) {
   const opts = {
@@ -73,6 +81,7 @@ export function parseArgs(argv) {
     sha256: null,
     allowMissingChecksum: false,
     allowDatabaseMismatch: false,
+    allowUnrecognizedSql: false,
     skipPreBackup: false,
     preBackupDir: path.join(REPO_ROOT, 'backups', 'd1'),
     config: null,
@@ -87,17 +96,19 @@ export function parseArgs(argv) {
     else if (arg === '--non-interactive') opts.nonInteractive = true;
     else if (arg === '--allow-missing-checksum') opts.allowMissingChecksum = true;
     else if (arg === '--allow-database-mismatch') opts.allowDatabaseMismatch = true;
+    else if (arg === '--allow-unrecognized-sql') opts.allowUnrecognizedSql = true;
     else if (arg === '--skip-pre-backup') opts.skipPreBackup = true;
     else if (arg === '--dry-run') opts.dryRun = true;
-    else if (arg.startsWith('--file=')) opts.file = path.resolve(arg.slice('--file='.length));
+    else if (arg.startsWith('--file=')) opts.file = path.resolve(nonEmpty(arg, '--file'));
     else if (arg.startsWith('--database=')) opts.database = arg.slice('--database='.length);
-    else if (arg.startsWith('--confirm-restore=')) opts.confirmRestore = arg.slice('--confirm-restore='.length);
+    else if (arg.startsWith('--confirm-restore=')) opts.confirmRestore = nonEmpty(arg, '--confirm-restore');
     else if (arg.startsWith('--sha256=')) opts.sha256 = arg.slice('--sha256='.length).toLowerCase();
-    else if (arg.startsWith('--pre-backup-dir=')) opts.preBackupDir = path.resolve(arg.slice('--pre-backup-dir='.length));
-    else if (arg.startsWith('--config=')) opts.config = path.resolve(arg.slice('--config='.length));
-    else if (arg.startsWith('--wrangler-bin=')) opts.wranglerBin = arg.slice('--wrangler-bin='.length);
+    else if (arg.startsWith('--pre-backup-dir=')) opts.preBackupDir = path.resolve(nonEmpty(arg, '--pre-backup-dir'));
+    else if (arg.startsWith('--config=')) opts.config = path.resolve(nonEmpty(arg, '--config'));
+    else if (arg.startsWith('--wrangler-bin=')) opts.wranglerBin = nonEmpty(arg, '--wrangler-bin');
     else throw new Error(`Opsi tidak dikenal: ${arg}\n\n${USAGE}`);
   }
+  if (!String(opts.wranglerBin || '').trim()) throw new Error('--wrangler-bin tidak boleh kosong.');
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(opts.database)) {
     throw new Error(`Nama database tidak valid: ${opts.database}`);
   }
@@ -138,6 +149,26 @@ export async function sha256File(file) {
   return hash.digest('hex');
 }
 
+// Periksa awal file: dump D1 yang sah diawali PRAGMA/BEGIN/CREATE/INSERT
+// dan berupa teks. Menolak file biner / halaman error HTML yang kebetulan
+// punya checksum cocok, sebelum SQL-nya dijalankan ke database tujuan.
+export async function inspectSqlDump(file, { headBytes = 256 * 1024 } = {}) {
+  const handle = await open(file, 'r');
+  try {
+    const buffer = Buffer.alloc(headBytes);
+    const { bytesRead } = await handle.read(buffer, 0, headBytes, 0);
+    const head = buffer.subarray(0, bytesRead);
+    const binary = head.includes(0);
+    const text = head.toString('utf8');
+    const recognized = /\b(CREATE\s+TABLE|INSERT\s+INTO|PRAGMA\s+|BEGIN\s+TRANSACTION)\b/i.test(text);
+    const tables = [...text.matchAll(/CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["'`\[]?([A-Za-z0-9_]+)/gi)]
+      .map((m) => m[1]);
+    return { binary, recognized, tables_in_head: [...new Set(tables)] };
+  } finally {
+    await handle.close();
+  }
+}
+
 // Verifikasi checksum + manifest. Mengembalikan ringkasan; melempar bila
 // file tidak ada/kosong, checksum tidak cocok, atau manifest menunjuk
 // database lain tanpa izin eksplisit.
@@ -154,8 +185,12 @@ export async function verifyBackupFile(opts) {
   const sidecar = `${opts.file}.sha256`;
   if (existsSync(sidecar)) {
     const text = await readFile(sidecar, 'utf8');
-    const match = text.trim().match(/^([0-9a-fA-F]{64})\b/);
+    const match = text.trim().match(/^([0-9a-fA-F]{64})(?:\s+\*?(\S+))?/);
     if (!match) throw new Error(`Sidecar checksum tidak terbaca: ${sidecar}`);
+    if (match[2] && path.basename(match[2]) !== path.basename(opts.file)) {
+      throw new Error(
+        `Sidecar checksum untuk file lain (${match[2]}), bukan ${path.basename(opts.file)}. Restore ditolak.`);
+    }
     expected.push({ source: sidecar, value: match[1].toLowerCase() });
   }
   if (!expected.length && !opts.allowMissingChecksum) {
@@ -180,13 +215,33 @@ export async function verifyBackupFile(opts) {
     if (manifest.sha256 && manifest.sha256 !== actual) {
       throw new Error('Checksum di manifest tidak cocok dengan file. Restore ditolak.');
     }
+    if (manifest.file && path.basename(String(manifest.file)) !== path.basename(opts.file)) {
+      throw new Error(
+        `Manifest untuk file lain (${manifest.file}), bukan ${path.basename(opts.file)}. Restore ditolak.`);
+    }
+    if (manifest.bytes != null && Number(manifest.bytes) !== info.size) {
+      throw new Error(
+        `Ukuran file (${info.size} byte) tidak cocok dengan manifest (${manifest.bytes} byte). Restore ditolak.`);
+    }
     if (manifest.database && manifest.database !== opts.database && !opts.allowDatabaseMismatch) {
       throw new Error(
         `Manifest berasal dari database "${manifest.database}", tujuan restore "${opts.database}". `
         + 'Bila memang disengaja (mis. restore ke database baru), tambahkan --allow-database-mismatch.');
     }
   }
-  return { bytes: info.size, sha256: actual, checksumSources: expected.map((e) => e.source), manifest };
+  const sql = await inspectSqlDump(opts.file);
+  if (sql.binary) {
+    throw new Error('File backup tampak biner (mengandung byte NUL), bukan dump SQL teks. Restore ditolak.');
+  }
+  if (!sql.recognized && !opts.allowUnrecognizedSql) {
+    throw new Error(
+      'Awal file tidak tampak seperti dump SQL D1 (tidak ada PRAGMA/CREATE TABLE/INSERT). '
+      + 'Restore ditolak; pakai --allow-unrecognized-sql hanya bila formatnya memang disengaja.');
+  }
+  return {
+    bytes: info.size, sha256: actual,
+    checksumSources: expected.map((e) => e.source), manifest, sql,
+  };
 }
 
 async function confirmInteractively(opts, input, output) {
@@ -218,6 +273,8 @@ export async function runRestore(opts, {
     bytes: verified.bytes,
     sha256: verified.sha256,
     checksum_verified: verified.checksumSources.length > 0,
+    manifest_database: verified.manifest?.database || null,
+    tables_in_head: verified.sql?.tables_in_head || [],
     command: [command.bin, ...command.args].join(' '),
   };
 
@@ -248,17 +305,34 @@ export async function runRestore(opts, {
 
   if (opts.scope === 'remote' && !opts.skipPreBackup) {
     const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, 'Z');
-    const preBackup = path.join(opts.preBackupDir, `${opts.database}-pre-restore-${stamp}.sql`);
+    const uniq = Math.random().toString(36).slice(2, 8);
+    const preBackup = path.join(opts.preBackupDir, `${opts.database}-pre-restore-${stamp}-${uniq}.sql`);
     await mkdir(opts.preBackupDir, { recursive: true });
+    if (existsSync(preBackup)) {
+      throw new Error(`File backup pra-restore sudah ada, tidak ditimpa: ${preBackup}`);
+    }
     const pre = buildPreBackupCommand(opts, preBackup);
     log(`Backup pra-restore database tujuan -> ${preBackup}`);
     const preResult = spawn(pre.bin, pre.args, { stdio: 'inherit', cwd: REPO_ROOT });
     if (preResult.error || preResult.status !== 0) {
       throw new Error('Backup pra-restore gagal; restore dibatalkan demi keamanan.');
     }
+    const preInfo = await stat(preBackup).catch(() => null);
+    if (!preInfo || !preInfo.isFile() || preInfo.size === 0) {
+      throw new Error('Backup pra-restore kosong/tidak ada; restore dibatalkan demi keamanan.');
+    }
     const preSha = await sha256File(preBackup);
     await writeFile(`${preBackup}.sha256`, `${preSha}  ${path.basename(preBackup)}\n`, { mode: 0o600 });
-    await chmod(preBackup, 0o600).catch(() => {});
+    await writeFile(`${preBackup}.manifest.json`, `${JSON.stringify({
+      format_version: 1, tool: 'wrangler d1 export (pre-restore)',
+      database: opts.database, scope: opts.scope,
+      created_at: new Date().toISOString(), file: path.basename(preBackup),
+      bytes: preInfo.size, sha256: preSha,
+    }, null, 2)}\n`, { mode: 0o600 });
+    for (const file of [preBackup, `${preBackup}.sha256`, `${preBackup}.manifest.json`]) {
+      await chmod(file, 0o600).catch(() => {});
+    }
+    plan.pre_backup = preBackup;
     log(`Backup pra-restore selesai (sha256 ${preSha}).`);
   }
 
@@ -266,7 +340,8 @@ export async function runRestore(opts, {
   const result = spawn(command.bin, command.args, { stdio: 'inherit', cwd: REPO_ROOT });
   if (result.error) throw new Error(`Gagal menjalankan wrangler: ${result.error.message}`);
   if (result.status !== 0) {
-    throw new Error(`wrangler d1 execute gagal (exit ${result.status}). `
+    throw new Error(`wrangler d1 execute gagal (exit ${result.status ?? 'null'}`
+      + `${result.signal ? `, sinyal ${result.signal}` : ''}). `
       + 'Database tujuan mungkin terisi sebagian; periksa sebelum mencoba lagi, '
       + 'dan pertimbangkan mengulang dari database kosong baru.');
   }

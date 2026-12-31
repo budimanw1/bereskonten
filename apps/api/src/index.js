@@ -29,6 +29,7 @@ import { hasTokenEncryptionKey } from '../../../packages/shared/src/security.js'
 import { enforceRateLimit, encryptTokenValue, decryptToken, verifyCsrf } from '../../../packages/shared/src/security.js';
 import { handleAccountSecurity } from './account-security.js';
 import { handleQrisListenerWebhook, handleQrisBillingRequest, isQrisBillingPath, qrisListenerConfigured } from './qris-payments.js';
+import { withObservability, observabilityReadiness, errorSummary, pruneErrorLogs, maybeSendErrorAlert } from './observability.js';
 import { handleBillingVoucherRequest, isBillingVoucherPath, createVoucher, listVouchers, deactivateVoucher, expireBillingInvoices } from './billing-vouchers.js';
 import { handleAdmin } from './admin.js';
 import { getProfile, updateProfile, listPostingTimes, replacePostingTimes, addPostingTime, deletePostingTime, updateWorkspaceTimezone, nextQueueSlot, changePassword } from './profile-prefs.js';
@@ -50,7 +51,7 @@ const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'fac
 const MAX_RETRIES = 3;
 const RETRY_DELAYS_MS = [30_000, 120_000, 600_000];
 const ENDPOINTS = [
-  'GET /health', 'GET /health/ready', 'GET /v1/api-keys', 'POST /v1/api-keys', 'DELETE /v1/api-keys/{id}', 'GET /v1/errors', 'GET /v1/media', 'POST /v1/media', 'GET /v1/media/{id}', 'DELETE /v1/media/{id}', 'POST /v1/media/from-url', 'GET /v1/openapi.json', 'GET /v1/me', 'GET /v1/accounts',
+  'GET /health', 'GET /health/ready', 'GET /v1/api-keys', 'POST /v1/api-keys', 'DELETE /v1/api-keys/{id}', 'GET /v1/errors', 'GET /v1/errors/summary', 'GET /v1/media', 'POST /v1/media', 'GET /v1/media/{id}', 'DELETE /v1/media/{id}', 'POST /v1/media/from-url', 'GET /v1/openapi.json', 'GET /v1/me', 'GET /v1/accounts',
   'GET /v1/destinations', 'POST /v1/destinations', 'GET /v1/destinations/{id}', 'DELETE /v1/destinations/{id}', 'POST /v1/destinations/{id}/test',
   'GET /v1/posts', 'POST /v1/posts', 'GET /v1/posts/{id}', 'PATCH /v1/posts/{id}', 'DELETE /v1/posts/{id}',
   'POST /v1/posts/{id}/schedule', 'POST /v1/posts/{id}/publish-now', 'POST /v1/posts/{id}/cancel',
@@ -1848,7 +1849,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           const digest = presented ? await sha256(presented) : '';
           const found = presented ? await env.DB.prepare('SELECT * FROM api_keys WHERE key_hash = ?').bind(digest).first() : null;
           if (!found) return fail(401, 'unauthorized', 'Header Authorization: Bearer <api_key> wajib dan harus benar');
-          const requiredScope = path === '/v1/errors' || (path === '/v1/billing/vouchers' || path.startsWith('/v1/billing/vouchers/')) && path !== '/v1/billing/vouchers/validate' ? 'admin' : (method === 'GET' || method === 'HEAD' ? 'read' : 'write');
+          const requiredScope = path === '/v1/errors' || path === '/v1/errors/summary' || (path === '/v1/billing/vouchers' || path.startsWith('/v1/billing/vouchers/')) && path !== '/v1/billing/vouchers/validate' ? 'admin' : (method === 'GET' || method === 'HEAD' ? 'read' : 'write');
           const authz = checkApiKeyRecord(found, requiredScope);
           if (!authz.ok) return fail(authz.status || 403, authz.code || 'api_key_forbidden', authz.message || 'API key tidak diizinkan');
           apiUserId = found.user_id || null;
@@ -1944,6 +1945,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       if (path === '/v1/api-keys' && method === 'POST') { try { await ensureBackendHardeningSchema(env); const scopes=validateScopes(body.scopes||['read','write']); if(body.expires_at&&Number.isNaN(Date.parse(body.expires_at))) return fail(400,'invalid_expires_at','expires_at harus tanggal ISO'); const key='bk_'+[...crypto.getRandomValues(new Uint8Array(24))].map(b=>b.toString(16).padStart(2,'0')).join(''); const id=crypto.randomUUID(); await env.DB.prepare('INSERT INTO api_keys (id,name,key_hash,user_id,scopes,expires_at,created_at) VALUES (?,?,?,?,?,?,?)').bind(id,String(body.name||'API key').slice(0,80),await sha256(key),apiUserId,serializeScopes(scopes),body.expires_at||null,now()).run(); return json({data:{id,name:body.name||'API key',scopes,expires_at:body.expires_at||null,api_key:key}},201); } catch(err){return fail(err.status||400,err.code||'api_key_create_failed',err.message);} }
       const apiKeyMatch=path.match(/^\/v1\/api-keys\/([^/]+)$/); if(apiKeyMatch&&method==='DELETE'){const ok=await revokeApiKey(env,apiUserId,decodeURIComponent(apiKeyMatch[1]));return ok?json({ok:true,revoked:true}):fail(404,'not_found','API key tidak ditemukan');}
       if (path === '/v1/errors' && method === 'GET') return json({data:await listErrorLogs(env,{userId:apiUserId,limit:Number(url.searchParams.get('limit'))||50})});
+      if (path === '/v1/errors/summary' && method === 'GET') return json({data:await errorSummary(env,{sinceHours:Number(url.searchParams.get('since_hours'))||24,topLimit:Number(url.searchParams.get('top_limit'))||10})});
       if (path === '/v1/accounts/sync-youtube' && method === 'POST') {
         try { return json({ data: await syncYoutubeDestination(env, { ownerUserId: apiUserId }) }); }
         catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message); }
@@ -2655,10 +2657,10 @@ async function handleRequest(request, env) {
 export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(runDueDeliveries(env));
-    if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() === 0) ctx.waitUntil(pruneExpiredIdempotency(env).catch(() => null)); ctx.waitUntil(expireBillingInvoices(env).catch(() => null));
+    if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() === 0) ctx.waitUntil(pruneExpiredIdempotency(env).catch(() => null)); ctx.waitUntil(expireBillingInvoices(env).catch(() => null)); ctx.waitUntil(pruneErrorLogs(env).catch(() => null));
     if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() % 5 === 0) {
-      ctx.waitUntil(pollAutomations(env).catch(() => null));
+      ctx.waitUntil(pollAutomations(env).catch(() => null)); ctx.waitUntil(maybeSendErrorAlert(env).catch(() => null));
     }
   },
-  fetch: handleRequest,
+  fetch: withObservability(handleRequest, { recordMode: '5xx' }),
 };

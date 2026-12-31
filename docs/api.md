@@ -121,3 +121,34 @@ curl "localhost:3210/v1/shopee/products/<id>/stats?days=30" -H "Authorization: B
 - Pro Trial hanya sekali per email ternormalisasi/akun Google. Email sekali
   pakai tidak menerima trial dan satu IP dibatasi tiga trial per 30 hari;
   akun tetap dapat dibuat sebagai Gratis. Klaim disimpan sebagai hash.
+
+## Billing voucher dan invoice QRIS
+
+Invoice paket memakai tabel QRIS yang sama, nominal unik, dan aktivasi
+otomatis setelah listener mengonfirmasi pembayaran tepat nominal. Voucher
+persen atau nominal tetap dapat dibatasi paket, kuota, dan masa berlaku;
+kuota dipesan saat invoice dibuat, dibebaskan saat invoice dibatalkan atau
+kedaluwarsa, dan menjadi terpakai setelah pembayaran. Base akhir minimum
+Rp1.000 agar tetap ada pembayaran QRIS nyata. Referral belum dikerjakan.
+
+```bash
+curl -X POST localhost:3210/v1/billing/vouchers/validate -H "Authorization: Bearer $KEY" -d '{"code":"HEMAT10","plan":"pro","months":1}'
+curl -X POST localhost:3210/v1/billing/invoices -H "Authorization: Bearer $KEY" -d '{"plan":"pro","months":1,"voucher_code":"HEMAT10"}'
+curl "localhost:3210/v1/billing/invoices?status=pending" -H "Authorization: Bearer $KEY"
+curl -X POST localhost:3210/v1/billing/invoices/<id>/cancel -H "Authorization: Bearer $KEY" -d '{}'
+```
+
+Pembuatan, daftar, dan penonaktifan voucher hanya untuk API key scope
+`admin`: `POST|GET /v1/billing/vouchers` dan
+`DELETE /v1/billing/vouchers/{code}`. MCP menyediakan
+`validate_voucher`, `create_billing_invoice`, `list_billing_invoices`,
+`get_billing_invoice`, dan `cancel_billing_invoice`; total 124 tools.
+
+## Monitoring error
+
+Setiap respons membawa `x-request-id`. Log terstruktur meredaksi secret,
+token, email, dan query string. Error 5xx dicatat tersanitasi ke D1,
+diringkas lewat `GET /v1/errors/summary` scope admin, dibersihkan sesuai
+retensi, dan dievaluasi berkala untuk alert ambang. Webhook alert opsional
+memakai secret `ERROR_ALERT_WEBHOOK_URL`; tanpa webhook, alert tetap masuk
+Workers Logs. Readiness hanya menampilkan boolean dan konfigurasi aman.
