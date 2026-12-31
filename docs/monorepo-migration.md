@@ -1,20 +1,28 @@
 # Migrasi monorepo BeresKonten
 
-Status: tahap 1 selesai, cutover deploy belum dilakukan.
+Status: tahap 2 selesai (modul daun fisik), cutover deploy belum dilakukan.
 
 ```text
 bereskonten/
 ├─ apps/
-│  ├─ web/       # shim ke pages/_worker.js (Pages live)
-│  └─ api/       # shim ke worker/src/index.js (Worker live)
+│  ├─ web/src/    # public-views, legal-pages, meta-callback (fisik)
+│  │              # index.js shim ke pages/_worker.js (Pages live)
+│  └─ api/src/    # pinterest-affiliate (fisik)
+│                 # index.js shim ke worker/src/index.js (Worker live)
 ├─ packages/
-│  ├─ ui/        # shim ui-system + shell
-│  └─ shared/    # shim security + backend-hardening
+│  ├─ ui/src/     # ui-system, dashboard-icons/type, a11y/auth-css,
+│  │              # dashboard/account styles (fisik)
+│  └─ shared/src/ # security, backend-hardening (fisik)
 ├─ pages/        # entry/aset Pages live, belum dipindah
-├─ worker/       # entry/modul Worker live, belum dipindah
+├─ worker/       # entry/modul Worker live; modul tahap 2 tinggal shim
 ├─ docs/ test/ brand/ scripts/
 └─ package.json  # workspaces apps/* + packages/*
 ```
+
+Modul tahap 2 dipindah fisik ke apps/packages; path lama di `worker/src`
+menjadi re-export shim satu baris agar import lama, entry Worker, dan deploy
+Cloudflare tidak berubah. Tes `test/monorepo-structure.test.js` menjaga
+pasangan fisik/shim itu.
 
 ## Peta kepemilikan
 
@@ -35,7 +43,11 @@ bereskonten/
 
 ## Tahap berikut
 
-- Ekstrak `packages/ui` fisik dari ui-system/shell oleh pemilik UI.
-- Ekstrak `packages/shared` fisik dari security/backend-hardening.
-- Pisahkan modul API per domain di `apps/api/src` dengan shim lama.
-- Terakhir ganti konfigurasi Cloudflare ke entry apps dan verifikasi live.
+- Ekstrak `packages/ui` shell/komponen dashboard oleh pemilik UI (ChatGPT);
+  tahap 2 baru token/style/ikon, shell masih di `worker/src`.
+- Pisahkan modul API per domain lain di `apps/api/src` (accounts, calendar,
+  ideas, links, automations, platform) dengan shim lama, satu domain per PR.
+- Pindahkan view web lain (dashboard-home/pages, account-views) ke
+  `apps/web/src` setelah shell UI pindah.
+- Terakhir ganti konfigurasi Cloudflare ke entry apps (wrangler main dan
+  Pages output) dan verifikasi live; hapus shim setelah satu deploy stabil.
