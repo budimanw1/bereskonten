@@ -2,6 +2,33 @@
 
 ## 1 Januari 2027
 
+- UX lanjutan (PR #38): tema publik dan admin, pemulihan formulir,
+  callback, dan harga landing. Beranda mengganti simulasi harga dengan
+  paket Gratis, Starter, Basic, Pro, dan Agency serta total
+  1/3/6/12 bulan mengikuti acuan billing dan batas akun backend;
+  periode hanya perbandingan dan checkout tetap di Langganan. Panel
+  sambung lewat tautan (`/connect`) dan hasil callback platform
+  memakai komponen brand bersama, konteks workspace, dan status sesuai
+  respons asli tanpa menyimpulkan akun terhubung hanya dari tautan
+  terpakai. Admin, docs, syarat, privasi, masuk, daftar, landing, dan
+  panel sambung mengikuti tema sistem atau pilihan tampilan terakhir;
+  admin mempertahankan formulir di memori saat aksi gagal dengan
+  konfirmasi sebelum membuang perubahan. Pengaturan, Langganan, dan
+  Buat Post menawarkan pemulihan pilihan terstruktur di tab selama
+  30 menit, terpisah per pengguna/formulir/workspace, tanpa menyimpan
+  isian bebas, URL, email, voucher, kata sandi, API key, token, atau
+  data pembayaran; editor ide, otomasi, dan tautan tetap terpasang
+  saat POST gagal dan POST tidak diulang otomatis. Hanya frontend,
+  tanpa dependensi baru atau perubahan backend. Batas jujur: halaman
+  undangan, demo lama, docs lama, dan sebagian callback TikTok masih
+  dirender inline oleh backend; halaman welcome/check-email/
+  verify-email/forgot/reset baru berbagi CSS tanpa perilaku tema
+  eksplisit setara login; pemulihan teks bebas setelah navigasi penuh
+  belum tersedia; katalog harga landing statis harus diselaraskan lagi
+  bila tarif berubah; kontras, zoom, keyboard, pembaca layar, dan
+  perilaku penyimpanan masih perlu verifikasi browser nyata dan belum
+  ada klaim kepatuhan WCAG penuh.
+
 - Sisa audit backend internal diperbaiki. Delivery cron kini diklaim
   atomik dengan token + lease 30 menit dan semua transisi akhir
   bersyarat token klaim, jadi cron/publish-now/retry bersamaan tidak
