@@ -22,7 +22,7 @@ import { calendarPosts, importPostsCsv, ensurePostSchema } from './calendar.js';
 import { listLinks, createLink, updateLink, deleteLink, linkStats, handleShortLink } from './links.js';
 import { listAutomations, createAutomation, updateAutomation, deleteAutomation, processComment, recordInboxEvent, verifyMetaSignature, listAutomationRuns, testAutomation, ensureAutomationSchema } from './automations.js';
 import { listAccounts, disconnectAccount, assertAccountLimit, ensureAccountSchema, canAccessDestination, legacyOwnerId, planForUser } from './accounts.js';
-import { ensureBackendHardeningSchema, checkApiKeyRecord, touchApiKeyLastUsed, validateScopes, serializeScopes, effectiveScopes, revokeApiKey, recordError, listErrorLogs, claimIdempotency, completeIdempotency, releaseIdempotency, pruneExpiredIdempotency, effectivePlan, assertQuota } from './backend-hardening.js';
+import { ensureBackendHardeningSchema, checkApiKeyRecord, touchApiKeyLastUsed, validateScopes, serializeScopes, effectiveScopes, revokeApiKey, recordError, listErrorLogs, claimIdempotency, completeIdempotency, releaseIdempotency, pruneExpiredIdempotency, effectivePlan, assertQuota, quotaBackoff } from './backend-hardening.js';
 import { listMedia, getMedia, deleteMedia, registerMediaFromUrl, uploadMedia, serveMedia, mediaStorageStatus } from './media-storage.js';
 import { emailProviderStatus } from './email-provider.js';
 import { hasTokenEncryptionKey } from './security.js';
@@ -215,9 +215,12 @@ async function telegramCall(env, method, payload) {
   return body.result;
 }
 
-function platformError(message, status) {
+function platformError(message, status, headers, errorCode) {
   const err = new Error(message);
-  err.code = status === 401 || status === 403 ? 'needs_reauth' : 'failed';
+  const backoff = quotaBackoff({ status, headers, errorCode });
+  err.code = backoff.retryable ? 'rate_limited' : (status === 401 || status === 403 ? 'needs_reauth' : 'failed');
+  err.retryAfter = backoff.retryable ? Math.ceil(backoff.delay_ms / 1000) : null;
+  err.quotaUsagePercent = backoff.usage_percent;
   return err;
 }
 async function graphCall(url, token, payload) {
@@ -234,7 +237,7 @@ async function graphCall(url, token, payload) {
     throw err;
   }
   const body = await res.json().catch(() => ({}));
-  if (!res.ok || (body.error && body.error.code && body.error.code !== 'ok')) throw platformError(`${body.error?.code || ''} ${body.error?.message || `HTTP ${res.status}`}`.trim(), res.status);
+  if (!res.ok || (body.error && body.error.code && body.error.code !== 'ok')) throw platformError(`${body.error?.code || ''} ${body.error?.message || `HTTP ${res.status}`}`.trim(), res.status, res.headers, body.error?.code);
   return body;
 }
 async function graphGet(url, token) {
@@ -242,7 +245,7 @@ async function graphGet(url, token) {
   try { res = await fetch(url, { headers: { authorization: `Bearer ${token}` } }); }
   catch (e) { const err = new Error(`Platform tidak terjangkau: ${e.message}`); err.code = 'unknown'; throw err; }
   const body = await res.json().catch(() => ({}));
-  if (!res.ok || body.error) throw platformError(`${body.error?.code || ''} ${body.error?.message || `HTTP ${res.status}`}`.trim(), res.status);
+  if (!res.ok || body.error) throw platformError(`${body.error?.code || ''} ${body.error?.message || `HTTP ${res.status}`}`.trim(), res.status, res.headers, body.error?.code);
   return body;
 }
 async function metaConnectionToken(env, connectionId) {
