@@ -33,8 +33,7 @@
 // daripada meninggalkan objek yatim.
 import { trustedHost } from './http-security.js';
 import { ensureAuthTables, currentUser } from './google-auth.js';
-import { A11Y_CSS } from '../../../packages/ui/src/a11y-css.js';
-import { AUTH_CSS } from '../../../packages/ui/src/auth-css.js';
+import { authDocument } from '../../../packages/ui/src/auth-card.js';
 import { sendResetEmail as sendResetTemplate, emailProviderStatus } from './email-provider.js';
 
 const RESET_MINUTES = 60; // kedaluwarsa token reset: 1 jam
@@ -103,14 +102,7 @@ async function readInput(request) {
 }
 
 function authCard({ title, sub, inner }) {
-  return `<!doctype html><html lang="id"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)} | BeresKonten</title><link rel="icon" href="/favicon.ico">
-<style>${A11Y_CSS}\n${AUTH_CSS}</style></head>
-<body><main class="card"><p class="logo">Beres<span>Konten</span></p><p class="tagline">Konten tayang, urusan beres.</p>
-<h1>${esc(title)}</h1><p class="sub">${esc(sub)}</p>${inner}
-<p class="legal">Dengan melanjutkan, kamu menyetujui <a href="/terms">Syarat Layanan</a> dan <a href="/privacy">Kebijakan Privasi</a> BeresKonten.</p>
-</main></body></html>`;
+  return authDocument({title, sub, inner});
 }
 
 export function forgotPasswordPage({ message = '', email = '' } = {}) {
@@ -143,18 +135,23 @@ export function resetPasswordPage() {
     const token = new URLSearchParams(location.hash.slice(1)).get('token')
       || new URLSearchParams(location.search).get('token') || '';
     history.replaceState(null, '', '/reset-password');
-    if (!token) { msg.hidden = false; msg.textContent = 'Link reset tidak memuat token. Minta link baru dari halaman lupa kata sandi.'; }
+    if (!token) { document.getElementById('reset-form').hidden = true; msg.hidden = false; msg.textContent = 'Tautan reset tidak memuat token. Minta link baru dari halaman lupa kata sandi.'; }
     document.getElementById('reset-form').addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (!token) return;
+      const save = e.currentTarget.querySelector('button[type=submit]');
+      if (!token || save.disabled) return;
+      msg.hidden = false;
+      if (!navigator.onLine) { msg.textContent = 'Kamu offline. Sambungkan internet dan coba lagi.'; return; }
+      save.disabled = true;
+      msg.textContent = 'Menyimpan kata sandi…';
       const password = document.getElementById('f-password').value;
       try {
         const res = await fetch('/reset-password', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token, password }) });
         const data = await res.json().catch(() => ({}));
         msg.hidden = false;
         if (res.ok && data.ok) { msg.textContent = 'Kata sandi diganti dan semua sesi lama dicabut. Mengantar kamu ke halaman masuk…'; location.href = '/login'; }
-        else msg.textContent = data.message || 'Link reset tidak berlaku atau sudah kedaluwarsa. Minta link baru.';
-      } catch { msg.hidden = false; msg.textContent = 'Gagal menyimpan kata sandi baru. Coba lagi, ya.'; }
+        else { save.disabled = false; msg.textContent = data.message || 'Tautan tidak berlaku atau kedaluwarsa. Minta tautan baru.'; }
+      } catch { save.disabled = false; msg.hidden = false; msg.textContent = 'Gagal menyimpan kata sandi baru. Coba lagi, ya.'; }
     });
     </script>`,
   });

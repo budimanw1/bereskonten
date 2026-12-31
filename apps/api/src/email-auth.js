@@ -6,8 +6,8 @@
 // menyatakan pengiriman belum aktif (token tetap dibuat dan tersimpan hash-nya).
 import { trustedHost } from './http-security.js';
 import { ensureAuthTables, createSession, loginPage, currentUser } from './google-auth.js';
-import { A11Y_CSS } from '../../../packages/ui/src/a11y-css.js';
-import { AUTH_CSS, AUTH_BRAND_HTML, GOOGLE_G } from '../../../packages/ui/src/auth-css.js';
+import { authDocument } from '../../../packages/ui/src/auth-card.js';
+import { GOOGLE_G } from '../../../packages/ui/src/auth-css.js';
 import { sendVerifyEmail, emailProviderStatus } from './email-provider.js';
 import { claimTrial, requestIp } from './trial-guard.js';
 
@@ -74,14 +74,7 @@ async function sendVerificationEmail(env, request, url, email, name, token) {
 }
 
 function authCard({ title, sub, inner, split = false }) {
-  return `<!doctype html><html lang="id"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)} | BeresKonten</title><link rel="icon" href="/favicon.ico">
-<style>${A11Y_CSS}\n${AUTH_CSS}</style></head>
-<body>${split ? `<div class="auth-split">${AUTH_BRAND_HTML}` : ''}<main class="card">${split ? '' : '<p class="logo">Beres<span>Konten</span></p><p class="tagline">Konten tayang, urusan beres.</p>'}
-<h1>${esc(title)}</h1><p class="sub">${esc(sub)}</p>${inner}
-<p class="legal">Dengan melanjutkan, kamu menyetujui <a href="/terms">Syarat Layanan</a> dan <a href="/privacy">Kebijakan Privasi</a> BeresKonten.</p>
-</main>${split ? '</div>' : ''}</body></html>`;
+  return authDocument({title, sub, inner, split});
 }
 
 export function registerPage({ message = '', name = '', email = '' } = {}) {
@@ -326,7 +319,7 @@ export async function handleOnboarding(request, env, url, path) {
         <h2 tabindex="-1">Langkah 2 dari 3 · Hubungkan akun pertamamu</h2>
         <a class="google" href="/auth/meta/start">Hubungkan Instagram / Fanspage</a>
         <a class="google" href="/auth/threads/start">Hubungkan Threads</a>
-        <p class="trial">Kamu juga bisa menambahkan akun lain dari menu Koneksi akun di dasbor.</p>
+        <p class="trial">Kamu bisa melewati langkah ini. Untuk menambah akun nanti, buka Pengaturan → Akun sosial.</p>
         <button class="btn" type="button" data-next>Lanjut tanpa menghubungkan akun</button>
         <button class="step-back" type="button" data-back>Kembali</button>
       </section>
@@ -336,11 +329,15 @@ export async function handleOnboarding(request, env, url, path) {
         ${[['post','Tulis post pertamaku'],['kalender','Susun kalender konten'],['ai','Ngobrol dengan AI (Claude/ChatGPT) lewat MCP']].map(([v,t],i)=>`
         <label><input type="radio" name="start" value="${v}" ${i===0?'checked':''}><b>${t}</b></label>`).join('')}
         <button class="btn" type="submit">Mulai</button>
-        <button class="btn ghost" type="submit" name="start" value="dashboard">Lewati, ke dashboard</button>
+        <button class="btn ghost" type="submit" name="start" value="dashboard">Lewati, ke dasbor</button>
         <button class="step-back" type="button" data-back>Kembali</button>
       </section>
     </form>
     <script>
+    const wizard = document.getElementById('wiz');
+    wizard.addEventListener('submit', e => {
+      if (!e.defaultPrevented && e.submitter?.value === 'dashboard') wizard.addEventListener('formdata', event => event.formData.set('start','dashboard'), {once:true});
+    });
     document.querySelectorAll('#wiz [data-next], #wiz [data-back]').forEach((b) => b.addEventListener('click', () => {
       const cur = b.closest('[data-step]'); const next = b.hasAttribute('data-back') ? cur.previousElementSibling : cur.nextElementSibling;
       if (next) { cur.hidden = true; next.hidden = false; next.querySelector('h2').focus(); }
