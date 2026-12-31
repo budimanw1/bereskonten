@@ -21,12 +21,12 @@ import { listIdeas, createIdea, updateIdea, deleteIdea, moveIdea, listIdeaColumn
 import { calendarPosts, importPostsCsv, ensurePostSchema } from './calendar.js';
 import { listLinks, createLink, updateLink, deleteLink, linkStats, handleShortLink } from './links.js';
 import { listAutomations, createAutomation, updateAutomation, deleteAutomation, processComment, recordInboxEvent, verifyMetaSignature, listAutomationRuns, testAutomation, ensureAutomationSchema, automationAccountDisabled } from './automations.js';
-import { listAccounts, disconnectAccount, assertAccountLimit, ensureAccountSchema, canAccessDestination, legacyOwnerId, planForUser } from './accounts.js';
-import { ensureBackendHardeningSchema, checkApiKeyRecord, touchApiKeyLastUsed, validateScopes, serializeScopes, effectiveScopes, revokeApiKey, recordError, listErrorLogs, claimIdempotency, completeIdempotency, releaseIdempotency, pruneExpiredIdempotency, effectivePlan, assertQuota, quotaBackoff } from '../../../packages/shared/src/backend-hardening.js';
+import { listAccounts, disconnectAccount, assertAccountLimit, withAccountQuotaLock, ensureAccountSchema, canAccessDestination, legacyOwnerId, planForUser } from './accounts.js';
+import { ensureBackendHardeningSchema, checkApiKeyRecord, touchApiKeyLastUsed, validateScopes, serializeScopes, effectiveScopes, revokeApiKey, recordError, listErrorLogs, claimIdempotency, completeIdempotency, releaseIdempotency, pruneExpiredIdempotency, effectivePlan, assertQuota, reservePostQuota, releasePostQuota, quotaBackoff } from '../../../packages/shared/src/backend-hardening.js';
 import { listMedia, getMedia, deleteMedia, registerMediaFromUrl, uploadMedia, serveMedia, mediaStorageStatus } from './media-storage.js';
 import { emailProviderStatus } from './email-provider.js';
 import { hasTokenEncryptionKey } from '../../../packages/shared/src/security.js';
-import { enforceRateLimit, encryptTokenValue, decryptToken, verifyCsrf } from '../../../packages/shared/src/security.js';
+import { enforceRateLimit, encryptTokenValue, decryptToken, isEncryptedToken, verifyCsrf } from '../../../packages/shared/src/security.js';
 import { handleAccountSecurity } from './account-security.js';
 import { handleQrisListenerWebhook, handleQrisBillingRequest, isQrisBillingPath, qrisListenerConfigured } from './qris-payments.js';
 import { withObservability, observabilityReadiness, errorSummary, pruneErrorLogs, maybeSendErrorAlert, normalizeRoute, redactString } from './observability.js';
@@ -43,7 +43,7 @@ import {
   deleteShopeeCredentials, shopeeProductOffers, shopeeGenerateShortLink,
   importShopeeOffer, shopeeConversionReport,
 } from './shopee-affiliate.js';
-import { corsPreflight, withSecurityHeaders, trustedHost, trustedOrigin } from './http-security.js';
+import { corsPreflight, withSecurityHeaders, trustedHost, trustedOrigin, enforceRequestBodyLimit, fetchPublicHttps, validatePublicHttpsUrl } from './http-security.js';
 import { permissionForRoute, RESOURCE_TABLES } from './route-permissions.js';
 import { canWorkspaceRole } from '../../../packages/shared/src/backend-hardening.js';
 import { CONNECT_PLATFORMS, createConnectLink, listConnectLinks, revokeConnectLink, resolveConnectToken, startConnectAttempt, connectContext, completeConnectAttempt, failConnectAttempt, connectPage, CONNECT_COOKIE_CLEAR, ensureConnectLinkSchema } from './connect-links.js';
@@ -324,6 +324,9 @@ async function metaConnectionToken(env, connectionId, ownerUserId = null, destin
 // Simpan destination dengan pemilik/workspace/koneksi asalnya. Destination
 // milik user lain tidak pernah ditimpa: dibuat baris sendiri per workspace.
 async function upsertDestination(env, item, opts = {}) {
+  return withAccountQuotaLock(env, opts.ownerUserId || null, () => upsertDestinationLocked(env, item, opts));
+}
+async function upsertDestinationLocked(env, item, opts = {}) {
   await ensureConnectLinkSchema(env).catch(() => {});
   let existing = null;
   if (opts.workspaceId) {
@@ -458,7 +461,7 @@ async function syncYoutubeDestination(env, opts = {}) {
 async function youtubeUpload(env, post, text, destination) {
   if (!post.media_url) throw platformError('YouTube butuh media_url video publik', 400);
   const token = await youtubeToken(env, destination?.connection_id, destination?.user_id || null);
-  const media = await fetch(post.media_url);
+  const media = await fetchPublicHttps(post.media_url, { timeoutMs: 60000 });
   if (!media.ok) throw platformError('Video media_url tidak bisa diambil: HTTP ' + media.status, 400);
   const declaredLen = Number(media.headers.get('content-length')) || 0;
   if (declaredLen > 512 * 1024 * 1024) throw platformError('Video terlalu besar untuk upload lewat Worker (maks 512 MB)', 400);
@@ -579,6 +582,8 @@ function requireToken(env, names, label) {
 
 // Fokus utama: TikTok + Meta (Instagram, Threads, Fanspage).
 async function sendToPlatform(env, destination, post, text) {
+  if (post.media_url) validatePublicHttpsUrl(post.media_url, 'media_url');
+  if (post.link_url) validatePublicHttpsUrl(post.link_url, 'link_url');
   const externalId = destination.chat_id;
   if (destination.platform === 'facebook') {
     if (!externalId) throw platformError('chat_id Fanspage (Page ID) wajib diisi', 400);
@@ -666,28 +671,55 @@ async function refreshPostStatus(env, postId) {
   if (status) await env.DB.prepare('UPDATE posts SET status = ?, updated_at = ? WHERE id = ?').bind(status, now(), postId).run();
 }
 
-async function attemptDelivery(env, delivery) {
+export async function attemptDelivery(env, delivery) {
   const post = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(delivery.post_id).first();
   const destination = await env.DB.prepare('SELECT * FROM destinations WHERE id = ?').bind(delivery.destination_id).first();
-  if (!post || !destination) return;
   // Akun nonaktif: post terjadwal ditahan (status delivery tidak diubah),
   // bukan diterbitkan dan bukan digagalkan. Aktif lagi = cron meneruskan.
-  if (await postOwnerDisabled(env, post).catch(() => false)) return;
+  if (post && await postOwnerDisabled(env, post).catch(() => false)) return false;
+  // Klaim atomik: hanya satu proses (cron/publish-now/retry bersamaan)
+  // yang menang. Lease 30 menit; delivery 'sending' yang lease-nya lewat
+  // (proses mati) boleh diklaim ulang. Semua transisi akhir wajib token
+  // klaim yang sama, jadi worker basi tidak menimpa status yang lebih baru.
+  const claimToken = crypto.randomUUID();
+  const ts = now();
+  const claim = await env.DB.prepare(
+    `UPDATE deliveries SET status = 'sending', claim_token = ?,
+       claim_expires_at = ?, updated_at = ?
+      WHERE id = ? AND ((status = 'scheduled' AND scheduled_at <= ?)
+        OR (status = 'retry_wait' AND next_attempt_at <= ?)
+        OR (status = 'sending' AND claim_expires_at IS NOT NULL AND claim_expires_at <= ?))`
+  ).bind(claimToken, new Date(Date.now() + 30 * 60 * 1000).toISOString(), ts,
+    delivery.id, ts, ts, ts).run();
+  if ((claim?.meta?.changes ?? 0) !== 1) return false;
   const update = (fields) => {
     const keys = Object.keys(fields);
-    return env.DB.prepare(`UPDATE deliveries SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`)
-      .bind(...keys.map((k) => fields[k]), now(), delivery.id).run();
+    return env.DB.prepare(
+      `UPDATE deliveries SET ${keys.map((k) => `${k} = ?`).join(', ')},
+         claim_token = NULL, claim_expires_at = NULL, updated_at = ?
+        WHERE id = ? AND status = 'sending' AND claim_token = ?`)
+      .bind(...keys.map((k) => fields[k]), now(), delivery.id, claimToken).run();
   };
+  if (!post || !destination) {
+    await update({ status: 'failed', error: 'Post atau destination sudah tidak ada' });
+    if (post) await refreshPostStatus(env, post.id);
+    return true;
+  }
   if (post.expires_at && Date.now() > Date.parse(post.expires_at)) {
     await update({ status: 'expired', error: 'Promo sudah kedaluwarsa sebelum tayang' });
-    return refreshPostStatus(env, post.id);
+    await refreshPostStatus(env, post.id);
+    return true;
   }
   if (!AUTOMATIC_PLATFORMS.includes(destination.platform)) {
     await update({ status: 'action_required', error: null });
-    return refreshPostStatus(env, post.id);
+    await refreshPostStatus(env, post.id);
+    return true;
   }
-  const attempts = delivery.attempts + 1;
-  await update({ status: 'sending', attempts });
+  const attempts = (delivery.attempts || 0) + 1;
+  await env.DB.prepare(
+    `UPDATE deliveries SET attempts = attempts + 1, updated_at = ?
+      WHERE id = ? AND status = 'sending' AND claim_token = ?`
+  ).bind(now(), delivery.id, claimToken).run();
   try {
     const variants = JSON.parse(post.caption_variants || '{}');
     const text = variants[destination.id] || post.text;
@@ -701,46 +733,98 @@ async function attemptDelivery(env, delivery) {
       await update({ status: 'retry_wait', error: err.message, next_attempt_at: new Date(Date.now() + delay).toISOString() });
     } else await update({ status: 'failed', error: err.message });
   }
-  return refreshPostStatus(env, post.id);
+  await refreshPostStatus(env, post.id);
+  return true;
 }
 
-async function runDueDeliveries(env) {
+// Migrasi plaintext lama -> enc:v1: untuk token koneksi + secret Shopee.
+// Hanya jalan bila kunci ada; update bersyarat nilai lama agar tidak
+// menimpa token yang baru saja di-refresh proses lain.
+export async function migratePlaintextTokens(env) {
+  if (!hasTokenEncryptionKey(env)) return 0;
+  let migrated = 0;
+  const { results } = await env.DB.prepare(
+    `SELECT id, access_token, refresh_token FROM connections
+      WHERE (access_token IS NOT NULL AND access_token != '' AND access_token NOT LIKE 'enc:v1:%')
+         OR (refresh_token IS NOT NULL AND refresh_token != '' AND refresh_token NOT LIKE 'enc:v1:%')
+      LIMIT 100`
+  ).all().catch(() => ({ results: [] }));
+  for (const row of results || []) {
+    const sets = [];
+    const binds = [];
+    for (const col of ['access_token', 'refresh_token']) {
+      if (row[col] && !isEncryptedToken(row[col])) {
+        sets.push(`${col} = ?`);
+        binds.push(await encryptTokenValue(env, row[col]));
+      }
+    }
+    if (!sets.length) continue;
+    const res = await env.DB.prepare(
+      `UPDATE connections SET ${sets.join(', ')} WHERE id = ?
+         AND COALESCE(access_token, '') = ? AND COALESCE(refresh_token, '') = ?`
+    ).bind(...binds, row.id, row.access_token || '', row.refresh_token || '').run().catch(() => null);
+    if ((res?.meta?.changes ?? 0) === 1) migrated++;
+  }
+  const shopee = await env.DB.prepare(
+    `SELECT user_id, secret_encrypted FROM shopee_affiliate_credentials
+      WHERE secret_encrypted IS NOT NULL AND secret_encrypted != ''
+        AND secret_encrypted NOT LIKE 'enc:v1:%' LIMIT 100`
+  ).all().catch(() => ({ results: [] }));
+  for (const row of shopee.results || []) {
+    const res = await env.DB.prepare(
+      'UPDATE shopee_affiliate_credentials SET secret_encrypted = ? WHERE user_id = ? AND secret_encrypted = ?'
+    ).bind(await encryptTokenValue(env, row.secret_encrypted), row.user_id, row.secret_encrypted)
+      .run().catch(() => null);
+    if ((res?.meta?.changes ?? 0) === 1) migrated++;
+  }
+  return migrated;
+}
+
+export async function runDueDeliveries(env) {
   const ts = now();
   await ensureAdminSchema(env).catch(() => {});
   await ensurePostSchema(env).catch(() => {});
   // Delivery milik akun nonaktif dilewati cron (ditahan), termasuk post
-  // lama tanpa user_id yang pemilik workspace-nya nonaktif.
+  // lama tanpa user_id yang pemilik workspace-nya nonaktif. 'sending'
+  // dengan lease kedaluwarsa ikut diambil untuk pemulihan proses mati.
   const { results } = await env.DB.prepare(
     `SELECT d.* FROM deliveries d
      JOIN posts p ON p.id = d.post_id
      LEFT JOIN users u ON u.id = COALESCE(NULLIF(p.user_id, ''),
        (SELECT w.user_id FROM workspaces w WHERE w.id = p.workspace_id))
      WHERE ((d.status = 'scheduled' AND d.scheduled_at <= ?)
-        OR (d.status = 'retry_wait' AND d.next_attempt_at <= ?))
+        OR (d.status = 'retry_wait' AND d.next_attempt_at <= ?)
+        OR (d.status = 'sending' AND d.claim_expires_at IS NOT NULL AND d.claim_expires_at <= ?))
        AND COALESCE(u.status, 'active') != 'disabled'
      LIMIT 50`,
-  ).bind(ts, ts).all();
-  for (const delivery of results) await attemptDelivery(env, delivery);
-  return results.length;
+  ).bind(ts, ts, ts).all();
+  let attempted = 0;
+  for (const delivery of results) if (await attemptDelivery(env, delivery)) attempted++;
+  return attempted;
 }
 
-async function schedulePost(env, post, scheduledAt) {
+export async function schedulePost(env, post, scheduledAt) {
+  await ensurePostSchema(env).catch(() => {});
   for (const destinationId of JSON.parse(post.destination_ids)) {
-    const existing = await env.DB.prepare(
-      "SELECT id, status FROM deliveries WHERE post_id = ? AND destination_id = ? AND status != 'cancelled'",
-    ).bind(post.id, destinationId).first();
-    if (existing) {
-      // Publish-now/jadwal ulang harus menghidupkan delivery yang macet
-      // (action_required lama, gagal, needs_reauth), bukan melewatkannya.
-      if (['action_required', 'failed', 'needs_reauth', 'scheduled', 'retry_wait'].includes(existing.status)) {
-        await env.DB.prepare("UPDATE deliveries SET status = 'scheduled', scheduled_at = ?, attempts = 0, error = NULL, next_attempt_at = NULL, updated_at = ? WHERE id = ?")
-          .bind(scheduledAt, now(), existing.id).run();
-      }
-      continue;
-    }
+    // Hidupkan delivery macet secara bersyarat status (tidak menyentuh
+    // yang sedang 'sending'/'published'/'unknown'), atau sisipkan baru
+    // hanya bila belum ada delivery aktif untuk pasangan ini. Dua
+    // schedule bersamaan tidak membuat duplikat.
+    const revived = await env.DB.prepare(
+      `UPDATE deliveries SET status = 'scheduled', scheduled_at = ?, attempts = 0,
+         error = NULL, next_attempt_at = NULL, claim_token = NULL,
+         claim_expires_at = NULL, updated_at = ?
+        WHERE post_id = ? AND destination_id = ?
+          AND status IN ('action_required', 'failed', 'needs_reauth', 'scheduled', 'retry_wait')`
+    ).bind(scheduledAt, now(), post.id, destinationId).run();
+    if ((revived?.meta?.changes ?? 0) >= 1) continue;
     await env.DB.prepare(
-      'INSERT INTO deliveries (id, post_id, destination_id, status, scheduled_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    ).bind(crypto.randomUUID(), post.id, destinationId, 'scheduled', scheduledAt, now(), now()).run();
+      `INSERT INTO deliveries (id, post_id, destination_id, status, scheduled_at, created_at, updated_at)
+       SELECT ?, ?, ?, 'scheduled', ?, ?, ?
+        WHERE NOT EXISTS (SELECT 1 FROM deliveries
+          WHERE post_id = ? AND destination_id = ? AND status != 'cancelled')`
+    ).bind(crypto.randomUUID(), post.id, destinationId, scheduledAt, now(), now(),
+      post.id, destinationId).run().catch(() => {});
   }
   await env.DB.prepare('UPDATE posts SET status = ?, scheduled_at = ?, updated_at = ? WHERE id = ?')
     .bind('scheduled', scheduledAt, now(), post.id).run();
@@ -1178,6 +1262,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           const form = await request.formData();
           const caption = String(form.get('caption') || '').slice(0, 2200);
           const mediaUrl = String(form.get('media_url') || form.get('photo') || '');
+          if (mediaUrl) { try { validatePublicHttpsUrl(mediaUrl, 'media_url'); } catch (e) { return page('Media tidak valid', `<p>${e.message}</p>`); } }
           const whenRaw = String(form.get('scheduled_at') || form.get('at') || '');
           const when = whenRaw ? new Date(whenRaw + ':00+07:00') : new Date();
           const wantedDest = String(form.get('destination_id') || '');
@@ -1186,14 +1271,21 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
             ? await ownedDestination(env, googleUser?.id, wantedDest)
             : await env.DB.prepare("SELECT * FROM destinations WHERE platform = 'tiktok' AND user_id = ? ORDER BY created_at DESC").bind(googleUser?.id || '').first().catch(() => null);
           if (!dest) {
-            const id = crypto.randomUUID();
-            await env.DB.prepare('INSERT INTO destinations (id, platform, name, chat_id, username, user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-              .bind(id, 'tiktok', 'TikTok', null, null, googleUser?.id || null, now(), now()).run();
-            dest = { id };
+            dest = await withAccountQuotaLock(env, googleUser?.id || null, async () => {
+              await assertAccountLimit(env, googleUser?.id);
+              const id = crypto.randomUUID();
+              await env.DB.prepare('INSERT INTO destinations (id, platform, name, chat_id, username, user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+                .bind(id, 'tiktok', 'TikTok', null, null, googleUser?.id || null, now(), now()).run();
+              return { id };
+            }).catch((e) => { throw e; });
           }
+          try { await reservePostQuota(env, googleUser?.id, 1); }
+          catch (e) { return page('Kuota tercapai', `<p>${e.message}</p>`); }
           const postId = crypto.randomUUID();
-          await env.DB.prepare('INSERT INTO posts (id, text, media_url, destination_ids, caption_variants, status, user_id, workspace_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-            .bind(postId, caption, mediaUrl, JSON.stringify([dest.id]), '{}', 'draft', googleUser?.id || null, dest.workspace_id || null, now(), now()).run();
+          try {
+            await env.DB.prepare('INSERT INTO posts (id, text, media_url, destination_ids, caption_variants, status, user_id, workspace_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+              .bind(postId, caption, mediaUrl, JSON.stringify([dest.id]), '{}', 'draft', googleUser?.id || null, dest.workspace_id || null, now(), now()).run();
+          } catch (e) { await releasePostQuota(env, googleUser?.id, 1); throw e; }
           const post = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(postId).first();
           await schedulePost(env, post, when.toISOString());
           return new Response(null, { status: 302, headers: { location: '/dashboard?ok=1' } });
@@ -1481,7 +1573,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           try {
             if (path === '/dashboard/settings/password') {
               const body = await readBody();
-              await changePassword(env, me.id, body, me.session_id);
+              await changePassword(env, me.id, body, me.session_storage_id || me.session_id);
               return back('ok=password-changed');
             }
             if (path === '/dashboard/settings/posting-times/delete') {
@@ -2194,9 +2286,13 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         if (!destination || destination.platform !== 'pinterest') return fail(400, 'invalid_destination', 'destination_id wajib board Pinterest milik user/workspace ini');
         if (!destination.chat_id || String(destination.chat_id).startsWith('account:')) return fail(400, 'pinterest_board_required', 'Destination Pinterest ini belum punya board; buat board lalu sinkronkan ulang');
         await ensurePinterestPostColumns(env);
+        try { await reservePostQuota(env, apiUserId, 1); }
+        catch (e) { return fail(e.status || 403, e.code || 'quota_exceeded', e.message); }
         const id = crypto.randomUUID();
-        await env.DB.prepare('INSERT INTO posts (id, text, title, media_url, link_url, alt_text, destination_ids, caption_variants, status, user_id, workspace_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .bind(id, pin.description, pin.title, pin.media_url, pin.link_url, pin.alt_text, JSON.stringify([destination.id]), '{}', 'draft', apiUserId, destination.workspace_id || null, now(), now()).run();
+        try {
+          await env.DB.prepare('INSERT INTO posts (id, text, title, media_url, link_url, alt_text, destination_ids, caption_variants, status, user_id, workspace_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .bind(id, pin.description, pin.title, pin.media_url, pin.link_url, pin.alt_text, JSON.stringify([destination.id]), '{}', 'draft', apiUserId, destination.workspace_id || null, now(), now()).run();
+        } catch (e) { await releasePostQuota(env, apiUserId, 1); throw e; }
         let post = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first();
         if (pin.queue) {
           const slot = await nextQueueSlot(env, apiUserId, body.workspace_id || destination.workspace_id || 'main');
@@ -2289,7 +2385,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           }
           if (path === '/v1/threads/reply' && method === 'POST') {
             if (!body.post_id || !body.text) return fail(400, 'invalid', 'post_id dan text wajib diisi');
-            const c = await graphCall(`https://graph.threads.net/v1.0/${userId}/threads`, token, { media_type: body.media_url ? 'IMAGE' : 'TEXT', ...(body.media_url ? { image_url: body.media_url } : {}), text: body.text, reply_to_id: body.post_id });
+            if (body.media_url) { try { validatePublicHttpsUrl(body.media_url, 'media_url'); } catch (e) { return fail(400, e.code, e.message); } } const c = await graphCall(`https://graph.threads.net/v1.0/${userId}/threads`, token, { media_type: body.media_url ? 'IMAGE' : 'TEXT', ...(body.media_url ? { image_url: body.media_url } : {}), text: body.text, reply_to_id: body.post_id });
             await new Promise(r => setTimeout(r, 30000));
             for (let i = 0; i < 12; i++) { const st = await graphGet(`https://graph.threads.net/v1.0/${c.id}?fields=status,error_message`, token).catch(() => null); if (!st || st.status === 'FINISHED') break; if (st.status === 'ERROR' || st.status === 'EXPIRED') return fail(400, 'platform_error', 'Container Threads gagal: ' + (st.error_message || st.status)); await new Promise(r => setTimeout(r, 5000)); }
             const pub = await graphCall(`https://graph.threads.net/v1.0/${userId}/threads_publish`, token, { creation_id: c.id });
@@ -2555,7 +2651,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       if (path === '/v1/webhooks') {
         await env.DB.prepare('CREATE TABLE IF NOT EXISTS webhooks (id TEXT PRIMARY KEY, url TEXT, created_at TEXT)').run();
         try { await env.DB.prepare('ALTER TABLE webhooks ADD COLUMN user_id TEXT').run(); } catch (e) {}
-        if (method === 'POST') { const id = crypto.randomUUID(); await env.DB.prepare('INSERT INTO webhooks (id, url, user_id, created_at) VALUES (?, ?, ?, ?)').bind(id, body.url || '', apiUserId, now()).run(); return json({ id }); }
+        if (method === 'POST') { try { validatePublicHttpsUrl(body.url, 'url'); } catch (e) { return fail(400, e.code || 'invalid_url', e.message); } const id = crypto.randomUUID(); await env.DB.prepare('INSERT INTO webhooks (id, url, user_id, created_at) VALUES (?, ?, ?, ?)').bind(id, body.url || '', apiUserId, now()).run(); return json({ id }); }
         const { results } = await env.DB.prepare('SELECT * FROM webhooks WHERE user_id = ? ORDER BY created_at DESC').bind(apiUserId).all(); return json({ data: results });
       }
 
@@ -2631,11 +2727,14 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           }
           destConnectionId = conn.id;
         }
-        try { await assertAccountLimit(env, apiUserId); }
-        catch (err) { return fail(err.status || 403, err.code || 'account_limit_reached', err.message); }
         const id = crypto.randomUUID();
-        await env.DB.prepare('INSERT INTO destinations (id, platform, name, chat_id, username, user_id, workspace_id, connection_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .bind(id, body.platform, body.name, body.chat_id || null, body.username || null, apiUserId || null, destWorkspaceId, destConnectionId, now(), now()).run();
+        try {
+          await withAccountQuotaLock(env, apiUserId, async () => {
+            await assertAccountLimit(env, apiUserId);
+            await env.DB.prepare('INSERT INTO destinations (id, platform, name, chat_id, username, user_id, workspace_id, connection_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+              .bind(id, body.platform, body.name, body.chat_id || null, body.username || null, apiUserId || null, destWorkspaceId, destConnectionId, now(), now()).run();
+          });
+        } catch (err) { return fail(err.status || 403, err.code || 'account_limit_reached', err.message); }
         const row = await env.DB.prepare('SELECT * FROM destinations WHERE id = ?').bind(id).first();
         return json(publicDestination(row), 201);
       }
@@ -2678,8 +2777,6 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           return fail(status, code, message);
         };
         if (idempotencyKey) { hash=await sha256(JSON.stringify(body)); idemClaim=await claimIdempotency(env,{userId:apiUserId,route:'POST /v1/posts',key:idempotencyKey,requestHash:hash}); if(idemClaim.state==='conflict') return fail(409,'idempotency_conflict','Idempotency-Key sama tetapi isi permintaan berbeda'); if(!idemClaim.claimed&&idemClaim.response_body) return new Response(idemClaim.response_body,{status:idemClaim.response_status||201,headers:{'content-type':'application/json; charset=utf-8','idempotency-replayed':'true'}}); if(!idemClaim.claimed) return fail(409,'idempotency_in_progress','Permintaan dengan Idempotency-Key sama sedang diproses'); }
-        try { const planRow=await env.DB.prepare('SELECT plan,trial_ends_at,plan_expires_at FROM users WHERE id=?').bind(apiUserId).first().catch(()=>null); const monthStart=new Date(); monthStart.setUTCDate(1); monthStart.setUTCHours(0,0,0,0); const usedRow=await env.DB.prepare('SELECT COUNT(*) AS n FROM posts WHERE user_id=? AND created_at>=?').bind(apiUserId,monthStart.toISOString()).first().catch(()=>({n:0})); assertQuota(effectivePlan(planRow),'posts_per_month',usedRow?.n||0,1); }
-        catch(err){ if(idemClaim) await releaseIdempotency(env,{userId:apiUserId,route:'POST /v1/posts',key:idempotencyKey}).catch(()=>{}); return fail(err.status||403,err.code||'quota_exceeded',err.message); }
         if (!body.text || typeof body.text !== 'string') return await idemFail(400, 'invalid_text', 'text wajib diisi');
         if (!Array.isArray(body.destination_ids) || !body.destination_ids.length) return await idemFail(400, 'invalid_destinations', 'destination_ids wajib berisi minimal satu tujuan');
         for (const id of body.destination_ids) {
@@ -2705,10 +2802,14 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           if (destRows.some(d => d.platform === 'pinterest') && postLink) { assertNoFalseClaims(postTitle, body.text, postAlt); body.text = addAffiliateDisclosure(body.text); }
         } catch (e) { return await idemFail(e.status || 400, e.code || 'invalid_post', e.message); }
         await ensurePinterestPostColumns(env);
+        try { await reservePostQuota(env, apiUserId, 1); }
+        catch (err) { return await idemFail(err.status || 403, err.code || 'quota_exceeded', err.message); }
         const id = crypto.randomUUID();
-        await env.DB.prepare(
-          'INSERT INTO posts (id, text, title, media_url, link_url, alt_text, destination_ids, caption_variants, expires_at, status, user_id, workspace_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        ).bind(id, body.text, postTitle, body.media_url || null, postLink, postAlt, JSON.stringify(body.destination_ids), JSON.stringify(body.caption_variants || {}), body.expires_at || null, 'draft', apiUserId, destRows[0]?.workspace_id || null, now(), now()).run();
+        try {
+          await env.DB.prepare(
+            'INSERT INTO posts (id, text, title, media_url, link_url, alt_text, destination_ids, caption_variants, expires_at, status, user_id, workspace_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          ).bind(id, body.text, postTitle, body.media_url || null, postLink, postAlt, JSON.stringify(body.destination_ids), JSON.stringify(body.caption_variants || {}), body.expires_at || null, 'draft', apiUserId, destRows[0]?.workspace_id || null, now(), now()).run();
+        } catch (e) { await releasePostQuota(env, apiUserId, 1); return await idemFail(500, 'post_create_failed', 'Post gagal disimpan, coba lagi'); }
         let post = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first();
         if (body.queue === true || body.scheduled_at === 'queue') {
           const slot = await nextQueueSlot(env, apiUserId, body.workspace_id || destRows[0]?.workspace_id || 'main');
@@ -2777,7 +2878,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           return json({ ...publicPost(fresh), deliveries: results });
         }
         if (action === 'cancel' && method === 'POST') {
-          await env.DB.prepare("UPDATE deliveries SET status = 'cancelled', updated_at = ? WHERE post_id = ? AND status IN ('scheduled', 'retry_wait', 'action_required')")
+          await env.DB.prepare("UPDATE deliveries SET status = 'cancelled', claim_token = NULL, claim_expires_at = NULL, updated_at = ? WHERE post_id = ? AND status IN ('scheduled', 'retry_wait', 'action_required')")
             .bind(now(), post.id).run();
           await env.DB.prepare("UPDATE posts SET status = 'cancelled', updated_at = ? WHERE id = ?").bind(now(), post.id).run();
           const fresh = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(post.id).first();
@@ -2802,8 +2903,9 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         if (!delivery || !(await ownedPost(env, apiUserId, delivery.post_id))) return fail(404, 'not_found', 'Delivery tidak ditemukan');
         if (deliveryMatch[2] === 'mark-done') {
           if (delivery.status !== 'action_required') return fail(409, 'not_action_required', 'Hanya delivery manual yang menunggu tindakan yang bisa ditandai selesai');
-          await env.DB.prepare("UPDATE deliveries SET status = 'published', published_at = ?, reported_manually = 1, updated_at = ? WHERE id = ?")
+          const marked = await env.DB.prepare("UPDATE deliveries SET status = 'published', published_at = ?, reported_manually = 1, updated_at = ? WHERE id = ? AND status = 'action_required'")
             .bind(now(), now(), delivery.id).run();
+          if ((marked?.meta?.changes ?? 0) !== 1) return fail(409, 'not_action_required', 'Status delivery sudah berubah');
           await refreshPostStatus(env, delivery.post_id);
           const fresh = await env.DB.prepare('SELECT * FROM deliveries WHERE id = ?').bind(delivery.id).first();
           return json(fresh);
@@ -2811,8 +2913,9 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         if (!['failed', 'needs_reauth', 'action_required'].includes(delivery.status)) {
           return fail(409, 'not_retryable', 'Hanya delivery gagal yang aman dicoba lagi; status unknown harus dicek manual dulu agar tidak dobel');
         }
-        await env.DB.prepare("UPDATE deliveries SET status = 'scheduled', scheduled_at = ?, attempts = 0, error = NULL, updated_at = ? WHERE id = ?")
+        const retried = await env.DB.prepare("UPDATE deliveries SET status = 'scheduled', scheduled_at = ?, attempts = 0, error = NULL, next_attempt_at = NULL, claim_token = NULL, claim_expires_at = NULL, updated_at = ? WHERE id = ? AND status IN ('failed', 'needs_reauth', 'action_required')")
           .bind(now(), now(), delivery.id).run();
+        if ((retried?.meta?.changes ?? 0) !== 1) return fail(409, 'not_retryable', 'Status delivery sudah berubah');
         await runDueDeliveries(env);
         const fresh = await env.DB.prepare('SELECT * FROM deliveries WHERE id = ?').bind(delivery.id).first();
         return json(fresh);
@@ -2893,14 +2996,16 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
 async function handleRequest(request, env) {
   const preflight = corsPreflight(request, env);
   if (preflight) return withSecurityHeaders(request, preflight, env);
-  const response = await handleRequestInner(request, env);
+  const limited = await enforceRequestBodyLimit(request);
+  if (limited.response) return withSecurityHeaders(request, limited.response, env);
+  const response = await handleRequestInner(limited.request, env);
   return withSecurityHeaders(request, response, env);
 }
 
 export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(runDueDeliveries(env));
-    if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() === 0) ctx.waitUntil(pruneExpiredIdempotency(env).catch(() => null)); ctx.waitUntil(expireBillingInvoices(env).catch(() => null)); ctx.waitUntil(pruneErrorLogs(env).catch(() => null));
+    if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() === 0) ctx.waitUntil(pruneExpiredIdempotency(env).catch(() => null)); ctx.waitUntil(expireBillingInvoices(env).catch(() => null)); ctx.waitUntil(migratePlaintextTokens(env).catch(() => null)); ctx.waitUntil(pruneErrorLogs(env).catch(() => null));
     if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() % 5 === 0) {
       ctx.waitUntil(pollAutomations(env).catch(() => null)); ctx.waitUntil(maybeSendErrorAlert(env).catch(() => null));
     }

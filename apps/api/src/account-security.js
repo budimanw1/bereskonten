@@ -17,12 +17,20 @@
 // dibuat + tersimpan hash-nya, tapi TIDAK pernah dibocorkan di respons).
 //
 // Hapus akun: wajib sesi aktif + ketik 'hapus' + kata sandi bila akun punya
-// password_hash (akun Google murni cukup sesi + 'hapus'). Menghapus sesi,
-// api_keys, workspace miliknya beserta data di dalamnya (member, invite,
-// destinations, connections, posts, ideas, links, automations, connect_links
-// + tabel anaknya), keanggotaan/invite di workspace orang lain, lalu baris
-// users. Baris lama tanpa pemilik (user_id/workspace_id NULL) tidak dihapus
-// karena tidak bisa diatribusikan ke user ini.
+// password_hash (akun Google murni cukup sesi + 'hapus'). Menghapus SEMUA
+// tabel terkait user: sesi, api_keys, workspace + isinya (member, invite,
+// destinations, connections, posts, ideas, links, automations,
+// connect_links + anaknya, media + objek R2-nya, produk afiliasi,
+// kredensial Shopee, invoice QRIS, redemption voucher, webhook, jam
+// posting, idempotency, kuota, error log, event inbox akunnya, event
+// pembayaran), keanggotaan/invite di workspace orang lain, lalu users.
+// Pengecualian terdokumentasi: klaim anti-penyalahgunaan trial (hash
+// email/Google/IP) dianonimkan user_id-nya tetapi dipertahankan agar hapus
+// akun tidak bisa dipakai mengulang trial; audit admin dianonimkan
+// aktor/targetnya demi integritas audit. Baris lama tanpa pemilik tidak
+// dihapus karena tidak bisa diatribusikan ke user ini. Bila media upload
+// ada tetapi binding R2 tidak tersedia, penghapusan ditolak jujur (503)
+// daripada meninggalkan objek yatim.
 import { trustedHost } from './http-security.js';
 import { ensureAuthTables, currentUser } from './google-auth.js';
 import { A11Y_CSS } from '../../../packages/ui/src/a11y-css.js';
@@ -276,6 +284,29 @@ async function deleteAccountData(env, userId) {
       .bind(...Array(binds).fill(userId)));
     tables.push(table);
   };
+  const pushStmt = (table, statement) => { statements.push(statement); tables.push(table); };
+
+  // Objek R2 media upload dihapus lebih dulu; tanpa binding MEDIA akun
+  // tidak dihapus (objek tidak boleh yatim tanpa jejak metadata).
+  let r2Objects = 0;
+  {
+    const owned = await ownedWhere('media_assets');
+    if (owned && (await colsOf('media_assets')).has('storage_key')) {
+      const { results } = await env.DB.prepare(
+        `SELECT storage_key FROM media_assets WHERE (${owned.where})
+           AND storage_key IS NOT NULL AND storage_key != ''`
+      ).bind(...Array(owned.binds).fill(userId)).all().catch(() => ({ results: [] }));
+      const keys = (results || []).map((r) => r.storage_key).filter(Boolean);
+      if (keys.length) {
+        if (!env.MEDIA || typeof env.MEDIA.delete !== 'function') {
+          throw Object.assign(
+            new Error('Penyimpanan media (R2) belum terpasang, jadi file uploadmu belum bisa dihapus. Akun belum dihapus; hubungi admin.'),
+            { code: 'media_storage_unavailable', status: 503 });
+        }
+        for (const key of keys) { await env.MEDIA.delete(key); r2Objects++; }
+      }
+    }
+  }
 
   // Tabel anak dulu, sebelum induknya (posts/destinations/dll) terhapus.
   const childPlan = [
@@ -298,12 +329,77 @@ async function deleteAccountData(env, userId) {
     if (parts.length) push(table, parts.join(' OR '), binds);
   }
 
+  // Event inbox akun miliknya (payload pesan pihak ketiga): hanya bila
+  // tidak ada destination user lain dengan account_id yang sama.
+  {
+    const cols = await colsOf('inbox_events');
+    const destOwned = await ownedWhere('destinations');
+    if (cols.has('account_id') && destOwned) {
+      pushStmt('inbox_events', env.DB.prepare(
+        `DELETE FROM inbox_events
+          WHERE account_id IN (SELECT chat_id FROM destinations
+                WHERE (${destOwned.where}) AND chat_id IS NOT NULL AND chat_id != '')
+            AND NOT EXISTS (SELECT 1 FROM destinations d2
+                WHERE d2.chat_id = inbox_events.account_id
+                  AND NOT (${destOwned.where.replaceAll('user_id', 'd2.user_id').replaceAll('workspace_id', 'd2.workspace_id')}))`
+      ).bind(...Array(destOwned.binds * 2).fill(userId)));
+    }
+  }
+
   for (const [table, userCol] of [
     ['ideas'], ['idea_columns'], ['links'], ['automations'],
-    ['connect_links', 'owner_user_id'], ['posts'], ['destinations'], ['connections'],
+    ['connect_links', 'owner_user_id'], ['media_assets'], ['affiliate_products'],
+    ['posts'], ['destinations'], ['connections'],
   ]) {
     const owned = await ownedWhere(table, userCol);
     if (owned) push(table, owned.where, owned.binds);
+  }
+  // Tabel milik user tanpa workspace: kredensial, invoice, redemption,
+  // webhook, idempotency, kuota, lock, event pembayaran, error log.
+  for (const table of ['shopee_affiliate_credentials', 'qris_invoices',
+    'billing_voucher_redemptions', 'webhooks', 'idempotency_keys',
+    'quota_usage', 'account_quota_locks', 'qris_payment_events']) {
+    if ((await colsOf(table)).has('user_id')) push(table, 'user_id = ?', 1);
+  }
+  {
+    const owned = await ownedWhere('error_logs');
+    if (owned) push('error_logs', owned.where, owned.binds);
+  }
+  if ((await colsOf('workspace_posting_times')).has('workspace_id') && hasWorkspaces) {
+    push('workspace_posting_times', `workspace_id IN ${ownedWs}`, 1);
+  }
+  // Anonimkan (bukan hapus) klaim trial + audit + pembuat voucher.
+  if ((await colsOf('trial_claims')).has('user_id')) {
+    pushStmt('trial_claims_anonymized', env.DB.prepare(
+      `UPDATE trial_claims
+          SET claim_key = substr(claim_key, 1, length(claim_key) - length(?)) || 'deleted'
+        WHERE user_id = ? AND kind = 'ip'`
+    ).bind(userId, userId));
+    pushStmt('trial_claims_anonymized', env.DB.prepare(
+      "UPDATE trial_claims SET user_id = 'deleted' WHERE user_id = ?"
+    ).bind(userId));
+  }
+  {
+    const cols = await colsOf('admin_audit_logs');
+    if (cols.size) {
+      const userRow = await env.DB.prepare('SELECT email FROM users WHERE id = ?')
+        .bind(userId).first().catch(() => null);
+      const sets = [];
+      const binds = [];
+      if (cols.has('actor_user_id')) { sets.push("actor_user_id = CASE WHEN actor_user_id = ? THEN 'deleted' ELSE actor_user_id END"); binds.push(userId); }
+      if (cols.has('actor_email') && userRow?.email) { sets.push("actor_email = CASE WHEN actor_email = ? THEN 'deleted' ELSE actor_email END"); binds.push(userRow.email); }
+      if (cols.has('target_id')) { sets.push("target_id = CASE WHEN target_id = ? THEN 'deleted' ELSE target_id END"); binds.push(userId); }
+      if (sets.length) {
+        pushStmt('admin_audit_logs_anonymized', env.DB.prepare(
+          `UPDATE admin_audit_logs SET ${sets.join(', ')}`
+        ).bind(...binds));
+      }
+    }
+  }
+  if ((await colsOf('billing_vouchers')).has('created_by')) {
+    pushStmt('billing_vouchers_anonymized', env.DB.prepare(
+      "UPDATE billing_vouchers SET created_by = 'deleted' WHERE created_by = ?"
+    ).bind(userId));
   }
 
   // Invite: milik workspace-nya, atau yang dia kirim/terima di workspace lain.
@@ -329,8 +425,10 @@ async function deleteAccountData(env, userId) {
   const results = typeof env.DB.batch === 'function'
     ? await env.DB.batch(statements)
     : await Promise.all(statements.map((s) => s.run()));
-  const deleted = {};
-  tables.forEach((table, i) => { deleted[table] = results[i]?.meta?.changes ?? 0; });
+  const deleted = { r2_objects: r2Objects };
+  tables.forEach((table, i) => {
+    deleted[table] = (deleted[table] || 0) + (results[i]?.meta?.changes ?? 0);
+  });
   return deleted;
 }
 
@@ -359,7 +457,9 @@ async function handleDeleteAccount(request, env) {
       return fail('Kata sandi salah. Akun belum dihapus.', 403, 'wrong_password');
     }
   }
-  const deleted = await deleteAccountData(env, user.id);
+  let deleted;
+  try { deleted = await deleteAccountData(env, user.id); }
+  catch (e) { return fail(e.message || 'Hapus akun gagal, coba lagi.', e.status || 500, e.code || 'delete_failed'); }
   const clearCookie = 'bk_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax';
   if (wantsJson(request)) {
     return json({ ok: true, message: 'Akun dan data terkait sudah dihapus permanen.', deleted }, 200, { 'set-cookie': clearCookie });

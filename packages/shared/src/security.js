@@ -3,9 +3,9 @@
 // tanpa UI: pemanggil (index.js / handler lain) yang memasangnya ke route.
 //
 // Secret env yang dipakai modul ini:
-//   TOKEN_ENCRYPTION_KEY  base64 dari 32 byte acak. Wajib agar token OAuth
-//                         tersimpan terenkripsi; tanpa ini encryptToken
-//                         mengembalikan plaintext dengan flag (lihat bawah).
+//   TOKEN_ENCRYPTION_KEY  base64 dari 32 byte acak. Wajib: tanpa kunci
+//                         valid encryptToken menolak menyimpan (fail
+//                         closed), tidak pernah menulis plaintext baru.
 //   CSRF_SECRET           opsional tapi dianjurkan: string acak panjang.
 //                         Tanpa ini token CSRF di-HMAC dengan token sesi
 //                         itu sendiri (tetap tidak bisa dipalsukan tanpa
@@ -74,7 +74,7 @@ export function timingSafeEqual(a, b) {
   return diff === 0 && sa.length === sb.length;
 }
 
-const codedError = (message, code) => Object.assign(new Error(message), { code });
+const codedError = (message, code, status = 503) => Object.assign(new Error(message), { code, status });
 
 // ------------------------------------------------------------- rate limit D1
 //
@@ -290,13 +290,13 @@ export const CSRF = { field: CSRF_FIELD, header: CSRF_HEADER, sessionCookie: SES
 // AES-256-GCM, IV acak 12 byte per token, AAD tetap (boleh diganti lewat
 // opts.context, tapi nilai yang sama wajib dipakai saat membaca).
 //
-// Tanpa TOKEN_ENCRYPTION_KEY layanan TIDAK putus: encryptToken mengembalikan
-// plaintext dengan flag { encrypted:false, plaintext:true } agar pemanggil
-// bisa mencatat/menandai, dan decryptToken membaca plaintext lama apa
-// adanya. Secret ada tapi formatnya salah = error keras (code
-// token_encryption_key_invalid), bukan diam-diam simpan plaintext.
-// Data enc:v1: tanpa secret = error token_encryption_key_missing, tidak
-// pernah mengembalikan ciphertext seolah itu token.
+// Fail closed: tanpa TOKEN_ENCRYPTION_KEY valid, encryptToken MENOLAK
+// (503 token_encryption_key_missing) — token/secret baru tidak pernah
+// ditulis plaintext, termasuk bila kunci terhapus/salah konfigurasi saat
+// deploy. Secret format salah = error keras token_encryption_key_invalid.
+// Plaintext lama hanya dibaca untuk migrasi (decryptTokenDetailed menandai
+// legacyPlaintext) dan dienkripsi ulang oleh migrasi cron; data enc:v1:
+// tanpa secret = error, tidak pernah mengembalikan ciphertext seolah token.
 
 export function isEncryptedToken(value) {
   return typeof value === 'string' && value.startsWith(ENC_PREFIX);
@@ -340,7 +340,11 @@ export async function encryptToken(env, plaintext, opts = {}) {
     return { value: plaintext, encrypted: true, plaintext: false, alreadyEncrypted: true };
   }
   const key = await tokenEncryptionKey(env);
-  if (!key) return { value: String(plaintext), encrypted: false, plaintext: true };
+  if (!key) {
+    throw codedError(
+      'TOKEN_ENCRYPTION_KEY belum dipasang; token tidak disimpan demi keamanan.',
+      'token_encryption_key_missing');
+  }
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const cipher = await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv, additionalData: encoder.encode(opts.context || ENC_AAD) },

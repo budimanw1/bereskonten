@@ -4,6 +4,8 @@
 import { ensureWorkspaceSchema, ensureMainWorkspace } from './workspaces.js';
 import { ensureMemberSchema, accessibleWorkspaces } from './workspace-members.js';
 import { ensureAccountSchema, legacyOwnerId, canAccessDestination } from './accounts.js';
+import { validatePublicHttpsUrl } from './http-security.js';
+import { reservePostQuota, releasePostQuota } from '../../../packages/shared/src/backend-hardening.js';
 
 export const DEFAULT_IDEA_COLUMNS = ['Ideas', 'In progress', 'Ready'];
 const nowIso = () => new Date().toISOString();
@@ -330,7 +332,7 @@ export async function ideaToPost(env, userId, ideaId, input = {}) {
   const post = {
     id: crypto.randomUUID(),
     text: input.text !== undefined ? cleanText(input.text) : idea.text,
-    media_url: input.media_url || null,
+    media_url: input.media_url ? validatePublicHttpsUrl(input.media_url, 'media_url').toString() : null,
     destination_ids: destinationIds,
     status: 'draft',
     user_id: userId,
@@ -338,10 +340,13 @@ export async function ideaToPost(env, userId, ideaId, input = {}) {
     created_at: nowIso(),
     updated_at: nowIso(),
   };
-  await env.DB.prepare(
-    'INSERT INTO posts (id, text, media_url, destination_ids, caption_variants, expires_at, status, user_id, workspace_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)'
-  ).bind(post.id, post.text, post.media_url, JSON.stringify(destinationIds), '{}', 'draft',
-    post.user_id, post.workspace_id, post.created_at, post.updated_at).run();
+  await reservePostQuota(env, userId, 1);
+  try {
+    await env.DB.prepare(
+      'INSERT INTO posts (id, text, media_url, destination_ids, caption_variants, expires_at, status, user_id, workspace_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)'
+    ).bind(post.id, post.text, post.media_url, JSON.stringify(destinationIds), '{}', 'draft',
+      post.user_id, post.workspace_id, post.created_at, post.updated_at).run();
+  } catch (e) { await releasePostQuota(env, userId, 1); throw e; }
   await env.DB.prepare('UPDATE ideas SET post_id = ?, updated_at = ? WHERE id = ?')
     .bind(post.id, nowIso(), idea.id).run();
   return { idea: publicIdea({ ...idea, post_id: post.id }), post };

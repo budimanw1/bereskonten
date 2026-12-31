@@ -7,6 +7,8 @@
 // yang belum diperbarui.
 import { ensureAccountSchema, legacyOwnerId, canAccessDestination } from './accounts.js';
 import { accessibleWorkspaces } from './workspace-members.js';
+import { validatePublicHttpsUrl } from './http-security.js';
+import { reservePostQuota, releasePostQuota } from '../../../packages/shared/src/backend-hardening.js';
 
 const nowIso = () => new Date().toISOString();
 
@@ -43,6 +45,15 @@ export async function ensurePostSchema(env) {
     id TEXT PRIMARY KEY, post_id TEXT, destination_id TEXT, status TEXT,
     scheduled_at TEXT, created_at TEXT, updated_at TEXT
   )`).run();
+  for (const [col, def] of [['attempts', 'INTEGER NOT NULL DEFAULT 0'], ['error', 'TEXT'],
+    ['next_attempt_at', 'TEXT'], ['provider_message_id', 'TEXT'], ['published_at', 'TEXT'],
+    ['claim_token', 'TEXT'], ['claim_expires_at', 'TEXT']]) {
+    await addColumn(env, 'deliveries', col, def);
+  }
+  // Satu delivery aktif per post+destination. Gagal dibuat bila data lama
+  // punya duplikat; jalur insert bersyarat tetap mencegah duplikat baru.
+  await env.DB.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS idx_deliveries_active_pair
+    ON deliveries(post_id, destination_id) WHERE status != 'cancelled'`).run().catch(() => {});
 }
 
 // Offset zona waktu (menit) pada tanggal tertentu.
@@ -280,7 +291,8 @@ export async function importPostsCsv(env, userId, input = {}, options = {}) {
       }
       const destinationIds = String(cells[destCol] || '').split(';').map((s) => s.trim()).filter(Boolean);
       if (!destinationIds.length) throw new Error('destination_ids wajib berisi minimal satu tujuan');
-      const mediaUrl = mediaCol >= 0 ? String(cells[mediaCol] || '').trim() || null : null;
+      const mediaRaw = mediaCol >= 0 ? String(cells[mediaCol] || '').trim() || null : null;
+      const mediaUrl = mediaRaw ? validatePublicHttpsUrl(mediaRaw, 'media_url').toString() : null;
       for (const id of destinationIds) {
         const dest = await env.DB.prepare(ownerUserId
           ? 'SELECT id, platform, user_id, workspace_id FROM destinations WHERE id = ?'
@@ -294,16 +306,24 @@ export async function importPostsCsv(env, userId, input = {}, options = {}) {
           throw new Error('Instagram butuh media_url foto/video publik');
         }
       }
+      await reservePostQuota(env, ownerUserId, 1);
       const postId = crypto.randomUUID();
       const ts = nowIso();
-      await env.DB.prepare(
-        'INSERT INTO posts (id, text, media_url, destination_ids, caption_variants, expires_at, scheduled_at, status, user_id, workspace_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)'
-      ).bind(postId, text, mediaUrl, JSON.stringify(destinationIds), '{}',
-        scheduled.toISOString(), 'scheduled', ownerUserId, workspaceId, ts, ts).run();
-      for (const destinationId of destinationIds) {
+      try {
         await env.DB.prepare(
-          'INSERT INTO deliveries (id, post_id, destination_id, status, scheduled_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-        ).bind(crypto.randomUUID(), postId, destinationId, 'scheduled', scheduled.toISOString(), ts, ts).run();
+          'INSERT INTO posts (id, text, media_url, destination_ids, caption_variants, expires_at, scheduled_at, status, user_id, workspace_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)'
+        ).bind(postId, text, mediaUrl, JSON.stringify(destinationIds), '{}',
+          scheduled.toISOString(), 'scheduled', ownerUserId, workspaceId, ts, ts).run();
+        for (const destinationId of destinationIds) {
+          await env.DB.prepare(
+            'INSERT INTO deliveries (id, post_id, destination_id, status, scheduled_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+          ).bind(crypto.randomUUID(), postId, destinationId, 'scheduled', scheduled.toISOString(), ts, ts).run();
+        }
+      } catch (e) {
+        await env.DB.prepare('DELETE FROM deliveries WHERE post_id = ?').bind(postId).run().catch(() => {});
+        await env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(postId).run().catch(() => {});
+        await releasePostQuota(env, ownerUserId, 1);
+        throw e;
       }
       created++;
       report.push({ row: rowNo, status: 'created', post_id: postId, scheduled_at: scheduled.toISOString() });

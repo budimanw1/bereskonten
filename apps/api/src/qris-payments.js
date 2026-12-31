@@ -262,14 +262,32 @@ export async function createQrisInvoice(env, userId, input = {}, now) {
       updated_at: iso(nowMs),
     };
     try {
-      await env.DB.prepare(
+      // Insert bersyarat cap pending + tidak ada invoice pending sama:
+      // request bersamaan tidak melewati cap dan tidak membuat duplikat.
+      const inserted = await env.DB.prepare(
         `INSERT INTO qris_invoices
            (id, user_id, plan, months, base_amount_idr, unique_code, amount_idr,
             currency, status, expires_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          WHERE (SELECT COUNT(*) FROM qris_invoices
+                  WHERE user_id = ? AND status = 'pending') < ?
+            AND NOT EXISTS (SELECT 1 FROM qris_invoices
+                  WHERE user_id = ? AND plan = ? AND months = ?
+                    AND status = 'pending' AND expires_at > ?)`
       ).bind(row.id, row.user_id, row.plan, row.months, row.base_amount_idr,
         row.unique_code, row.amount_idr, row.currency, row.status,
-        row.expires_at, row.created_at, row.updated_at).run();
+        row.expires_at, row.created_at, row.updated_at,
+        userId, QRIS_MAX_PENDING_PER_USER, userId, plan, months, iso(nowMs)).run();
+      if ((inserted?.meta?.changes ?? 0) !== 1) {
+        const winner = await env.DB.prepare(
+          `SELECT * FROM qris_invoices
+            WHERE user_id = ? AND plan = ? AND months = ? AND status = 'pending' AND expires_at > ?
+            ORDER BY created_at DESC LIMIT 1`
+        ).bind(userId, plan, months, iso(nowMs)).first();
+        if (winner) return { invoice: publicInvoice(winner, env), reused: true };
+        throw fail(409, 'too_many_pending_invoices',
+          'Terlalu banyak invoice pending. Bayar atau tunggu kedaluwarsa dulu sebelum membuat invoice baru');
+      }
       return { invoice: publicInvoice(row, env), reused: false };
     } catch (err) {
       if (!/unique|constraint/i.test(String(err?.message || err))) throw err;

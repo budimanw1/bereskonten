@@ -18,14 +18,26 @@ function mockDb() {
       const stmt = {
         bind(...values) { args = values; return stmt; },
         async run() {
+          let changes = 0;
           if (sql.startsWith('INSERT INTO media_assets')) {
-            const columns = sql.match(/\(([^)]+)\) VALUES/)[1].split(',').map((c) => c.trim());
-            rows.push(Object.fromEntries(columns.map((c, i) => [c, args[i]])));
+            const columns = sql.match(/\(([^)]+)\)\s+(?:VALUES|SELECT)/)[1].split(',').map((c) => c.trim());
+            const row = Object.fromEntries(columns.map((c, i) => [c, args[i]]));
+            if (sql.includes('SELECT') && sql.includes('SUM(size_bytes)')) {
+              // Reservasi kuota atomik: args ekor = userId, addBytes, quota.
+              const used = rows.filter((r) => r.user_id === row.user_id && r.source === 'upload')
+                .reduce((sum, r) => sum + (r.size_bytes || 0), 0);
+              if (used + args[columns.length + 1] <= args[columns.length + 2]) {
+                rows.push(row); changes = 1;
+              }
+            } else { rows.push(row); changes = 1; }
+          } else if (sql.startsWith('UPDATE media_assets')) {
+            const row = rows.find((r) => r.id === args[2]);
+            if (row && row.status === 'uploading') { row.status = 'ready'; row.etag = args[0]; changes = 1; }
           } else if (sql.startsWith('DELETE FROM media_assets')) {
             const i = rows.findIndex((r) => r.id === args[0]);
-            if (i >= 0) rows.splice(i, 1);
+            if (i >= 0) { rows.splice(i, 1); changes = 1; }
           }
-          return { success: true };
+          return { success: true, meta: { changes } };
         },
         async first() {
           if (sql.includes('SUM(size_bytes)')) {

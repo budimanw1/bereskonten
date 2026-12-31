@@ -66,6 +66,8 @@ export async function ensureConnectLinkSchema(env) {
     created_at TEXT NOT NULL
   )`).run();
   await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_connect_attempts_link ON connect_link_attempts(connect_link_id, status)').run();
+  await addColumn(env, 'connect_links', 'active_attempt_id', 'TEXT');
+  await addColumn(env, 'connect_links', 'active_attempt_expires_at', 'TEXT');
   // Relasi koneksi/destination ke pemilik, workspace, dan tautan asalnya.
   const tables = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('connections','destinations')").all().catch(() => ({ results: [] }));
   const names = new Set((tables.results || []).map((r) => r.name));
@@ -162,9 +164,16 @@ export async function revokeConnectLink(env, ownerUserId, id) {
   const row = await env.DB.prepare('SELECT * FROM connect_links WHERE id = ? AND owner_user_id = ?').bind(id, ownerUserId).first();
   if (!row) throw err('Tautan sambung tidak ditemukan', 'connect_link_not_found', 404);
   if (row.status === 'pending') {
-    await env.DB.prepare("UPDATE connect_links SET status = 'revoked', revoked_at = ? WHERE id = ?").bind(nowIso(), id).run();
-    await env.DB.prepare("UPDATE connect_link_attempts SET status = 'revoked' WHERE connect_link_id = ? AND status = 'started'").bind(id).run().catch(() => {});
-    row.status = 'revoked'; row.revoked_at = nowIso();
+    const res = await env.DB.prepare(
+      "UPDATE connect_links SET status = 'revoked', revoked_at = ?, active_attempt_id = NULL, active_attempt_expires_at = NULL WHERE id = ? AND status = 'pending'"
+    ).bind(nowIso(), id).run();
+    if ((res?.meta?.changes ?? 0) === 1) {
+      await env.DB.prepare("UPDATE connect_link_attempts SET status = 'revoked' WHERE connect_link_id = ? AND status = 'started'").bind(id).run().catch(() => {});
+      row.status = 'revoked'; row.revoked_at = nowIso();
+    } else {
+      const fresh = await env.DB.prepare('SELECT * FROM connect_links WHERE id = ?').bind(id).first().catch(() => null);
+      if (fresh) Object.assign(row, fresh);
+    }
   }
   return publicLink(row);
 }
@@ -189,23 +198,38 @@ export async function resolveConnectToken(env, token) {
 }
 
 // Mulai satu percobaan OAuth dari tautan. Tautan sekali pakai hanya boleh
-// punya satu percobaan aktif, supaya tidak dipakai dua klien bersamaan.
+// punya satu percobaan aktif: klaimnya satu UPDATE bersyarat pada baris
+// tautan, jadi dua klien bersamaan tidak sama-sama lolos cek-then-insert.
 export async function startConnectAttempt(env, token) {
   const { link, error } = await resolveConnectToken(env, token);
   if (error) return { error };
-  if (link.single_use) {
-    const active = await env.DB.prepare(
-      "SELECT id FROM connect_link_attempts WHERE connect_link_id = ? AND status = 'started' AND expires_at > ? LIMIT 1"
-    ).bind(link.id, nowIso()).first();
-    if (active) return { error: 'Tautan ini sedang dipakai menyambungkan akun. Selesaikan proses itu dulu, atau tunggu beberapa menit lalu coba lagi.' };
-  }
   const attempt = {
     id: crypto.randomUUID(), connect_link_id: link.id, platform: link.platform,
     expires_at: new Date(Date.now() + 30 * 60000).toISOString(), created_at: nowIso(),
   };
-  await env.DB.prepare(`INSERT INTO connect_link_attempts (id, connect_link_id, platform, status, expires_at, created_at)
-    VALUES (?, ?, ?, 'started', ?, ?)`)
-    .bind(attempt.id, attempt.connect_link_id, attempt.platform, attempt.expires_at, attempt.created_at).run();
+  if (link.single_use) {
+    const claim = await env.DB.prepare(
+      `UPDATE connect_links SET active_attempt_id = ?, active_attempt_expires_at = ?
+        WHERE id = ? AND status = 'pending' AND expires_at > ?
+          AND (active_attempt_id IS NULL OR active_attempt_expires_at IS NULL
+               OR active_attempt_expires_at <= ?)`
+    ).bind(attempt.id, attempt.expires_at, link.id, nowIso(), nowIso()).run();
+    if ((claim?.meta?.changes ?? 0) !== 1) {
+      return { error: 'Tautan ini sedang dipakai menyambungkan akun. Selesaikan proses itu dulu, atau tunggu beberapa menit lalu coba lagi.' };
+    }
+  }
+  try {
+    await env.DB.prepare(`INSERT INTO connect_link_attempts (id, connect_link_id, platform, status, expires_at, created_at)
+      VALUES (?, ?, ?, 'started', ?, ?)`)
+      .bind(attempt.id, attempt.connect_link_id, attempt.platform, attempt.expires_at, attempt.created_at).run();
+  } catch (e) {
+    if (link.single_use) {
+      await env.DB.prepare(
+        'UPDATE connect_links SET active_attempt_id = NULL, active_attempt_expires_at = NULL WHERE id = ? AND active_attempt_id = ?'
+      ).bind(link.id, attempt.id).run().catch(() => {});
+    }
+    throw e;
+  }
   return { link, attempt };
 }
 
@@ -233,22 +257,34 @@ export async function connectContext(env, request, url, platform) {
 }
 
 export async function completeConnectAttempt(env, ctx) {
-  if (!ctx || ctx.invalid) return;
-  await env.DB.prepare("UPDATE connect_link_attempts SET status = 'completed', completed_at = ? WHERE id = ?")
-    .bind(nowIso(), ctx.attemptId).run().catch(() => {});
+  if (!ctx || ctx.invalid) return false;
+  const done = await env.DB.prepare(
+    "UPDATE connect_link_attempts SET status = 'completed', completed_at = ? WHERE id = ? AND status = 'started'"
+  ).bind(nowIso(), ctx.attemptId).run().catch(() => null);
+  if ((done?.meta?.changes ?? 0) !== 1) return false;
   if (ctx.singleUse) {
-    await env.DB.prepare("UPDATE connect_links SET status = 'used', use_count = use_count + 1, used_at = ? WHERE id = ?")
-      .bind(nowIso(), ctx.linkId).run().catch(() => {});
-  } else {
-    await env.DB.prepare('UPDATE connect_links SET use_count = use_count + 1, used_at = ? WHERE id = ?')
-      .bind(nowIso(), ctx.linkId).run().catch(() => {});
+    const used = await env.DB.prepare(
+      `UPDATE connect_links SET status = 'used', use_count = use_count + 1, used_at = ?,
+         active_attempt_id = NULL, active_attempt_expires_at = NULL
+        WHERE id = ? AND status = 'pending' AND active_attempt_id = ?`
+    ).bind(nowIso(), ctx.linkId, ctx.attemptId).run().catch(() => null);
+    return (used?.meta?.changes ?? 0) === 1;
   }
+  const counted = await env.DB.prepare(
+    "UPDATE connect_links SET use_count = use_count + 1, used_at = ? WHERE id = ? AND status = 'pending'"
+  ).bind(nowIso(), ctx.linkId).run().catch(() => null);
+  return (counted?.meta?.changes ?? 0) === 1;
 }
 
 export async function failConnectAttempt(env, ctx) {
   if (!ctx || ctx.invalid) return;
   await env.DB.prepare("UPDATE connect_link_attempts SET status = 'failed', completed_at = ? WHERE id = ? AND status = 'started'")
     .bind(nowIso(), ctx.attemptId).run().catch(() => {});
+  // Kegagalan OAuth tidak menghanguskan tautan sekali pakai: klaim aktif
+  // dilepas hanya bila masih milik attempt ini.
+  await env.DB.prepare(
+    'UPDATE connect_links SET active_attempt_id = NULL, active_attempt_expires_at = NULL WHERE id = ? AND active_attempt_id = ?'
+  ).bind(ctx.linkId, ctx.attemptId).run().catch(() => {});
 }
 
 export const CONNECT_COOKIE_CLEAR = 'bk_connect=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax';

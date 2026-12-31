@@ -22,6 +22,7 @@ import { ensureMemberSchema, accessibleWorkspaces } from './workspace-members.js
 import { ensureAccountSchema, legacyOwnerId, canAccessDestination } from './accounts.js';
 import { createLink, updateLink, deleteLink, linkStats } from './links.js';
 import { encryptToken, decryptToken, hasTokenEncryptionKey, sha256Hex } from '../../../packages/shared/src/security.js';
+import { reservePostQuota, releasePostQuota } from '../../../packages/shared/src/backend-hardening.js';
 import {
   AFFILIATE_DISCLOSURE, hasAffiliateDisclosure, validateShopeeAffiliateUrl,
   validateHttpsUrl, assertNoFalseClaims, ensurePinterestPostColumns,
@@ -451,15 +452,18 @@ export async function affiliateProductToPost(env, userId, productId, input = {},
     created_at: nowIso(),
     updated_at: nowIso(),
   };
-  await env.DB.prepare(
-    `INSERT INTO posts (id, text, title, media_url, link_url, alt_text,
-       destination_ids, caption_variants, status, user_id, workspace_id,
-       affiliate_product_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)`
-  ).bind(post.id, post.text, post.title, post.media_url, post.link_url,
-    post.alt_text, JSON.stringify(destinationIds), JSON.stringify(variants),
-    post.user_id, post.workspace_id, post.affiliate_product_id,
-    post.created_at, post.updated_at).run();
+  await reservePostQuota(env, userId, 1);
+  try {
+    await env.DB.prepare(
+      `INSERT INTO posts (id, text, title, media_url, link_url, alt_text,
+         destination_ids, caption_variants, status, user_id, workspace_id,
+         affiliate_product_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)`
+    ).bind(post.id, post.text, post.title, post.media_url, post.link_url,
+      post.alt_text, JSON.stringify(destinationIds), JSON.stringify(variants),
+      post.user_id, post.workspace_id, post.affiliate_product_id,
+      post.created_at, post.updated_at).run();
+  } catch (e) { await releasePostQuota(env, userId, 1); throw e; }
   const warnings = [];
   if (!post.media_url && destinations.some((d) => ['instagram', 'pinterest'].includes(d.platform))) {
     warnings.push('Destination Instagram/Pinterest wajib media_url; draf ini belum punya gambar produk.');

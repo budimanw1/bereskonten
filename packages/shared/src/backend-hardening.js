@@ -342,6 +342,66 @@ export function assertPlanFeature(planOrUser, feature, now) {
   return eff;
 }
 
+// Reservasi kuota post bulanan yang atomik lintas jalur pembuatan post
+// (REST/MCP, CSV, ide->post, Shopee->post, Pinterest, dashboard).
+// Counter per user+bulan diinisialisasi sekali dari jumlah post bulan itu
+// yang sudah ada, lalu dinaikkan hanya lewat UPDATE bersyarat batas:
+// request bersamaan tidak bisa sama-sama membaca sisa lama lalu lolos.
+// Paket tanpa batas tidak menulis counter. releasePostQuota dipakai bila
+// insert post sesudah reservasi gagal, agar kuota tidak bocor.
+export async function reservePostQuota(env, userId, increment = 1, now) {
+  if (!userId) return { ok: true, unlimited: true, reserved: 0 };
+  const inc = Math.max(1, Math.floor(Number(increment) || 1));
+  const nowMs = toEpochMs(now);
+  const user = await env.DB.prepare(
+    'SELECT plan, trial_ends_at, plan_expires_at FROM users WHERE id = ?'
+  ).bind(userId).first().catch(() => null);
+  const eff = effectivePlan(user, nowMs);
+  const limit = eff.limits.posts_per_month;
+  if (limit == null) return { ok: true, unlimited: true, reserved: 0, plan: eff.plan };
+  const monthStart = new Date(nowMs);
+  monthStart.setUTCDate(1); monthStart.setUTCHours(0, 0, 0, 0);
+  const period = monthStart.toISOString().slice(0, 7);
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS quota_usage (
+    user_id TEXT NOT NULL, period TEXT NOT NULL, metric TEXT NOT NULL,
+    used INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, period, metric))`).run();
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO quota_usage (user_id, period, metric, used, updated_at)
+     SELECT ?, ?, 'posts_per_month',
+       (SELECT COUNT(*) FROM posts WHERE user_id = ? AND created_at >= ?), ?`
+  ).bind(userId, period, userId, monthStart.toISOString(), iso(nowMs)).run().catch(async () => {
+    // Tabel posts belum ada di deployment sangat awal: mulai dari nol.
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO quota_usage (user_id, period, metric, used, updated_at)
+       VALUES (?, ?, 'posts_per_month', 0, ?)`
+    ).bind(userId, period, iso(nowMs)).run();
+  });
+  const res = await env.DB.prepare(
+    `UPDATE quota_usage SET used = used + ?, updated_at = ?
+      WHERE user_id = ? AND period = ? AND metric = 'posts_per_month'
+        AND used + ? <= ?`
+  ).bind(inc, iso(nowMs), userId, period, inc, limit).run();
+  if ((res?.meta?.changes ?? 0) !== 1) {
+    const row = await env.DB.prepare(
+      `SELECT used FROM quota_usage WHERE user_id = ? AND period = ? AND metric = 'posts_per_month'`
+    ).bind(userId, period).first().catch(() => null);
+    assertQuota(eff, 'posts_per_month', Number(row?.used || 0), inc, nowMs);
+    throw fail(403, 'quota_exceeded', 'Kuota post bulanan tercapai.');
+  }
+  return { ok: true, unlimited: false, reserved: inc, plan: eff.plan, period, limit };
+}
+export async function releasePostQuota(env, userId, increment = 1, now) {
+  if (!userId) return;
+  const inc = Math.max(1, Math.floor(Number(increment) || 1));
+  const nowMs = toEpochMs(now);
+  const period = new Date(nowMs).toISOString().slice(0, 7);
+  await env.DB.prepare(
+    `UPDATE quota_usage SET used = MAX(0, used - ?), updated_at = ?
+      WHERE user_id = ? AND period = ? AND metric = 'posts_per_month'`
+  ).bind(inc, iso(nowMs), userId, period).run().catch(() => {});
+}
+
 // ------------------------------------------------- role workspace
 
 export const WORKSPACE_ROLES = Object.freeze(['owner', 'admin', 'member']);

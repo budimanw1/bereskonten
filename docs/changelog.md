@@ -1,5 +1,53 @@
 # Changelog BeresKonten
 
+## 1 Januari 2027
+
+- Sisa audit backend internal diperbaiki. Delivery cron kini diklaim
+  atomik dengan token + lease 30 menit dan semua transisi akhir
+  bersyarat token klaim, jadi cron/publish-now/retry bersamaan tidak
+  mengirim dobel dan delivery `sending` yang prosesnya mati dipulihkan
+  setelah lease lewat; schedule/retry/mark-done/cancel bersyarat status
+  dan tidak membuat delivery duplikat. Race connect-link (satu attempt
+  aktif untuk tautan sekali pakai diklaim atomik, complete/fail/revoke
+  bersyarat), invite (satu pending per workspace+email, accept diklaim
+  atomik), trial (klaim identitas diverifikasi kepemilikannya, batas
+  3 trial/IP/30 hari bersyarat dalam satu statement, pendaftaran
+  Google/email bersamaan memakai akun pemenang), dan voucher/QRIS
+  (satu redemption aktif per user+voucher, invoice+redemption satu
+  batch bersyarat cap pending dan tanpa pending sama, rilis kuota
+  voucher hanya untuk baris yang benar-benar ditransisikan panggilan
+  itu) ditutup. SSRF: `media_url`/`link_url`/URL webhook wajib HTTPS
+  publik tanpa kredensial dan bukan host lokal/privat/reserved
+  (IPv4+IPv6 termasuk IPv4-mapped) di semua jalur masuk dan saat
+  delivery; pengambilan media server-side (YouTube, LinkedIn) mengikuti
+  redirect manual dengan validasi tiap hop dan batas ukuran. Batas body
+  streaming global: JSON/form/MCP 1 MiB, CSV 5 MiB, webhook 256 KiB,
+  multipart media sesuai batas file, ditolak `413 body_too_large`
+  sebelum ditampung penuh. Hapus akun kini menghapus semua tabel
+  terkait user (media + objek R2, produk afiliasi, kredensial Shopee,
+  invoice, redemption, webhook, jam posting, idempotency, kuota, error
+  log, inbox akunnya, event pembayaran) dan menolak jujur bila media
+  upload ada tetapi binding R2 belum terpasang; klaim anti-penyalahgunaan
+  trial dan audit admin dianonimkan (bukan dihapus) agar hapus akun
+  tidak bisa dipakai mengulang trial dan integritas audit terjaga.
+  Kuota post bulanan direservasi atomik di semua jalur pembuatan post
+  (REST/MCP, CSV, ide, Shopee, Pinterest, dashboard), batas akun
+  diserialisasi per user, kuota media direservasi baris `uploading`
+  bersyarat sebelum put ke R2, dan cap invoice pending bersyarat di
+  insert. Sesi login: cookie token acak 32 byte, database hanya
+  menyimpan hash SHA-256-nya, sesi lama termigrasi ke hash saat dipakai.
+  Enkripsi token fail closed: tanpa `TOKEN_ENCRYPTION_KEY` valid token
+  baru ditolak disimpan (tidak ada plaintext baru), dan plaintext lama
+  dienkripsi ulang oleh migrasi cron. Dilengkapi 11 tes regresi baru;
+  total 196 tes lulus. Di repo qris-listener: batas body streaming,
+  cap 5 endpoint webhook bersyarat insert, klaim idempotency API v2
+  sebelum invoice dibuat, dan penyelesaian delivery webhook hanya oleh
+  pemegang klaim saat ini; redirect webhook tetap manual (tidak
+  diikuti). Total 12 tes qris-listener lulus. Batas jujur tetap: domain
+  publik yang DNS-nya menunjuk IP privat tidak bisa diperiksa dari
+  Workers, R2/email/secret QRIS listener belum terpasang, dan review
+  platform eksternal belum diajukan.
+
 ## 31 Desember 2026
 
 - UX lintas halaman (PR #34–#37): kontras dashboard dan pratinjau Buat

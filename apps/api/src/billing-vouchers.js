@@ -82,6 +82,11 @@ export async function ensureBillingVoucherSchema(env) {
   await env.DB.prepare(
     'CREATE INDEX IF NOT EXISTS idx_voucher_redemptions_user ON billing_voucher_redemptions(user_id, voucher_code, status)'
   ).run();
+  // Satu reservasi aktif/terbayar per user+voucher. Gagal dibuat bila data
+  // lama punya duplikat; insert bersyarat di bawah tetap mencegah baru.
+  await env.DB.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS idx_voucher_redemption_one_active
+    ON billing_voucher_redemptions(user_id, voucher_code)
+    WHERE status IN ('reserved', 'redeemed')`).run().catch(() => {});
 }
 
 async function requireUser(env, userId) {
@@ -94,34 +99,28 @@ async function requireUser(env, userId) {
 // ---------------------------------------------------------- sync voucher
 
 async function releaseRedemptionsForDeadInvoices(env, nowMs) {
+  // Transisi + RETURNING dalam satu statement: hanya baris yang benar-benar
+  // diubah panggilan ini yang mengurangi used_count, jadi sync bersamaan
+  // tidak mengurangi kuota dua kali.
   const { results } = await env.DB.prepare(
-    `SELECT r.voucher_code AS code, COUNT(*) AS n
-       FROM billing_voucher_redemptions r
-       JOIN qris_invoices i ON i.id = r.invoice_id
-      WHERE r.status = 'reserved' AND i.status IN ('expired', 'cancelled')
-      GROUP BY r.voucher_code`
-  ).all();
-  if (!results?.length) return 0;
-  await env.DB.prepare(
     `UPDATE billing_voucher_redemptions SET status = 'released', updated_at = ?
       WHERE status = 'reserved'
-        AND invoice_id IN (SELECT id FROM qris_invoices WHERE status IN ('expired', 'cancelled'))`
-  ).bind(iso(nowMs)).run();
-  let released = 0;
-  for (const row of results) {
-    released += row.n;
+        AND invoice_id IN (SELECT id FROM qris_invoices WHERE status IN ('expired', 'cancelled'))
+      RETURNING voucher_code`
+  ).bind(iso(nowMs)).all();
+  if (!results?.length) return 0;
+  const byCode = new Map();
+  for (const row of results) byCode.set(row.voucher_code, (byCode.get(row.voucher_code) || 0) + 1);
+  for (const [code, n] of byCode) {
     await env.DB.prepare(
       `UPDATE billing_vouchers
           SET used_count = MAX(0, used_count - ?), updated_at = ?
         WHERE code = ?`
-    ).bind(row.n, iso(nowMs), row.code).run();
+    ).bind(n, iso(nowMs), code).run();
   }
-  return released;
+  return results.length;
 }
 
-// Hook integrasi: panggil setelah webhook QRIS menyatakan matched
-// (atau kapan pun). Sama dengan sync penuh; invoiceId hanya dicantumkan
-// di hasil agar pemanggil bisa mencatatnya.
 export async function onQrisInvoicePaid(env, invoiceId, now) {
   const outcome = await syncBillingVoucherState(env, now);
   return { invoice_id: invoiceId || null, ...outcome };
@@ -498,26 +497,65 @@ export async function createBillingInvoice(env, userId, input = {}, now) {
         created_at: iso(nowMs),
         updated_at: iso(nowMs),
       };
+      // Invoice + redemption satu batch atomik. Invoice bersyarat cap
+      // pending + tidak ada pending sama; redemption bersyarat invoice
+      // ada + belum ada reservasi aktif user ini untuk voucher yang sama.
+      const insertInvoice = env.DB.prepare(
+        `INSERT INTO qris_invoices
+           (id, user_id, plan, months, base_amount_idr, unique_code, amount_idr,
+            currency, status, expires_at, created_at, updated_at)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          WHERE (SELECT COUNT(*) FROM qris_invoices
+                  WHERE user_id = ? AND status = 'pending') < ?
+            AND NOT EXISTS (SELECT 1 FROM qris_invoices
+                  WHERE user_id = ? AND plan = ? AND months = ?
+                    AND status = 'pending' AND expires_at > ?)`
+      ).bind(row.id, row.user_id, row.plan, row.months, row.base_amount_idr,
+        row.unique_code, row.amount_idr, row.currency, row.status,
+        row.expires_at, row.created_at, row.updated_at,
+        userId, QRIS_MAX_PENDING_PER_USER, userId, plan, months, iso(nowMs));
+      const insertRedemption = env.DB.prepare(
+        `INSERT INTO billing_voucher_redemptions
+           (id, voucher_code, user_id, invoice_id, discount_idr, status, created_at, updated_at)
+         SELECT ?, ?, ?, ?, ?, 'reserved', ?, ?
+          WHERE EXISTS (SELECT 1 FROM qris_invoices WHERE id = ?)
+            AND NOT EXISTS (SELECT 1 FROM billing_voucher_redemptions
+                  WHERE user_id = ? AND voucher_code = ?
+                    AND status IN ('reserved', 'redeemed'))`
+      ).bind(crypto.randomUUID(), voucher.code, userId, row.id, discount,
+        iso(nowMs), iso(nowMs), row.id, userId, voucher.code);
+      let batchResults;
       try {
-        await env.DB.prepare(
-          `INSERT INTO qris_invoices
-             (id, user_id, plan, months, base_amount_idr, unique_code, amount_idr,
-              currency, status, expires_at, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        ).bind(row.id, row.user_id, row.plan, row.months, row.base_amount_idr,
-          row.unique_code, row.amount_idr, row.currency, row.status,
-          row.expires_at, row.created_at, row.updated_at).run();
+        batchResults = typeof env.DB.batch === 'function'
+          ? await env.DB.batch([insertInvoice, insertRedemption])
+          : [await insertInvoice.run(), await insertRedemption.run()];
       } catch (err) {
         // Tabrakan kode unik/nominal pending (race): pilih kode lain.
         if (/unique|constraint/i.test(String(err?.message || err))) continue;
         throw err;
       }
-      await env.DB.prepare(
-        `INSERT INTO billing_voucher_redemptions
-           (id, voucher_code, user_id, invoice_id, discount_idr, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 'reserved', ?, ?)`
-      ).bind(crypto.randomUUID(), voucher.code, userId, row.id, discount,
-        iso(nowMs), iso(nowMs)).run();
+      const invoiceInserted = (batchResults?.[0]?.meta?.changes ?? 0) === 1;
+      const redemptionInserted = (batchResults?.[1]?.meta?.changes ?? 0) === 1;
+      if (!invoiceInserted || !redemptionInserted) {
+        if (invoiceInserted) {
+          await env.DB.prepare("DELETE FROM qris_invoices WHERE id = ? AND status = 'pending'")
+            .bind(row.id).run().catch(() => {});
+        }
+        const winner = await env.DB.prepare(
+          `${INVOICE_SELECT}
+            WHERE i.user_id = ? AND i.plan = ? AND i.months = ?
+              AND i.status = 'pending' AND i.expires_at > ?
+            ORDER BY i.created_at DESC LIMIT 1`
+        ).bind(userId, plan, months, iso(nowMs)).first().catch(() => null);
+        if (winner?.voucher_code === voucher.code) {
+          await releaseQuota();
+          return { invoice: publicBillingInvoice(winner, env), reused: true };
+        }
+        throw fail(409, winner ? 'pending_invoice_exists' : 'voucher_already_used',
+          winner
+            ? 'Masih ada invoice pending untuk paket dan periode yang sama. Bayar atau batalkan dulu.'
+            : 'Voucher ini sudah pernah dipakai akun ini');
+      }
       const stored = await fetchInvoiceRow(env, userId, row.id);
       return { invoice: publicBillingInvoice(stored, env), reused: false };
     }

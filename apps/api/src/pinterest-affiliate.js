@@ -12,14 +12,12 @@ const FALSE_CLAIMS = [
   /\bobat (segala|semua) penyakit\b/i,
 ];
 function fail(message, code='invalid_affiliate_pin') { return Object.assign(new Error(message), {code,status:400}); }
-export function validateHttpsUrl(value, field) {
-  let url;
-  try { url = new URL(String(value || '').trim()); } catch { throw fail(`${field} wajib URL https lengkap`, `invalid_${field}`); }
-  if (url.protocol !== 'https:' || url.username || url.password) throw fail(`${field} wajib URL https publik tanpa kredensial`, `invalid_${field}`);
-  return url;
-}
+// Validasi URL publik anti-SSRF satu pintu (http-security): https, tanpa
+// kredensial, bukan host lokal/privat/reserved.
+export { validatePublicHttpsUrl as validateHttpsUrl } from './http-security.js';
+import { validatePublicHttpsUrl } from './http-security.js';
 export function validateShopeeAffiliateUrl(value) {
-  const url = validateHttpsUrl(value, 'link_url');
+  const url = validatePublicHttpsUrl(value, 'link_url');
   if (!SHOPEE_HOSTS.has(url.hostname.toLowerCase())) throw fail('link_url wajib tautan Shopee Indonesia atau short link Shopee (shopee.co.id, s.shopee.co.id, shope.ee)', 'invalid_shopee_link');
   if (url.pathname === '/' && !url.search) throw fail('link_url wajib mengarah ke produk/kampanye Shopee, bukan beranda', 'invalid_shopee_link');
   return url.toString();
@@ -44,7 +42,7 @@ export function buildPinterestAffiliatePin(input={}) {
   if (title.length > 100) throw fail('title maksimal 100 karakter untuk Pin Pinterest', 'invalid_title');
   if (!descriptionInput) throw fail('description wajib diisi', 'invalid_description');
   if (!input.destination_id) throw fail('destination_id board Pinterest wajib diisi', 'invalid_destination');
-  const mediaUrl = validateHttpsUrl(input.media_url, 'media_url').toString();
+  const mediaUrl = validatePublicHttpsUrl(input.media_url, 'media_url').toString();
   const linkUrl = validateShopeeAffiliateUrl(input.link_url || input.shopee_url || input.affiliate_url);
   const altText = String(input.alt_text || '').trim();
   if (altText.length > 500) throw fail('alt_text maksimal 500 karakter', 'invalid_alt_text');

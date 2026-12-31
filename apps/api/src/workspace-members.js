@@ -53,6 +53,10 @@ export async function ensureMemberSchema(env) {
     accepted_by TEXT
   )`).run();
   await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_ws_invites_ws ON workspace_invites(workspace_id, status)').run();
+  // Satu undangan pending per workspace+email. Gagal dibuat bila data lama
+  // punya duplikat pending; batch cabut+insert di bawah tetap atomik.
+  await env.DB.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS idx_ws_invites_one_pending
+    ON workspace_invites(workspace_id, email) WHERE status = 'pending'`).run().catch(() => {});
 }
 
 // Baris owner selalu ada untuk workspace milik user ini.
@@ -152,10 +156,6 @@ export async function inviteMember(env, user, { workspaceId, email, role, origin
     'SELECT id FROM workspace_members WHERE workspace_id = ? AND email = ?'
   ).bind(ws.id, cleanEmail).first();
   if (existing) throw fail(409, 'already_member', 'Email itu sudah jadi anggota workspace ini');
-  // Undangan pending lama untuk email yang sama dicabut, diganti yang baru.
-  await env.DB.prepare(
-    "UPDATE workspace_invites SET status = 'revoked' WHERE workspace_id = ? AND email = ? AND status = 'pending'"
-  ).bind(ws.id, cleanEmail).run();
   const token = b64url(crypto.getRandomValues(new Uint8Array(32)));
   const invite = {
     id: crypto.randomUUID(), workspace_id: ws.id, email: cleanEmail, role: cleanRole,
@@ -163,10 +163,17 @@ export async function inviteMember(env, user, { workspaceId, email, role, origin
     expires_at: new Date(Date.now() + INVITE_DAYS * 86400000).toISOString(),
     created_at: nowIso(),
   };
-  await env.DB.prepare(
+  // Cabut pending lama + insert baru dalam satu batch atomik: undangan
+  // bersamaan untuk email yang sama tidak meninggalkan dua pending.
+  const revokeOld = env.DB.prepare(
+    "UPDATE workspace_invites SET status = 'revoked' WHERE workspace_id = ? AND email = ? AND status = 'pending'"
+  ).bind(ws.id, cleanEmail);
+  const insertNew = env.DB.prepare(
     `INSERT INTO workspace_invites (id, workspace_id, email, role, token_hash, status, invited_by, expires_at, created_at)
      VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)`
-  ).bind(invite.id, ws.id, cleanEmail, cleanRole, await tokenHash(token), user.id, invite.expires_at, invite.created_at).run();
+  ).bind(invite.id, ws.id, cleanEmail, cleanRole, await tokenHash(token), user.id, invite.expires_at, invite.created_at);
+  if (typeof env.DB.batch === 'function') await env.DB.batch([revokeOld, insertNew]);
+  else { await revokeOld.run(); await insertNew.run(); }
   const link = `${origin}/invite#token=${token}`;
   const emailSent = await sendInviteEmail(env, origin, cleanEmail, ws.name, user.name, link);
   return {
@@ -216,7 +223,7 @@ export async function acceptInvite(env, user, token) {
   if (invite.status === 'accepted') throw fail(409, 'invite_used', 'Undangan ini sudah dipakai');
   if (invite.status === 'revoked') throw fail(410, 'invite_revoked', 'Undangan ini sudah dicabut pemilik workspace');
   if (invite.status !== 'pending' || invite.expires_at < nowIso()) {
-    await env.DB.prepare("UPDATE workspace_invites SET status = 'expired' WHERE id = ?").bind(invite.id).run();
+    await env.DB.prepare("UPDATE workspace_invites SET status = 'expired' WHERE id = ? AND status = 'pending'").bind(invite.id).run();
     throw fail(410, 'invite_expired', 'Undangan ini sudah kedaluwarsa. Minta undangan baru ke pemilik workspace');
   }
   if (normalizeEmail(user.email) !== invite.email) {
@@ -224,14 +231,24 @@ export async function acceptInvite(env, user, token) {
   }
   const ws = await env.DB.prepare('SELECT * FROM workspaces WHERE id = ?').bind(invite.workspace_id).first();
   if (!ws) throw fail(404, 'workspace_not_found', 'Workspace undangan sudah tidak ada');
-  await env.DB.prepare(
-    `INSERT INTO workspace_members (id, workspace_id, user_id, email, role, created_at)
-     VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT(workspace_id, user_id) DO UPDATE SET role = excluded.role, email = excluded.email`
-  ).bind(crypto.randomUUID(), ws.id, user.id, invite.email, invite.role, nowIso()).run();
-  await env.DB.prepare(
-    "UPDATE workspace_invites SET status = 'accepted', accepted_at = ?, accepted_by = ? WHERE id = ?"
-  ).bind(nowIso(), user.id, invite.id).run();
+  // Klaim undangan dulu secara atomik; accept bersamaan hanya satu menang.
+  const claim = await env.DB.prepare(
+    `UPDATE workspace_invites SET status = 'accepted', accepted_at = ?, accepted_by = ?
+      WHERE id = ? AND status = 'pending' AND expires_at >= ? AND email = ?`
+  ).bind(nowIso(), user.id, invite.id, nowIso(), invite.email).run();
+  if ((claim?.meta?.changes ?? 0) !== 1) throw fail(409, 'invite_used', 'Undangan ini sudah dipakai atau dicabut');
+  try {
+    await env.DB.prepare(
+      `INSERT INTO workspace_members (id, workspace_id, user_id, email, role, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(workspace_id, user_id) DO UPDATE SET role = excluded.role, email = excluded.email`
+    ).bind(crypto.randomUUID(), ws.id, user.id, invite.email, invite.role, nowIso()).run();
+  } catch (e) {
+    await env.DB.prepare(
+      "UPDATE workspace_invites SET status = 'pending', accepted_at = NULL, accepted_by = NULL WHERE id = ? AND status = 'accepted' AND accepted_by = ?"
+    ).bind(invite.id, user.id).run().catch(() => {});
+    throw e;
+  }
   return { ok: true, workspace: { id: ws.id, name: ws.name }, role: invite.role };
 }
 

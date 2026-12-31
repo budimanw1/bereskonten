@@ -18,7 +18,7 @@ function makeEnv(extra = {}) {
       return {
         _binds: [],
         bind(...args) { this._binds = args; return this; },
-        async run() { db.prepare(sql).run(...this._binds.map((v) => v ?? null)); return { success: true }; },
+        async run() { const r = db.prepare(sql).run(...this._binds.map((v) => v ?? null)); return { success: true, meta: { changes: Number(r.changes) } }; },
         async first() { return db.prepare(sql).get(...this._binds.map((v) => v ?? null)) ?? null; },
         async all() { return { results: db.prepare(sql).all(...this._binds.map((v) => v ?? null)) }; },
       };

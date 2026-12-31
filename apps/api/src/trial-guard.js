@@ -43,8 +43,13 @@ export function requestIp(request) {
     || null;
 }
 
-// Kembalikan tanggal akhir trial atau null. Klaim dicatat hanya bila trial
-// diberikan, sehingga user yang ditolak karena IP bisa mencoba lagi nanti.
+// Kembalikan tanggal akhir trial atau null. Klaim identitas disisipkan
+// dulu lalu kepemilikannya diverifikasi: pendaftaran bersamaan dengan
+// email/Google yang sama hanya satu yang menang, yang kalah membersihkan
+// klaim barunya dan tidak dapat trial. Klaim IP disisipkan bersyarat
+// hitungan 30 hari < 3 dalam satu statement, jadi batas IP tidak bisa
+// dilewati balapan. User yang ditolak karena IP tidak mencatat klaim
+// identitas, sehingga bisa mencoba lagi nanti.
 export async function claimTrial(env, { userId, email, googleSub = null, ip = null, days = 14, now = Date.now() } = {}) {
   if (!userId || !email || isDisposableEmail(email)) return null;
   await ensureTrialClaimSchema(env);
@@ -52,34 +57,47 @@ export async function claimTrial(env, { userId, email, googleSub = null, ip = nu
     `email:${await sha256(normalizeTrialEmail(email))}`,
     ...(googleSub ? [`google:${await sha256(String(googleSub))}`] : []),
   ];
-  for (const key of identityKeys) {
-    const existing = await env.DB.prepare('SELECT user_id FROM trial_claims WHERE claim_key = ?')
-      .bind(key).first().catch(() => null);
-    if (existing && existing.user_id !== userId) return null;
-  }
-  let ipKey = null;
-  if (ip) {
-    ipKey = `ip:${await sha256(String(ip))}`;
-    const since = new Date(now - 30 * 86400000).toISOString();
-    const row = await env.DB.prepare(
-      "SELECT COUNT(*) AS n FROM trial_claims WHERE kind = 'ip' AND claim_key = ? AND created_at >= ?"
-    ).bind(ipKey, since).first().catch(() => ({ n: 0 }));
-    // IP key unik per user di bawah; hitung baris ip-user terkait prefix.
-    const rows = await env.DB.prepare(
-      "SELECT COUNT(*) AS n FROM trial_claims WHERE kind = 'ip' AND claim_key LIKE ? AND created_at >= ?"
-    ).bind(`${ipKey}:%`, since).first().catch(() => row);
-    if (Number(rows?.n || 0) >= 3) return null;
-  }
   const createdAt = new Date(now).toISOString();
+  let ipClaimKey = null;
+  if (ip) {
+    const ipKey = `ip:${await sha256(String(ip))}`;
+    ipClaimKey = `${ipKey}:${userId}`;
+    const since = new Date(now - 30 * 86400000).toISOString();
+    const inserted = await env.DB.prepare(
+      `INSERT OR IGNORE INTO trial_claims (claim_key, user_id, kind, created_at)
+       SELECT ?, ?, 'ip', ?
+        WHERE EXISTS (SELECT 1 FROM trial_claims WHERE claim_key = ? AND user_id = ?)
+           OR (SELECT COUNT(*) FROM trial_claims
+                WHERE kind = 'ip' AND claim_key LIKE ? AND created_at >= ?) < 3`
+    ).bind(ipClaimKey, userId, createdAt, ipClaimKey, userId, `${ipKey}:%`, since).run();
+    if ((inserted?.meta?.changes ?? 0) !== 1) {
+      const own = await env.DB.prepare('SELECT user_id FROM trial_claims WHERE claim_key = ?')
+        .bind(ipClaimKey).first().catch(() => null);
+      if (!own || own.user_id !== userId) return null;
+    }
+  }
+  const insertedKeys = [];
   for (const key of identityKeys) {
-    await env.DB.prepare(
+    const res = await env.DB.prepare(
       'INSERT OR IGNORE INTO trial_claims (claim_key, user_id, kind, created_at) VALUES (?, ?, ?, ?)'
     ).bind(key, userId, key.split(':')[0], createdAt).run();
+    if ((res?.meta?.changes ?? 0) === 1) insertedKeys.push(key);
   }
-  if (ipKey) {
-    await env.DB.prepare(
-      'INSERT OR IGNORE INTO trial_claims (claim_key, user_id, kind, created_at) VALUES (?, ?, ?, ?)'
-    ).bind(`${ipKey}:${userId}`, userId, 'ip', createdAt).run();
+  let existingCreatedAt = null;
+  for (const key of identityKeys) {
+    const row = await env.DB.prepare('SELECT user_id, created_at FROM trial_claims WHERE claim_key = ?')
+      .bind(key).first().catch(() => null);
+    if (!row || row.user_id !== userId) {
+      for (const k of insertedKeys) {
+        await env.DB.prepare('DELETE FROM trial_claims WHERE claim_key = ? AND user_id = ?').bind(k, userId).run().catch(() => {});
+      }
+      if (ipClaimKey) {
+        await env.DB.prepare('DELETE FROM trial_claims WHERE claim_key = ? AND user_id = ?').bind(ipClaimKey, userId).run().catch(() => {});
+      }
+      return null;
+    }
+    if (!insertedKeys.includes(key)) existingCreatedAt = row.created_at;
   }
-  return new Date(now + days * 86400000).toISOString();
+  const base = existingCreatedAt ? Date.parse(existingCreatedAt) : now;
+  return new Date(base + days * 86400000).toISOString();
 }

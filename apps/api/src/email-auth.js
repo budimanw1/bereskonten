@@ -177,9 +177,21 @@ export async function handleEmailAuth(request, env, url, path) {
       userId = crypto.randomUUID();
       const nowIso = new Date().toISOString();
       const trialEndsAt = await claimTrial(env, { userId, email, ip: requestIp(request), days: TRIAL_DAYS });
-      await env.DB.prepare(`INSERT INTO users (id, email, name, picture, provider, password_hash, trial_ends_at, email_verified_at, created_at, updated_at)
-        VALUES (?, ?, ?, '', 'email', ?, ?, NULL, ?, ?)`)
-        .bind(userId, email, name, await hashPassword(password), trialEndsAt, nowIso, nowIso).run();
+      try {
+        await env.DB.prepare(`INSERT INTO users (id, email, name, picture, provider, password_hash, trial_ends_at, email_verified_at, created_at, updated_at)
+          VALUES (?, ?, ?, '', 'email', ?, ?, NULL, ?, ?)`)
+          .bind(userId, email, name, await hashPassword(password), trialEndsAt, nowIso, nowIso).run();
+      } catch (e) {
+        // Daftar bersamaan email sama: pakai baris pemenang bila belum
+        // terkonfirmasi (token baru), selain itu tolak bersih.
+        const winner = await env.DB.prepare('SELECT id, provider, email_verified_at FROM users WHERE email = ?')
+          .bind(email).first().catch(() => null);
+        if (!winner) throw e;
+        if (winner.email_verified_at || winner.provider === 'google') {
+          return html(registerPage({ message: 'Email ini sudah terdaftar. Silakan masuk saja.', name, email }), 409);
+        }
+        userId = winner.id;
+      }
     }
     const token = await issueVerifyToken(env, userId);
     const sent = await sendVerificationEmail(env, request, url, email, name, token);

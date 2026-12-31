@@ -220,6 +220,33 @@ export async function assertAccountLimit(env, userId) {
   }
 }
 
+// Serialisasi pembuatan destination baru per user: cek batas + insert
+// adalah dua statement, jadi tanpa lock dua sync bersamaan bisa sama-sama
+// melihat sisa satu slot lalu keduanya masuk. Lock baris di D1 dengan
+// token + kedaluwarsa; pemegang yang crash tidak mengunci selamanya.
+export async function withAccountQuotaLock(env, userId, fn) {
+  if (!userId) return fn();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS account_quota_locks (
+    user_id TEXT PRIMARY KEY, token TEXT NOT NULL, expires_at TEXT NOT NULL)`).run();
+  const token = crypto.randomUUID();
+  let acquired = false;
+  for (let i = 0; i < 100 && !acquired; i++) {
+    const nowMs = Date.now();
+    const res = await env.DB.prepare(
+      `INSERT INTO account_quota_locks (user_id, token, expires_at) VALUES (?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET token = excluded.token, expires_at = excluded.expires_at
+       WHERE account_quota_locks.expires_at <= ?`
+    ).bind(userId, token, new Date(nowMs + 30000).toISOString(), new Date(nowMs).toISOString()).run();
+    acquired = (res?.meta?.changes ?? 0) === 1;
+    if (!acquired) await new Promise((r) => setTimeout(r, 20));
+  }
+  if (!acquired) throw err('Pembuatan akun sedang diproses, coba lagi sebentar', 'account_quota_busy', 409);
+  try { return await fn(); } finally {
+    await env.DB.prepare('DELETE FROM account_quota_locks WHERE user_id = ? AND token = ?')
+      .bind(userId, token).run().catch(() => {});
+  }
+}
+
 // Putuskan akun: hapus destination; koneksi OAuth-nya ikut dihapus hanya
 // bila tidak ada destination lain yang memakainya.
 export async function disconnectAccount(env, user, accountId) {

@@ -1,3 +1,4 @@
+import { validatePublicHttpsUrl } from './http-security.js';
 // Backend media BeresKonten: aset media per user/workspace di D1 (metadata)
 // + R2 binding MEDIA (byte file). Tanpa UI; pemanggil (route/API) yang
 // mengurus auth dan meneruskan user_id/workspace yang bisa diakses user.
@@ -269,18 +270,6 @@ export async function mediaUsage(env, { userId, plan, quotas, quotaBytes } = {})
   };
 }
 
-async function assertQuota(env, { userId, plan, quotas, quotaBytes, addBytes }) {
-  const usage = await mediaUsage(env, { userId, plan, quotas, quotaBytes });
-  if (usage.used_bytes + addBytes > usage.quota_bytes) {
-    throw err(
-      `Kuota media paket tercapai: terpakai ${(usage.used_bytes / MiB).toFixed(1)} MB dari `
-      + `${(usage.quota_bytes / MiB).toFixed(0)} MB. Hapus media lama atau naik paket.`,
-      'media_quota_exceeded', 413,
-      { used_bytes: usage.used_bytes, quota_bytes: usage.quota_bytes, remaining_bytes: usage.remaining_bytes },
-    );
-  }
-  return usage;
-}
 
 async function insertAsset(env, row) {
   const columns = Object.keys(row);
@@ -307,8 +296,12 @@ function assertWorkspaceAccess(input, workspaceId) {
     throw err('Kamu bukan anggota workspace ini', 'not_workspace_member', 403);
   }
 }
-// Upload nyata: validasi -> cek binding (503 jujur) -> kuota -> R2 put ->
-// baris D1. Bila insert gagal, objek R2 dihapus lagi supaya tidak yatim.
+// Upload nyata: validasi -> binding (503 jujur) -> reservasi kuota atomik
+// (baris status 'uploading' disisipkan hanya bila total pemakaian + file
+// ini masih di dalam kuota, dalam satu statement) -> R2 put -> status
+// 'ready'. Upload bersamaan tidak bisa sama-sama lolos cek kuota lama.
+// Gagal di tengah: baris reservasi + objek R2 dihapus. Reservasi basi
+// (>1 jam, proses mati) dibersihkan sebelum reservasi baru.
 export async function uploadMedia(env, input = {}) {
   const userId = requireUserId(input.userId ?? input.user_id);
   const workspaceId = String(input.workspaceId ?? input.workspace_id ?? '').trim() || null;
@@ -323,32 +316,60 @@ export async function uploadMedia(env, input = {}) {
   assertMediaMagicBytes(bytes, contentType);
   const bucket = requireMediaBinding(env);
   await ensureMediaSchema(env);
-  await assertQuota(env, {
-    userId, plan: input.plan, quotas: input.quotas,
-    quotaBytes: input.quotaBytes, addBytes: bytes.byteLength,
-  });
-
+  const db = requireDb(env);
+  const staleBefore = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const { results: stale } = await db.prepare(
+    `SELECT id, storage_key FROM media_assets
+      WHERE user_id = ? AND source = 'upload' AND status = 'uploading' AND created_at < ?`
+  ).bind(userId, staleBefore).all().catch(() => ({ results: [] }));
+  for (const row of stale || []) {
+    if (row.storage_key) await bucket.delete(row.storage_key).catch(() => {});
+    await db.prepare(`DELETE FROM media_assets WHERE id = ? AND status = 'uploading'`).bind(row.id).run().catch(() => {});
+  }
+  const quota = input.quotaBytes != null ? Number(input.quotaBytes) : quotaForPlan(input.plan, input.quotas);
   const id = crypto.randomUUID();
   const filename = sanitizeMediaFilename(input.filename ?? body?.name, ext);
   const storageKey = `media/${encodeURIComponent(userId)}/${id}.${ext}`;
   const checksum = await sha256Hex(bytes);
-  const put = await bucket.put(storageKey, bytes, {
-    httpMetadata: { contentType, cacheControl: 'public, max-age=31536000, immutable' },
-    customMetadata: { asset_id: id, user_id: userId, ...(workspaceId ? { workspace_id: workspaceId } : {}) },
-  });
   const now = nowIso();
   const row = {
     id, user_id: userId, workspace_id: workspaceId, source: 'upload',
     storage_key: storageKey, source_url: null, filename, content_type: contentType,
     size_bytes: bytes.byteLength, width: cleanDimension(input.width),
     height: cleanDimension(input.height), alt_text: cleanAltText(input.altText ?? input.alt_text),
-    checksum, etag: put?.httpEtag || `"sha256-${checksum}"`, status: 'ready',
+    checksum, etag: null, status: 'uploading',
     created_at: now, updated_at: now,
   };
+  const columns = Object.keys(row);
+  const reserved = await db.prepare(
+    `INSERT INTO media_assets (${columns.join(', ')})
+     SELECT ${columns.map(() => '?').join(', ')}
+      WHERE (SELECT COALESCE(SUM(size_bytes), 0) FROM media_assets
+              WHERE user_id = ? AND source = 'upload') + ? <= ?`
+  ).bind(...columns.map((c) => row[c]), userId, bytes.byteLength, quota).run();
+  if ((reserved?.meta?.changes ?? 0) !== 1) {
+    const usage = await mediaUsage(env, { userId, plan: input.plan, quotas: input.quotas, quotaBytes: input.quotaBytes });
+    throw err(
+      `Kuota media paket tercapai: terpakai ${(usage.used_bytes / MiB).toFixed(1)} MB dari `
+      + `${(usage.quota_bytes / MiB).toFixed(0)} MB. Hapus media lama atau naik paket.`,
+      'media_quota_exceeded', 413,
+      { used_bytes: usage.used_bytes, quota_bytes: usage.quota_bytes, remaining_bytes: usage.remaining_bytes },
+    );
+  }
   try {
-    return await insertAsset(env, row);
+    const put = await bucket.put(storageKey, bytes, {
+      httpMetadata: { contentType, cacheControl: 'public, max-age=31536000, immutable' },
+      customMetadata: { asset_id: id, user_id: userId, ...(workspaceId ? { workspace_id: workspaceId } : {}) },
+    });
+    row.etag = put?.httpEtag || `"sha256-${checksum}"`;
+    row.status = 'ready';
+    row.updated_at = nowIso();
+    await db.prepare(`UPDATE media_assets SET status = 'ready', etag = ?, updated_at = ? WHERE id = ? AND status = 'uploading'`)
+      .bind(row.etag, row.updated_at, id).run();
+    return serializeMediaAsset(row);
   } catch (e) {
     await bucket.delete(storageKey).catch(() => {});
+    await db.prepare('DELETE FROM media_assets WHERE id = ?').bind(id).run().catch(() => {});
     throw e;
   }
 }
@@ -358,31 +379,11 @@ export async function uploadMedia(env, input = {}) {
 // validasi host privat tetap dilakukan supaya URL tersimpan tidak berbahaya
 // bila kelak ada proses lain yang mengambilnya.
 export function validateExternalMediaUrl(value) {
-  let url;
-  try { url = new URL(String(value || '').trim()); } catch {
-    throw err('url wajib URL https lengkap', 'invalid_media_url', 400);
+  try {
+    return validatePublicHttpsUrl(value, 'url');
+  } catch {
+    throw err('url wajib https publik tanpa kredensial dan bukan host lokal/privat', 'invalid_media_url', 400);
   }
-  if (url.protocol !== 'https:' || url.username || url.password) {
-    throw err('url wajib https publik tanpa kredensial', 'invalid_media_url', 400);
-  }
-  const host = url.hostname.toLowerCase().replace(/\.$/, '');
-  if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal') || isPrivateIp(host)) {
-    throw err('url tidak boleh menunjuk host lokal atau jaringan privat', 'invalid_media_url', 400);
-  }
-  return url;
-}
-
-function isPrivateIp(host) {
-  const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])];
-    return a === 0 || a === 10 || a === 127 || a >= 240
-      || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
-      || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127)
-      || (a === 198 && (b === 18 || b === 19)) || (a >= 224 && a <= 239);
-  }
-  const v6 = host.replace(/^\[|\]$/g, '');
-  return v6 === '::1' || v6 === '::' || /^fe[89ab]/.test(v6) || /^f[cd]/.test(v6);
 }
 
 // Registrasi metadata dari URL: TANPA fetch, byte tidak disalin, tidak

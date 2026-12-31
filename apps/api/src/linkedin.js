@@ -16,6 +16,7 @@
 // (ownerUserId) agar token tidak bocor antar-user; koneksi legacy tanpa
 // user_id hanya untuk pemanggil tanpa pemilik (master/legacy).
 import { decryptToken, encryptTokenValue } from '../../../packages/shared/src/security.js';
+import { fetchPublicHttps } from './http-security.js';
 
 export const LINKEDIN_MEMBER_SCOPES = 'openid profile email w_member_social';
 export const LINKEDIN_ORG_SCOPES = 'w_organization_social r_organization_social r_organization_admin';
@@ -189,9 +190,12 @@ export async function linkedinToken(env, connectionId, ownerUserId) {
   return data.access_token;
 }
 async function uploadLinkedinImage(env, token, ownerUrn, mediaUrl) {
-  const media = await fetch(mediaUrl);
+  const media = await fetchPublicHttps(mediaUrl, { timeoutMs: 30000 });
   if (!media.ok) throw err('Gambar media_url tidak bisa diambil: HTTP ' + media.status, 'invalid', 400);
+  const declared = Number(media.headers.get('content-length')) || 0;
+  if (declared > 20 * 1024 * 1024) throw err('Gambar media_url melebihi 20 MB', 'invalid', 400);
   const bytes = await media.arrayBuffer();
+  if (bytes.byteLength > 20 * 1024 * 1024) throw err('Gambar media_url melebihi 20 MB', 'invalid', 400);
   const { data } = await linkedinFetch(env, token, 'rest/images?action=initializeUpload', {
     method: 'POST',
     body: JSON.stringify({ initializeUploadRequest: { owner: ownerUrn } }),

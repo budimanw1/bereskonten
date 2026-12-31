@@ -98,9 +98,19 @@ async function upsertGoogleUser(env, profile, request = null) {
   }
   const id = crypto.randomUUID();
   const trialEndsAt = await claimTrial(env, { userId: id, email: profile.email, googleSub: profile.sub, ip: requestIp(request), days: TRIAL_DAYS });
-  await env.DB.prepare('INSERT INTO users (id, email, name, picture, provider, google_sub, google_email, google_connected_at, trial_ends_at, email_verified_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(id, profile.email, profile.name || '', profile.picture || '', 'google', profile.sub || null, profile.email, nowIso, trialEndsAt, nowIso, nowIso, nowIso).run();
-  return id;
+  try {
+    await env.DB.prepare('INSERT INTO users (id, email, name, picture, provider, google_sub, google_email, google_connected_at, trial_ends_at, email_verified_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, profile.email, profile.name || '', profile.picture || '', 'google', profile.sub || null, profile.email, nowIso, trialEndsAt, nowIso, nowIso, nowIso).run();
+    return id;
+  } catch (e) {
+    // Login pertama bersamaan: yang kalah balapan memakai akun pemenang.
+    const winner = (profile.sub
+      ? await env.DB.prepare('SELECT id FROM users WHERE google_sub = ?').bind(profile.sub).first().catch(() => null)
+      : null)
+      || await env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(profile.email).first().catch(() => null);
+    if (winner) return winner.id;
+    throw e;
+  }
 }
 
 export async function createSession(env, userId) {
@@ -113,11 +123,14 @@ export async function createSession(env, userId) {
     throw Object.assign(new Error('Akun ini dinonaktifkan oleh admin BeresKonten. Hubungi admin bila ini keliru.'),
       { code: 'account_disabled', status: 403 });
   }
-  const id = crypto.randomUUID();
+  // Cookie memegang token acak 32 byte; database hanya menyimpan hash
+  // SHA-256-nya, jadi kebocoran database tidak membocorkan sesi hidup.
+  const token = [...crypto.getRandomValues(new Uint8Array(32))]
+    .map((b) => b.toString(16).padStart(2, '0')).join('');
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000).toISOString();
   await env.DB.prepare('INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
-    .bind(id, userId, expiresAt, new Date().toISOString()).run();
-  return id;
+    .bind(await sessionStorageId(token), userId, expiresAt, new Date().toISOString()).run();
+  return token;
 }
 
 export async function handleGoogleAuth(request, env, url, path) {
@@ -225,7 +238,12 @@ export async function handleGoogleAuth(request, env, url, path) {
 
 // --- Sesi login (cookie bk_session -> sessions -> users) ---
 export function sessionIdFromRequest(request) {
-  return ((request.headers.get('cookie') || '').match(/bk_session=([0-9a-f-]{36})/) || [])[1] || null;
+  // Token baru 64 hex; UUID lama diterima selama masa migrasi.
+  return ((request.headers.get('cookie') || '').match(/bk_session=([0-9a-f]{64}|[0-9a-f-]{36})/) || [])[1] || null;
+}
+export async function sessionStorageId(token) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(token)));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 export async function currentUser(env, request) {
@@ -233,29 +251,43 @@ export async function currentUser(env, request) {
   if (!sessionId) return null;
   try {
     await ensureAuthTables(env);
-    const row = await env.DB.prepare(
-      `SELECT u.id, u.email, u.name, u.picture, u.provider, u.trial_ends_at, u.email_verified_at, u.account_type, u.onboarded_at, u.created_at, u.mode, u.timezone, u.google_email, u.google_connected_at, u.status, (u.password_hash IS NOT NULL) AS has_password,
+    const storageId = await sessionStorageId(sessionId);
+    const query = `SELECT u.id, u.email, u.name, u.picture, u.provider, u.trial_ends_at, u.email_verified_at, u.account_type, u.onboarded_at, u.created_at, u.mode, u.timezone, u.google_email, u.google_connected_at, u.status, (u.password_hash IS NOT NULL) AS has_password,
               s.expires_at AS session_expires_at
-       FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?`
-    ).bind(sessionId).first();
+       FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?`;
+    let row = await env.DB.prepare(query).bind(storageId).first();
+    if (!row && sessionId.length === 36) {
+      // Sesi legacy mentah: terima sekali lalu migrasikan id-nya ke hash
+      // agar nilai mentah tidak lagi tinggal di database.
+      row = await env.DB.prepare(query).bind(sessionId).first();
+      if (row) {
+        await env.DB.prepare('UPDATE sessions SET id = ? WHERE id = ?')
+          .bind(storageId, sessionId).run().catch(() => {});
+      }
+    }
     if (!row) return null;
     if (row.status === 'disabled') {
       // Sesi akun nonaktif dicabut, bukan hanya disembunyikan.
-      await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(sessionId).run().catch(() => {});
+      await env.DB.prepare('DELETE FROM sessions WHERE id IN (?, ?)').bind(storageId, sessionId).run().catch(() => {});
       return null;
     }
     if (row.session_expires_at && new Date(row.session_expires_at).getTime() <= Date.now()) {
-      await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(sessionId).run().catch(() => {});
+      await env.DB.prepare('DELETE FROM sessions WHERE id IN (?, ?)').bind(storageId, sessionId).run().catch(() => {});
       return null;
     }
     const trialMs = row.trial_ends_at ? new Date(row.trial_ends_at).getTime() - Date.now() : 0;
-    return { ...row, session_id: sessionId, trial_days_left: Math.max(0, Math.ceil(trialMs / 86400000)), trial_active: trialMs > 0 };
+    return { ...row, session_id: sessionId, session_storage_id: storageId, trial_days_left: Math.max(0, Math.ceil(trialMs / 86400000)), trial_active: trialMs > 0 };
   } catch (e) { return null; }
 }
 
 export async function destroySession(env, request) {
   const sessionId = sessionIdFromRequest(request);
-  if (sessionId) { try { await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(sessionId).run(); } catch (e) {} }
+  if (sessionId) {
+    try {
+      await env.DB.prepare('DELETE FROM sessions WHERE id IN (?, ?)')
+        .bind(await sessionStorageId(sessionId), sessionId).run();
+    } catch (e) {}
+  }
 }
 
 export function userProfileHtml(user) {
