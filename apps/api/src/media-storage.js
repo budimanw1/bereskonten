@@ -296,11 +296,23 @@ const cleanDimension = (value) => {
 };
 const cleanAltText = (value) => String(value || '').trim().slice(0, 500) || null;
 
+
+// Workspace tujuan wajib termasuk workspace yang bisa diakses pemanggil
+// (workspaceIds diteruskan route setelah cek membership). Tanpa daftar
+// itu, workspace_id asing ditolak, bukan dipercaya begitu saja.
+function assertWorkspaceAccess(input, workspaceId) {
+  if (!workspaceId) return;
+  const ids = input.workspaceIds ?? input.workspace_ids;
+  if (!Array.isArray(ids) || !ids.map(String).includes(String(workspaceId))) {
+    throw err('Kamu bukan anggota workspace ini', 'not_workspace_member', 403);
+  }
+}
 // Upload nyata: validasi -> cek binding (503 jujur) -> kuota -> R2 put ->
 // baris D1. Bila insert gagal, objek R2 dihapus lagi supaya tidak yatim.
 export async function uploadMedia(env, input = {}) {
   const userId = requireUserId(input.userId ?? input.user_id);
   const workspaceId = String(input.workspaceId ?? input.workspace_id ?? '').trim() || null;
+  assertWorkspaceAccess(input, workspaceId);
   const body = input.body ?? input.bytes ?? input.file;
   const bytes = await toBytes(body);
   const { contentType, ext } = validateMediaUpload({
@@ -379,6 +391,7 @@ function isPrivateIp(host) {
 export async function registerMediaFromUrl(env, input = {}) {
   const userId = requireUserId(input.userId ?? input.user_id);
   const workspaceId = String(input.workspaceId ?? input.workspace_id ?? '').trim() || null;
+  assertWorkspaceAccess(input, workspaceId);
   const url = validateExternalMediaUrl(input.url ?? input.sourceUrl ?? input.source_url);
   const pathExt = (url.pathname.split('.').pop() || '').toLowerCase();
   const declared = normalizeContentType(input.contentType ?? input.content_type);

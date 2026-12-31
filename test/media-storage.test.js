@@ -125,7 +125,7 @@ test('upload tanpa binding MEDIA: 503 jujur, tidak ada baris yatim', async () =>
 test('upload sukses: byte masuk R2, metadata D1, ekstensi dari MIME', async () => {
   const env = envWithR2();
   const asset = await uploadMedia(env, {
-    userId: 'u1', workspaceId: 'ws1', filename: '../foto produk.exe',
+    userId: 'u1', workspaceId: 'ws1', workspaceIds: ['ws1'], filename: '../foto produk.exe',
     contentType: 'image/png', body: PNG, altText: 'Foto produk',
   });
   assert.equal(asset.source, 'upload');
@@ -173,7 +173,7 @@ test('kuota per plan: default mengikuti paket, parameter bisa menimpa', async ()
 test('register from-url: metadata saja tanpa R2, URL berbahaya ditolak', async () => {
   const env = { DB: mockDb() }; // tanpa MEDIA pun jalan
   const asset = await registerMediaFromUrl(env, {
-    userId: 'u1', workspaceId: 'ws1', url: 'https://cdn.example.com/foto/produk.jpg',
+    userId: 'u1', workspaceId: 'ws1', workspaceIds: ['ws1'], url: 'https://cdn.example.com/foto/produk.jpg',
   });
   assert.equal(asset.source, 'external');
   assert.equal(asset.content_type, 'image/jpeg');
@@ -206,7 +206,7 @@ test('register from-url: metadata saja tanpa R2, URL berbahaya ditolak', async (
 test('list/get/delete menghormati ownership user dan workspace', async () => {
   const env = envWithR2();
   const mine = await uploadMedia(env, {
-    userId: 'u1', workspaceId: 'ws1', filename: 'a.png', contentType: 'image/png', body: PNG,
+    userId: 'u1', workspaceId: 'ws1', workspaceIds: ['ws1'], filename: 'a.png', contentType: 'image/png', body: PNG,
   });
   await uploadMedia(env, { userId: 'u2', filename: 'b.png', contentType: 'image/png', body: PNG });
 

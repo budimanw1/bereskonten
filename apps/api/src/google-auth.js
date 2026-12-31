@@ -6,6 +6,7 @@
 import { A11Y_CSS } from '../../../packages/ui/src/a11y-css.js';
 import { AUTH_CSS, AUTH_BRAND_HTML, GOOGLE_G } from '../../../packages/ui/src/auth-css.js';
 import { claimTrial, requestIp } from './trial-guard.js';
+import { trustedHost } from './http-security.js';
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GOOGLE_USERINFO_URL = 'https://openidconnect.googleapis.com/v1/userinfo';
@@ -51,8 +52,9 @@ export function loginPage({ message = '' } = {}) {
 }
 
 function redirectUri(request, url) {
-  const host = request.headers.get('x-forwarded-host') || url.host;
-  return 'https://' + host + '/auth/google/callback';
+  const host = trustedHost(request, url);
+  const scheme = host.startsWith('localhost') || host.startsWith('127.') ? 'http' : 'https';
+  return scheme + '://' + host + '/auth/google/callback';
 }
 
 function googleConfigured(env) {
@@ -157,7 +159,9 @@ export async function handleGoogleAuth(request, env, url, path) {
     const code = url.searchParams.get('code');
     if (!code) return fail('Kode dari Google tidak ada. Coba masuk lagi dari tombol di bawah.');
     const cookieState = ((request.headers.get('cookie') || '').match(/bk_oauth_state=((?:connect:)?[0-9a-f-]{36})/) || [])[1];
-    if (cookieState && url.searchParams.get('state') !== cookieState) {
+    // CSRF: cookie state wajib ada dan cocok persis. Callback tanpa cookie
+    // (mis. tautan login yang dibuat penyerang) ditolak sebelum tukar kode.
+    if (!cookieState || url.searchParams.get('state') !== cookieState) {
       return fail('Sesi login tidak cocok, mungkin kedaluwarsa. Coba masuk lagi.');
     }
 
@@ -180,6 +184,11 @@ export async function handleGoogleAuth(request, env, url, path) {
     });
     const profile = await profileRes.json().catch(() => ({}));
     if (!profile.email) return fail('Profil Google tidak memuat email, jadi akun BeresKonten belum bisa dibuat.');
+    // Email Google yang belum terverifikasi tidak boleh dicocokkan ke akun
+    // BeresKonten yang sudah ada (pengambilalihan akun lewat email sama).
+    if (!(profile.email_verified === true || profile.email_verified === 'true')) {
+      return fail('Email akun Google ini belum terverifikasi di Google, jadi belum bisa dipakai masuk. Verifikasi dulu di Google lalu coba lagi.');
+    }
 
     if (String(url.searchParams.get('state') || '').startsWith('connect:')) {
       const me = await currentUser(env, request);

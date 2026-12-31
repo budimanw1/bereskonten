@@ -4,6 +4,7 @@
 // Pengiriman email: memakai Resend bila secret RESEND_API_KEY + EMAIL_FROM terpasang.
 // Bila belum terpasang, TIDAK pura-pura terkirim — halaman check-email jujur
 // menyatakan pengiriman belum aktif (token tetap dibuat dan tersimpan hash-nya).
+import { trustedHost } from './http-security.js';
 import { ensureAuthTables, createSession, loginPage, currentUser } from './google-auth.js';
 import { A11Y_CSS } from '../../../packages/ui/src/a11y-css.js';
 import { AUTH_CSS, AUTH_BRAND_HTML, GOOGLE_G } from '../../../packages/ui/src/auth-css.js';
@@ -66,7 +67,7 @@ async function issueVerifyToken(env, userId) {
 }
 // Mengembalikan true hanya bila email benar-benar terkirim lewat provider.
 async function sendVerificationEmail(env, request, url, email, name, token) {
-  const host = request.headers.get('x-forwarded-host') || url.host;
+  const host = trustedHost(request, url);
   const link = `https://${host}/verify-email#token=${token}`;
   const result = await sendVerifyEmail(env, { to: email, name, link, expiresHours: VERIFY_HOURS });
   return result.ok;

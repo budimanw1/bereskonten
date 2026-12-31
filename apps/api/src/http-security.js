@@ -23,6 +23,42 @@ const DEFAULT_ORIGINS = [
   'https://bereskonten-api.devnoca.workers.dev',
 ];
 
+// Host yang boleh dipercaya dari x-forwarded-host (proxy Pages -> Worker).
+// Header itu bisa dipalsukan siapa pun yang memanggil Worker langsung,
+// jadi nilai di luar allowlist ini TIDAK pernah dipakai untuk link
+// email/OAuth, CSRF, atau CORS.
+export const TRUSTED_HOSTS = new Set([
+  'bereskonten.pages.dev',
+  'bereskonten-api.devnoca.workers.dev',
+]);
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+
+export function isTrustedHost(host) {
+  if (!host) return false;
+  const h = String(host).trim().toLowerCase();
+  if (TRUSTED_HOSTS.has(h)) return true;
+  // localhost boleh dengan port berapa pun (dev lokal).
+  const m = h.match(/^(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/);
+  return Boolean(m);
+}
+function isLocalHost(host) {
+  return LOCAL_HOSTS.has(String(host || '').trim().toLowerCase().replace(/:\d{1,5}$/, ''));
+}
+// Host efektif yang aman: x-forwarded-host hanya bila allowlist; selain
+// itu host URL request sendiri bila allowlist/localhost; selain itu
+// fallback domain publik resmi (link tidak pernah menunjuk host asing).
+export function trustedHost(request, url) {
+  const forwarded = request?.headers?.get?.('x-forwarded-host');
+  if (isTrustedHost(forwarded)) return String(forwarded).trim().toLowerCase();
+  const own = url?.host || (() => { try { return new URL(request.url).host; } catch { return ''; } })();
+  if (isTrustedHost(own)) return String(own).toLowerCase();
+  return 'bereskonten.pages.dev';
+}
+export function trustedOrigin(request, url) {
+  const host = trustedHost(request, url);
+  return `${isLocalHost(host) ? 'http' : 'https'}://${host}`;
+}
+
 export function allowedCorsOrigin(request, env = {}) {
   const origin = request.headers.get('origin');
   if (!origin) return null;
@@ -31,9 +67,9 @@ export function allowedCorsOrigin(request, env = {}) {
   const allowed = new Set([...DEFAULT_ORIGINS, ...configured]);
   try {
     const url = new URL(request.url);
-    const forwarded = request.headers.get('x-forwarded-host');
-    if (forwarded) allowed.add(`https://${forwarded}`);
-    allowed.add(url.origin);
+    // x-forwarded-host hanya dipercaya bila dalam allowlist; origin URL
+    // sendiri hanya bila host-nya tepercaya/localhost.
+    allowed.add(trustedOrigin(request, url));
   } catch { /* abaikan URL tak valid */ }
   return allowed.has(origin) ? origin : null;
 }
@@ -65,8 +101,8 @@ export function withSecurityHeaders(request, response, env = {}) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/$/, '') || '/';
   const forwardedProto = request.headers.get('x-forwarded-proto');
-  const https = url.protocol === 'https:' || forwardedProto === 'https'
-    || Boolean(request.headers.get('x-forwarded-host'));
+  const https = url.protocol === 'https:'
+    || (forwardedProto === 'https' && isTrustedHost(request.headers.get('x-forwarded-host')));
   headers.set('content-security-policy', CONTENT_SECURITY_POLICY);
   headers.set('x-content-type-options', 'nosniff');
   headers.set('x-frame-options', 'DENY');

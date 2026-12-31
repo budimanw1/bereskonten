@@ -141,7 +141,7 @@ export async function linkedinConnection(env, connectionId, ownerUserId) {
     ? await env.DB.prepare("SELECT * FROM connections WHERE id = ? AND platform = 'linkedin'").bind(connectionId).first().catch(() => null)
     : ownerUserId
       ? await env.DB.prepare("SELECT * FROM connections WHERE platform = 'linkedin' AND user_id = ? ORDER BY created_at DESC LIMIT 1").bind(ownerUserId).first().catch(() => null)
-      : await env.DB.prepare("SELECT * FROM connections WHERE platform = 'linkedin' ORDER BY created_at DESC LIMIT 1").first().catch(() => null);
+      : null; // tanpa pemilik tidak ada fallback koneksi global
   if (row && ownerUserId && row.user_id && row.user_id !== ownerUserId) {
     throw err('Koneksi LinkedIn ini milik user lain', 'needs_reauth', 403);
   }
