@@ -1,0 +1,107 @@
+// Scoped to sign in, registration and welcome. Verification keeps its compact card.
+export const accessStyles = `
+body:has(.auth-split,#wiz){
+  --bk-navy:#14213d;--bk-ink:#14213d;--bk-action:#a3164f;--bk-hover:#82113f;
+  --bk-muted:#4a5568;--bk-line:#e2e6ed;--bk-page:#f6f7fa;--bk-field:.5rem;
+  --bk-pink-btn:var(--bk-action);--bk-pink-btn-hover:var(--bk-hover);
+  grid-template-columns:minmax(0,1fr)
+}
+body:has(.auth-split){padding:0;background:white}
+.auth-split{
+  width:100%;min-height:100dvh;box-shadow:none;border-radius:0;
+  grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr
+}
+.auth-split .brand-panel{
+  display:flex;justify-content:center;padding:1rem 1rem 0;background:white;
+  border-radius:0;gap:0;align-items:center
+}
+.auth-split .brand-top{color:var(--bk-navy)}
+.auth-split .brand-name span{color:var(--bk-action)}
+.auth-split .brand-top img{width:2.375rem;height:2.375rem}
+.auth-split .brand-panel :is(.pitch,small){display:none}
+.auth-split main.card{
+  display:flex;flex-direction:column;justify-content:center;
+  width:min(100%,25.75rem);justify-self:center;min-width:0;
+  border:0;box-shadow:none;border-radius:0;padding:1rem
+}
+.auth-split main.card>*{min-width:0}
+.auth-split .back,:is(.auth-split,.card:has(#wiz)) .legal a{color:var(--bk-muted);font-weight:500}
+:is(.auth-split,.card:has(#wiz)) .back{width:fit-content;max-width:100%;padding:0;text-decoration:none;min-height:2.75rem}
+:is(.auth-split,.card:has(#wiz)) .back:hover{text-decoration:underline}
+:is(.auth-split,.card:has(#wiz)) :is(h1,.sub){text-align:left;text-wrap:balance;overflow-wrap:anywhere}
+:is(.auth-split,.card:has(#wiz)) h1{font-size:clamp(1.5rem,4vw,1.75rem);line-height:1.25;font-weight:650}
+:is(.auth-split,.card:has(#wiz)) .sub{font-size:.9375rem}
+:is(.auth-split,.card:has(#wiz)) :is(.google,.google-btn){margin-top:1.5rem}
+:is(.auth-split,.card:has(#wiz)) .divider{margin:1rem 0}
+:is(.auth-split,.card:has(#wiz)) :is(.google,.google-btn,.btn,.field input){min-height:3rem;font-size:1rem}
+:is(.auth-split,.card:has(#wiz)) :is(.google,.google-btn,.btn){font-size:.9375rem;font-weight:600;overflow-wrap:anywhere}
+:is(.auth-split,.card:has(#wiz)) .btn:not(.ghost){background:var(--bk-action);color:white}
+:is(.auth-split,.card:has(#wiz)) .btn:not(.ghost):hover{background:var(--bk-hover)}
+:is(.auth-split,.card:has(#wiz)) .auth-form{gap:1rem}
+:is(.auth-split,.card:has(#wiz)) .field{grid-template-columns:minmax(0,1fr);gap:.375rem}
+:is(.auth-split,.card:has(#wiz)) .field label{font-weight:550;line-height:1.4}
+:is(.auth-split,.card:has(#wiz)) .secret{display:flex;align-items:center;border:1px solid var(--bk-control);border-radius:var(--bk-field)}
+:is(.auth-split,.card:has(#wiz)) .secret input{flex:1;min-width:0;border:0;min-height:calc(3rem - 2px)}
+:is(.auth-split,.card:has(#wiz)) #reveal{background:none;color:var(--bk-navy);border:0;padding:.375rem .75rem;font-size:.8125rem;font-weight:600;min-height:2.75rem;cursor:pointer}
+:is(.auth-split,.card:has(#wiz)) #reveal:hover{text-decoration:underline}
+:is(.auth-split,.card:has(#wiz)) .field-error{color:var(--bk-danger)}
+:is(.auth-split,.card:has(#wiz)) .field :is(input[aria-invalid],.secret:has([aria-invalid])){border-color:var(--bk-danger)!important}
+:is(.auth-split,.card:has(#wiz)) .banner{margin-top:1rem;color:#82113f;background:#fff0f6;border-color:#efb7c9}
+:is(.auth-split,.card:has(#wiz)) .switch{margin-top:.5rem}
+:is(.auth-split,.card:has(#wiz)) .switch a{min-height:2.75rem}
+:is(.auth-split,.card:has(#wiz)) .legal{font-size:.75rem;margin-top:.5rem;text-wrap:pretty}
+:is(.auth-split,.card:has(#wiz)) [aria-busy=true]{cursor:progress}
+body:has(#wiz){padding:clamp(.75rem,4vw,2rem);background:var(--bk-page)}
+main.card:has(#wiz){width:min(100%,34rem);border-radius:1rem;padding:clamp(1rem,4vw,2rem)}
+main.card:has(#wiz) .tagline{display:none}
+main.card:has(#wiz) .logo{text-align:left;font-size:1.125rem;margin-bottom:1.25rem}
+main.card:has(#wiz) .legal{border-top:1px solid var(--bk-line);padding-top:.875rem;margin-top:1rem}
+#wiz{margin-top:1.5rem}
+#wiz section{padding:0;border:0}
+#wiz section+section{margin-top:1rem}
+#wiz button.btn.ghost{background:white;color:var(--bk-action);border-color:var(--bk-control)}
+#wiz button.btn.ghost:hover{background:var(--bk-tint)}
+#wiz .google{overflow-wrap:anywhere}
+#wiz progress{margin-bottom:.875rem}
+#wiz .step-back:hover{text-decoration-thickness:2px}
+.step-meta{display:flex;align-items:center;gap:1rem;color:var(--bk-muted);font-size:.8125rem;font-weight:600}
+#wiz progress{flex:1;min-width:0}
+#wiz h2{margin:1.25rem 0 .75rem;font-size:1.125rem;text-wrap:balance}
+#wiz p{font-size:.9375rem;color:var(--bk-muted)}
+#wiz label{border-radius:.5rem;margin-top:.625rem;padding:1rem;gap:.125rem .875rem;line-height:1.45}
+#wiz label:hover{border-color:var(--bk-action)}
+#wiz label:has(:checked){box-shadow:inset 0 0 0 1px var(--bk-action)}
+#wiz label:has(:focus-visible){outline:3px solid var(--bk-focus);outline-offset:2px}
+#wiz label b{font-weight:600;font-size:1rem}
+#wiz .btn{margin-top:1.5rem}
+#wiz .step-back{color:var(--bk-muted);display:block;margin:.5rem auto 0}
+@media(min-width:860px){
+  .auth-split{grid-template-columns:minmax(0,2fr) minmax(0,3fr);grid-template-rows:1fr}
+  .auth-split .brand-panel{flex-direction:column;align-items:start;justify-content:space-between;
+    background:var(--bk-navy);padding:clamp(2rem,4vw,5rem);gap:3rem}
+  .auth-split .brand-panel :is(.pitch,small){display:block}
+  .auth-split .brand-top{color:white}
+  .auth-split .brand-name span{color:#ff9ec3}
+  .auth-split main.card{padding-block:4.5rem}
+  .auth-split .brand-panel .brand-top:focus-visible{outline-color:white!important}
+  .auth-split main.card>.back{position:absolute;top:1rem;left:calc(40% + 1.5rem)}
+  .pitch{max-width:28rem}
+  .pitch p{font-size:clamp(2rem,3.2vw,2.5rem);font-weight:500;line-height:1.18;letter-spacing:-.035em;text-wrap:balance}
+  .pitch span{display:block;margin-top:1.25rem;line-height:1.65;color:#dbe4f5}
+  .brand-panel small{color:#c4d2e7;font-size:.8125rem;line-height:1.75}
+
+}
+@media(max-height:800px){
+  .auth-split main.card{padding-block:.5rem}
+  .auth-split main.card>.back{position:static;align-self:start}
+  :is(.auth-split,.card:has(#wiz)) .auth-form{gap:.625rem}
+  :is(.auth-split,.card:has(#wiz)) .divider{margin:.625rem 0}
+  :is(.auth-split,.card:has(#wiz)) :is(.google,.google-btn),:is(.auth-split,.card:has(#wiz)) .legal{margin-top:.5rem}
+
+}
+@media(max-width:22rem){
+  :is(.auth-split,.card:has(#wiz)) .secret{flex-wrap:wrap}
+  :is(.auth-split,.card:has(#wiz)) .secret input{flex-basis:100%}
+  :is(.auth-split,.card:has(#wiz)) #reveal{margin-left:auto}
+}
+`;

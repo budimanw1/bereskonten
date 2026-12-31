@@ -1,0 +1,115 @@
+export const accessClient = `
+document.addEventListener('DOMContentLoaded', () => {
+  const form = document.querySelector('.auth-form');
+  if (!form) return;
+  const main = form.closest('main');
+  main.id = 'utama';
+  main.tabIndex = -1;
+  const google = main.querySelector('.google,.google-btn');
+  if (google) google.dataset.leave = '';
+  const back = main.querySelector('.back') || document.createElement('a');
+  back.href = '/';
+  back.className = 'back';
+  back.textContent = '← Kembali ke beranda';
+  main.prepend(back);
+  const password = document.getElementById('f-password');
+  const status = document.createElement('p');
+  status.className = 'sr-only';
+  status.setAttribute('role','status');
+  form.after(status);
+  const reveal = document.createElement('button');
+  if (password) {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'secret';
+    password.before(wrapper);
+    reveal.type = 'button';
+    reveal.id = 'reveal';
+    reveal.textContent = 'Lihat';
+    reveal.setAttribute('aria-controls', password.id);
+    reveal.setAttribute('aria-label', 'Lihat kata sandi');
+    wrapper.append(password, reveal);
+    const hint = wrapper.closest('.field').querySelector('small');
+    if (hint) {
+      hint.id = 'password-hint';
+      password.setAttribute('aria-describedby', hint.id);
+      wrapper.after(hint);
+    }
+    reveal.hidden = false;
+    reveal.onclick = () => {
+      const visible = password.type === 'password';
+      password.type = visible ? 'text' : 'password';
+      reveal.textContent = visible ? 'Sembunyikan' : 'Lihat';
+      reveal.setAttribute('aria-label', visible ? 'Sembunyikan kata sandi' : 'Lihat kata sandi');
+    };
+  }
+  const banner = main.querySelector('.banner');
+  if (banner) {
+    banner.tabIndex = -1;
+    banner.focus();
+  }
+  const connection = document.createElement('p');
+  connection.className = 'banner';
+  connection.setAttribute('role', 'alert');
+  connection.hidden = true;
+  form.before(connection);
+  function networkNote() {
+    connection.hidden = navigator.onLine;
+    connection.textContent = navigator.onLine ? '' : 'Perangkat sedang offline. Periksa koneksi sebelum melanjutkan.';
+  }
+  window.addEventListener('offline', networkNote);
+  window.addEventListener('online', networkNote);
+  networkNote();
+  for (const input of form.querySelectorAll('.field input')) {
+    const error = document.createElement('small');
+    error.id = input.id + '-error';
+    error.className = 'field-error';
+    error.hidden = true;
+    input.closest('.field').append(error);
+    const hint = input.getAttribute('aria-describedby') || '';
+    input.addEventListener('invalid', () => {
+      error.textContent = input.validity.valueMissing ? 'Lengkapi kolom ini.' :
+        input.validity.typeMismatch ? 'Masukkan alamat email yang valid.' : input.validationMessage;
+      error.hidden = false;
+      input.setAttribute('aria-invalid', 'true');
+      input.setAttribute('aria-describedby', (hint + ' ' + error.id).trim());
+    });
+    input.addEventListener('input', () => {
+      error.hidden = true;
+      input.removeAttribute('aria-invalid');
+      input.setAttribute('aria-describedby', hint);
+    });
+  }
+  let busy, original, timer;
+  function restore() {
+    clearTimeout(timer);
+    if (!busy) return;
+    busy.replaceChildren(...original);
+    busy.removeAttribute('aria-busy');
+    busy.removeAttribute('aria-disabled');
+    status.textContent = '';
+    busy = null;
+  }
+  function wait(event, control, message) {
+    if (busy) return event.preventDefault();
+    connection.hidden = true;
+    busy = control;
+    original = Array.from(control.childNodes);
+    control.setAttribute('aria-busy', 'true');
+    control.setAttribute('aria-disabled', 'true');
+    control.textContent = status.textContent = message;
+    timer = setTimeout(() => {
+      restore();
+      connection.textContent = 'Belum ada respons. Periksa koneksi sebelum mencoba lagi.';
+      connection.hidden = false;
+    }, 15000);
+  }
+  form.addEventListener('submit', event => wait(event, form.querySelector('[type=submit]'), 'Memproses…'));
+  document.querySelectorAll('[data-leave]').forEach(link => link.addEventListener('click', event => {
+    if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) wait(event, link, 'Menghubungkan…');
+  }));
+  window.addEventListener('pageshow', () => { restore(); networkNote(); });
+  window.addEventListener('pagehide', () => {
+    restore();
+    if (password?.type === 'text') reveal.click();
+  });
+});`;
