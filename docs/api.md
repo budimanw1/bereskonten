@@ -167,3 +167,16 @@ dan provider), workspace dan anggota, akun sosial per platform, post dan
 delivery per status, revenue invoice QRIS terbayar (total, 30 hari,
 pending, per paket), voucher, dan error 24 jam/7 hari. Setiap pembacaan
 dicatat ke `admin_audit_logs` sebagai `admin.summary.view`.
+
+Database super admin tahap 2: `users.status` (`active` bawaan,
+`disabled` untuk akun nonaktif) dan `users.disabled_at`;
+`admin_audit_logs` diperluas `target_type`, `target_id`,
+`before_value`, `after_value`, dan `reason` (nilai sebelum/sesudah
+JSON tersanitasi, kunci secret dibuang). Index users untuk
+email/nama (lower), paket, status, `created_at`, `trial_ends_at`,
+serta index audit per target dan pelaku. Migrasi idempoten di
+`ensureAdminSchema()`, file manual dan rollback di
+`worker/migrations/2026-12-31-admin-stage2-database.sql` dan
+`.rollback.sql`; rollback membuang kolom tahap 2 beserta isinya dan
+harus bersama rollback kode, kalau tidak migrasi terpasang lagi
+otomatis. Penegakan akun nonaktif menyusul tahap aksi.

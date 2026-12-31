@@ -2,6 +2,10 @@
 
 ## 31 Desember 2026
 
+- Database super admin tahap 2: `users.status`/`disabled_at`, audit log
+  diperluas target, nilai sebelum/sesudah, dan alasan, index users
+  email/nama/paket/status/tanggal daftar/trial, migrasi idempoten plus
+  skrip rollback di `worker/migrations/`.
 - Keamanan super admin tahap 1: middleware satu pintu semua `/v1/admin/*`
   (401 tanpa login, 403 bukan super admin, rate limit, CSRF aksi sesi),
   super admin hanya `users.is_admin` lewat migrasi/database, email

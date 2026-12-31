@@ -1,4 +1,4 @@
-// Super admin BeresKonten: keamanan tahap 1 + ringkasan backend.
+// Super admin BeresKonten: keamanan tahap 1, database tahap 2, ringkasan.
 // Hanya super admin dari database: users.is_admin = 1, ditetapkan lewat
 // migrasi/database, tidak lewat API, env, atau data kiriman klien.
 // Pemeriksaan selalu di backend; role workspace (owner/admin/member) dan
@@ -17,6 +17,35 @@ function json(body, status = 200) {
   });
 }
 
+export const ADMIN_STAGE2_MIGRATION_ID = '2026-12-31-super-admin-stage2-database';
+
+// Index users untuk pencarian/pengurutan daftar pengguna super admin
+// (tahap 3) dan index audit per target/pelaku. Nama index stabil agar
+// skrip rollback bisa melepasnya satu per satu.
+export const ADMIN_STAGE2_INDEXES = [
+  'CREATE INDEX IF NOT EXISTS idx_users_email_lower ON users(lower(email))',
+  'CREATE INDEX IF NOT EXISTS idx_users_name_lower ON users(lower(name))',
+  'CREATE INDEX IF NOT EXISTS idx_users_plan ON users(plan)',
+  'CREATE INDEX IF NOT EXISTS idx_users_status ON users(status)',
+  'CREATE INDEX IF NOT EXISTS idx_users_created_at ON users(created_at DESC)',
+  'CREATE INDEX IF NOT EXISTS idx_users_trial_ends_at ON users(trial_ends_at)',
+  'CREATE INDEX IF NOT EXISTS idx_admin_audit_target ON admin_audit_logs(target_type, target_id, created_at DESC)',
+  'CREATE INDEX IF NOT EXISTS idx_admin_audit_actor ON admin_audit_logs(actor_user_id, created_at DESC)',
+];
+
+async function addMissingColumns(env, table, columns) {
+  const cols = await env.DB.prepare(`PRAGMA table_info(${table})`).all()
+    .catch(() => ({ results: [] }));
+  const have = new Set((cols.results || []).map((c) => c.name));
+  if (!have.size) return false; // tabel belum ada; jangan catat migrasi
+  for (const [col, type] of columns) {
+    if (!have.has(col)) {
+      try { await env.DB.prepare(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`).run(); } catch {}
+    }
+  }
+  return true;
+}
+
 export async function ensureAdminSchema(env) {
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS admin_audit_logs (
     id TEXT PRIMARY KEY,
@@ -25,6 +54,11 @@ export async function ensureAdminSchema(env) {
     action TEXT NOT NULL,
     auth_method TEXT,
     detail TEXT,
+    target_type TEXT,
+    target_id TEXT,
+    before_value TEXT,
+    after_value TEXT,
+    reason TEXT,
     created_at TEXT NOT NULL
   )`).run();
   await env.DB.prepare(
@@ -35,12 +69,32 @@ export async function ensureAdminSchema(env) {
     applied_at TEXT NOT NULL
   )`).run();
   // Kolom super admin/paket ditambah aman bila DB lama belum punya.
-  for (const [col, type] of [
+  const usersReady = await addMissingColumns(env, 'users', [
+    ['email', 'TEXT'], ['name', 'TEXT'],
     ['is_admin', 'INTEGER DEFAULT 0'], ['plan', 'TEXT'],
     ['plan_expires_at', 'TEXT'], ['trial_ends_at', 'TEXT'],
     ['provider', 'TEXT'], ['created_at', 'TEXT'],
-  ]) {
-    try { await env.DB.prepare(`ALTER TABLE users ADD COLUMN ${col} ${type}`).run(); } catch {}
+    // Tahap 2: status akun. 'active' bawaan; 'disabled' diisi aksi
+    // super admin tahap 4, penegakannya (sesi/API key/cron) juga tahap 4.
+    ['status', "TEXT NOT NULL DEFAULT 'active'"], ['disabled_at', 'TEXT'],
+  ]);
+  // Tahap 2: audit log diperluas target + nilai sebelum/sesudah + alasan.
+  // Baris lama tetap utuh, kolom baru kosong untuk aksi lama.
+  await addMissingColumns(env, 'admin_audit_logs', [
+    ['target_type', 'TEXT'], ['target_id', 'TEXT'],
+    ['before_value', 'TEXT'], ['after_value', 'TEXT'], ['reason', 'TEXT'],
+  ]);
+  if (usersReady) {
+    // Data lama tanpa status dianggap aktif; tidak ada akun yang
+    // tiba-tiba nonaktif karena migrasi.
+    await env.DB.prepare(
+      "UPDATE users SET status = 'active' WHERE status IS NULL OR status = ''"
+    ).run().catch(() => {});
+    for (const sql of ADMIN_STAGE2_INDEXES) {
+      try { await env.DB.prepare(sql).run(); } catch {}
+    }
+    await env.DB.prepare('INSERT OR IGNORE INTO admin_migrations (id, applied_at) VALUES (?, ?)')
+      .bind(ADMIN_STAGE2_MIGRATION_ID, new Date().toISOString()).run().catch(() => {});
   }
   // Migrasi bootstrap satu kali: akun pemilik lama yang sebelumnya lolos
   // lewat email hardcoded kini ditetapkan di database. Setelah migrasi ini
@@ -93,7 +147,26 @@ export async function requireSuperAdmin(env, request, {
   return { ok: true, user, authMethod };
 }
 
-export async function recordAdminAudit(env, { actor, action, authMethod = null, detail = null, now = Date.now() }) {
+// Nilai sebelum/sesudah tidak boleh membawa secret ke audit log.
+const AUDIT_SECRET_KEY = /password|passwd|secret|token|api[_-]?key|authorization|cookie|hash/i;
+function sanitizeAuditValue(value, depth = 0) {
+  if (value == null || depth > 4) return value ?? null;
+  if (Array.isArray(value)) return value.slice(0, 50).map((v) => sanitizeAuditValue(v, depth + 1));
+  if (typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value)
+      .filter(([k]) => !AUDIT_SECRET_KEY.test(k))
+      .map(([k, v]) => [k, sanitizeAuditValue(v, depth + 1)]));
+  }
+  return typeof value === 'string' ? value.slice(0, 500) : value;
+}
+const auditJson = (value) => (value == null
+  ? null : JSON.stringify(sanitizeAuditValue(value)).slice(0, 2000));
+
+export async function recordAdminAudit(env, {
+  actor, action, authMethod = null, detail = null,
+  targetType = null, targetId = null, before = null, after = null,
+  reason = null, now = Date.now(),
+}) {
   await ensureAdminSchema(env);
   const row = {
     id: crypto.randomUUID(),
@@ -101,14 +174,21 @@ export async function recordAdminAudit(env, { actor, action, authMethod = null, 
     actor_email: actor?.email ? String(actor.email).toLowerCase() : null,
     action: String(action).slice(0, 100),
     auth_method: authMethod ? String(authMethod).slice(0, 30) : null,
-    detail: detail == null ? null : JSON.stringify(detail).slice(0, 2000),
+    detail: auditJson(detail),
+    target_type: targetType ? String(targetType).slice(0, 50) : null,
+    target_id: targetId ? String(targetId).slice(0, 100) : null,
+    before_value: auditJson(before),
+    after_value: auditJson(after),
+    reason: reason ? String(reason).slice(0, 500) : null,
     created_at: iso(now),
   };
   await env.DB.prepare(
-    `INSERT INTO admin_audit_logs (id, actor_user_id, actor_email, action, auth_method, detail, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO admin_audit_logs (id, actor_user_id, actor_email, action, auth_method,
+       detail, target_type, target_id, before_value, after_value, reason, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(row.id, row.actor_user_id, row.actor_email, row.action,
-    row.auth_method, row.detail, row.created_at).run();
+    row.auth_method, row.detail, row.target_type, row.target_id,
+    row.before_value, row.after_value, row.reason, row.created_at).run();
   return row;
 }
 
