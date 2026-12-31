@@ -37,7 +37,7 @@ export function compose({destinations=[], slot, times, queueMessage, error}) {
     <div class="bk-row"><a class="bk-button bk-button--primary" href="/dashboard/accounts">Periksa akun sosial</a>
     <a class="bk-button" href="/dashboard/compose">Muat ulang</a></div></section>`;
 
-  return `<div class="bk-ui cp" id="cp" data-workspace="${esc(slot?.workspace_id)}">
+  return `<div class="bk-ui cp" id="cp" data-recovery-workspace="${esc(slot?.workspace_id || times?.workspace_id || '')}" data-workspace="${esc(slot?.workspace_id)}">
     <noscript>Aktifkan JavaScript untuk menyusun dan mengirim post.</noscript>
     <div id="cp-editor" class="cp-layout">
       <section class="bk-card cp-box cp-accounts" aria-labelledby="cp-targets">
@@ -52,7 +52,8 @@ export function compose({destinations=[], slot, times, queueMessage, error}) {
           <span class="bk-help" id="cp-count"></span></div>
         <label class="bk-field">Versi caption<select class="bk-input" id="cp-version"><option value="">Semua akun</option></select></label>
         <label class="bk-field"><span id="cp-label">Caption utama</span>
-          <textarea class="bk-input" rows="7" id="cp-text" aria-describedby="cp-tip cp-count" placeholder="Tulis caption untuk semua akun…"></textarea></label>
+          <textarea class="bk-input" rows="7" id="cp-text" aria-describedby="cp-tip cp-count cp-recovery" placeholder="Tulis caption untuk semua akun…"></textarea>
+          <small id="cp-recovery" class="bk-help">Caption dan media tidak dicadangkan di browser. Simpan draf sebelum meninggalkan halaman.</small></label>
         <div class="cp-between"><p class="bk-help" id="cp-tip"></p>
           <button class="bk-button" type="button" id="cp-reset" hidden>Gunakan caption utama</button></div>
         <label class="bk-field">URL media<input class="bk-input" type="url" inputmode="url" id="cp-url" placeholder="https://" aria-describedby="cp-media"></label>

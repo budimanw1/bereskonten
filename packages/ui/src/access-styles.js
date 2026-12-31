@@ -1,24 +1,26 @@
+import { publicTheme } from './public-theme.js';
 import { publicPalette } from './ui-system.js';
 // Only auth and welcome documents include this stylesheet.
 export const accessStyles = `
 ${publicPalette}
+${publicTheme}
 html{font-size:100%}
 body{
   --bk-field:.5rem;
   --bk-pink-btn:var(--bk-action);--bk-pink-btn-hover:var(--bk-hover);
   grid-template-columns:minmax(0,1fr)
 }
-body:has(.auth-split){padding:0;background:white}
+body:has(.auth-split){padding:0;background:var(--bk-paper)}
 .auth-split{
   width:100%;min-height:100dvh;box-shadow:none;border-radius:0;
   grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr
 }
 .auth-split .brand-panel{
-  display:flex;justify-content:center;padding:1rem 1rem 0;background:white;
+  display:flex;justify-content:center;padding:1rem 1rem 0;background:var(--bk-paper);
   border-radius:0;gap:0;align-items:center
 }
-.auth-split .brand-top{color:var(--bk-navy)}
-.auth-split .brand-name span{color:var(--bk-action)}
+.auth-split .brand-top{color:var(--bk-ink)}
+.auth-split .brand-name span{color:var(--bk-link)}
 .auth-split .brand-top img{width:2.375rem;height:2.375rem}
 .auth-split .brand-panel :is(.pitch,small){display:none}
 .auth-split main.card{
@@ -44,7 +46,7 @@ body:has(.auth-split){padding:0;background:white}
 :is(.auth-split,.card:has(#wiz)) .field label{font-weight:550;line-height:1.4}
 :is(.auth-split,.card:has(#wiz)) .secret{display:flex;align-items:center;border:1px solid var(--bk-control);border-radius:var(--bk-field)}
 :is(.auth-split,.card:has(#wiz)) .secret input{flex:1;min-width:0;border:0;min-height:calc(3rem - 2px)}
-:is(.auth-split,.card:has(#wiz)) #reveal{background:none;color:var(--bk-navy);border:0;padding:.375rem .75rem;font-size:.8125rem;font-weight:600;min-height:2.75rem;cursor:pointer}
+:is(.auth-split,.card:has(#wiz)) #reveal{background:none;color:var(--bk-ink);border:0;padding:.375rem .75rem;font-size:.8125rem;font-weight:600;min-height:2.75rem;cursor:pointer}
 :is(.auth-split,.card:has(#wiz)) #reveal:hover{text-decoration:underline}
 :is(.auth-split,.card:has(#wiz)) .field-error{color:var(--bk-danger)}
 :is(.auth-split,.card:has(#wiz)) .field :is(input[aria-invalid],.secret:has([aria-invalid])){border-color:var(--bk-danger)!important}
@@ -61,7 +63,7 @@ main.card:has(#wiz) .legal{border-top:1px solid var(--bk-line);padding-top:.875r
 #wiz{margin-top:1.5rem}
 #wiz section{padding:0;border:0}
 #wiz section+section{margin-top:1rem}
-#wiz button.btn.ghost{background:white;color:var(--bk-action);border-color:var(--bk-control)}
+#wiz button.btn.ghost{background:var(--bk-paper);color:var(--bk-link);border-color:var(--bk-control)}
 #wiz button.btn.ghost:hover{background:var(--bk-tint)}
 #wiz .google{overflow-wrap:anywhere}
 #wiz progress{margin-bottom:.875rem}
@@ -70,7 +72,7 @@ main.card:has(#wiz) .legal{border-top:1px solid var(--bk-line);padding-top:.875r
 #wiz h2:focus-visible{outline-offset:4px}
 #wiz label input[type=radio]{grid-row:1/span 2;align-self:center;margin:0}
 #wiz label b,#wiz label span{grid-column:2;min-width:0;overflow-wrap:anywhere}
-#wiz label:has(:checked) b{color:var(--bk-action)}
+#wiz label:has(:checked) b{color:var(--bk-link)}
 #wiz [data-step="2"] .google{margin-top:.75rem}
 #wiz [data-step="3"] .btn.ghost{margin-top:.625rem}
 #wiz :is(.step-back,.google,.btn):focus-visible{outline-offset:3px}
@@ -94,7 +96,7 @@ main.card:has(#wiz) .legal{border-top:1px solid var(--bk-line);padding-top:.875r
 #wiz h2{margin:1.25rem 0 .75rem;font-size:1.125rem;text-wrap:balance}
 #wiz p{font-size:.9375rem;color:var(--bk-muted)}
 #wiz label{border-radius:.5rem;margin-top:.625rem;padding:1rem;gap:.125rem .875rem;line-height:1.45}
-#wiz label:hover{border-color:var(--bk-action)}
+#wiz label:hover{border-color:var(--bk-link)}
 #wiz label:has(:checked){box-shadow:inset 0 0 0 1px var(--bk-action)}
 #wiz label:has(:focus-visible){outline:3px solid var(--bk-focus);outline-offset:2px}
 #wiz label b{font-weight:600;font-size:1rem}
@@ -129,4 +131,24 @@ main.card:has(#wiz) .legal{border-top:1px solid var(--bk-line);padding-top:.875r
   :is(.auth-split,.card:has(#wiz)) .secret input{flex-basis:100%}
   :is(.auth-split,.card:has(#wiz)) #reveal{margin-left:auto}
 }
+body main.card{background:var(--bk-paper);color:var(--bk-ink);overflow-wrap:anywhere}
+main.card :is(input,select,.google,.google-btn,.secret){background:var(--bk-paper);color:var(--bk-ink)}
+main.card :is(.google,.google-btn):hover{background:var(--bk-page)}
+main.card :is(a:not(.btn,.back,.recover,.google,.google-btn),.logo span){color:var(--bk-link)}
+main.card .banner.ok{color:#09553b}
+body main.card .banner:not(.ok){background:var(--bk-tint);color:var(--bk-ink);border-color:var(--bk-control)}
+main.card .banner a:not(.btn){color:inherit;text-decoration:underline}
+main.card .field{grid-template-columns:minmax(0,1fr);gap:.375rem}
+main.card .field>input:not([type=radio]),main.card .btn{min-height:3rem;font-size:1rem}
+main.card .field label{display:flex;flex-wrap:wrap;gap:.25rem .75rem}
+main.card :is(.back,.recover){color:var(--bk-muted)}
+main.card .caps{color:var(--bk-muted);font-size:.875rem}
+main.card #reveal[aria-pressed=true]{text-decoration:underline}
+main.card :is(.btn,.google,.google-btn)[aria-busy=true]{cursor:progress;outline:2px dashed currentColor;outline-offset:-5px}
+main.card .field input:user-invalid{border-color:var(--bk-danger)!important}
+main.card .field-error{font-size:.875rem}
+main.card #wiz .step-back{color:var(--bk-link)}
+main.card #wiz label:focus-within{outline:3px solid var(--bk-focus);outline-offset:3px}
+main.card .links a{display:inline-flex;align-items:center;min-height:2.75rem}
+main.card #wiz label:has(:checked){border-color:var(--bk-link);box-shadow:inset 0 0 0 1px var(--bk-link)}
 `;

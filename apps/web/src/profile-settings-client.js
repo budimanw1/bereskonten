@@ -94,6 +94,7 @@ export const profileClient = `
     }
     if (fresh?.elements.workspace_id.value!==workspace) return false;
     one('#jam-posting form').replaceWith(fresh);
+    fresh.dispatchEvent(new Event('bk-slots-loaded',{bubbles:true}));
     syncSlots();
     return true;
   }
@@ -136,6 +137,7 @@ export const profileClient = `
         msg.textContent = error || (url.pathname==='/login'?'Sesi berakhir. Masuk kembali.':'Penyimpanan belum terkonfirmasi. Periksa koneksi dan muat ulang.');
       } else {
         dirty.delete(form);
+        form.dispatchEvent(new Event('bk-saved'));
         if (data.has('theme')) syncTheme(data.get('theme'));
         let message = 'Perubahan tersimpan.';
         if (fields.workspace_id) {
@@ -202,6 +204,7 @@ export const profileClient = `
       const result = await response.json();
       if (response.ok && result.ok===true) {
         dirty.clear();
+        document.dispatchEvent(new Event('bk-account-removed'));
         location.replace('/login');
         return;
       }

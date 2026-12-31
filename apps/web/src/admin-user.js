@@ -1,5 +1,14 @@
 export const adminUserClient = String.raw`
 const dialog=$('detail'), panel=$('panel');
+let adminDirty=false;
+function discardAction() {
+  if (saving || (adminDirty && !window.confirm('Tinggalkan perubahan? Alasan dan pilihan yang belum disimpan akan hilang.'))) return false;
+  adminDirty=false;
+  return true;
+}
+window.addEventListener('beforeunload',e=>{
+  if (adminDirty || saving) {e.preventDefault();e.returnValue='';}
+});
 let detailSeq=0, saving=false, returnFocus;
 function usersTable(users) {
   return table(['Pengguna','Paket','Status','Akun / post','Terdaftar','Tindakan'],users.map(user=>{
@@ -86,9 +95,10 @@ async function openUser(id,trigger) {
       button('Coba lagi',()=>openUser(id,trigger)));
   }
 }
-$('close').onclick=()=>dialog.close();
-dialog.addEventListener('cancel',e=>{if (saving) e.preventDefault();});
+$('close').onclick=()=>{if(discardAction()) dialog.close();};
+dialog.addEventListener('cancel',e=>{if (!discardAction()) e.preventDefault();});
 dialog.addEventListener('close',()=>{
+  adminDirty=false;
   ++detailSeq;
   panel.replaceChildren();
   (returnFocus?.isConnected?returnFocus:$('title')).focus();
@@ -97,6 +107,7 @@ const titles = {'extend-trial':'Perpanjang trial',plan:'Ubah paket',disable:'Non
 function actionForm(data,kind) {
   const user=data.user;
   const form=el('form','stack');
+  form.addEventListener('input',()=>{adminDirty=true;});
   const reason=Object.assign(el('textarea','bk-input'),{required:true,minLength:3,maxLength:500,rows:3,autocomplete:'off'});
   const days=Object.assign(input('days'),{type:'number',min:'1',max:'365',required:true,step:'1'});
   const plan=select('plan',{'':'Pilih paket',...plans});
@@ -131,7 +142,7 @@ function actionForm(data,kind) {
   next.type='submit';
   form.append(note,field('Alasan wajib (3–500 karakter)',reason),
     help('Tercatat di audit log. Jangan tulis kata sandi, token, atau informasi rahasia.'),
-    el('div','between',button('Kembali',()=>detailView(data)),next));
+    el('div','between',button('Kembali',()=>{if(discardAction()) detailView(data);}),next));
   const base=()=>[identity(user),help('Saat ini · '+lookup(plans,user.plan)+' · '+lookup(labels,user.status)),help('Akhir trial · '+date(user.trial_ends_at)+' · Akhir paket · '+date(user.plan_expires_at))];
   const edit=()=>show(titles[kind],...base(),form);
   reason.oninput=()=>reason.setCustomValidity('');
@@ -157,7 +168,7 @@ function actionForm(data,kind) {
         change+=' selama '+body.duration_days+' hari';
       } else if (!duration.disabled) change+=' tanpa batas waktu';
     }
-    const submit=button('Konfirmasi perubahan',()=>commit(user,kind,body),true);
+    const submit=button('Konfirmasi perubahan',()=>commit(user,kind,body,edit),true);
     if (kind==='disable') submit.classList.add('critical');
     show('Konfirmasi perubahan',...base(),el('strong','',change),help(note.textContent),
       el('div','inset',el('strong','','Alasan'),el('p','',text)),
@@ -165,8 +176,12 @@ function actionForm(data,kind) {
   };
   edit();
 }
-async function commit(user,kind,body) {
+async function commit(user,kind,body,edit) {
   if (saving) return;
+  if (navigator.onLine===false) {
+    show('Perangkat offline',help('Perubahan belum dikirim. Sambungkan ke internet lalu tinjau kembali.'),button('Kembali ke formulir',edit));
+    return;
+  }
   saving=true;
   $('close').disabled=true;
   panel.setAttribute('aria-busy','true');
@@ -174,6 +189,7 @@ async function commit(user,kind,body) {
   try {
     const {data}=await api('users/'+encodeURIComponent(user.id)+'/'+kind,body,kind==='plan'?'PATCH':'POST');
     if (data?.user?.id!==user.id) throw new Error();
+    adminDirty=false;
     const fresh=data.user;
     const result=kind==='disable'?'Sesi dicabut: '+amount(data.effects.sessions_revoked)+' · Pengiriman ditahan: '+amount(data.effects.scheduled_deliveries_held):
       kind==='enable'?'Pengiriman dilepas: '+amount(data.effects.scheduled_deliveries_released):
@@ -185,8 +201,9 @@ async function commit(user,kind,body) {
   } catch(err) {
     show('Periksa hasil tindakan',help(err instanceof AdminError?err.message:
       'Belum ada konfirmasi. Periksa detail atau audit log sebelum mengulang tindakan.'),
-      button('Muat detail terkini',()=>openUser(user.id,returnFocus)),
-      button('Lihat audit pengguna',()=>historyFor(user)));
+      button('Kembali ke formulir',edit),
+      button('Muat detail terkini',()=>{if(discardAction()) openUser(user.id,returnFocus);}),
+      button('Lihat audit pengguna',()=>{if(discardAction()) historyFor(user);}));
   } finally {
     saving=false;
     panel.removeAttribute('aria-busy');

@@ -26,6 +26,8 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   const email = form.elements.namedItem('email');
   if (email) {
+    email.inputMode = 'email';
+    email.autocomplete = form.getAttribute('action')==='/login'?'username':'email';
     email.autocapitalize='none';
     email.spellcheck=false;
   }
@@ -50,9 +52,22 @@ document.addEventListener('DOMContentLoaded', () => {
       password.setAttribute('aria-describedby', hint.id);
       wrapper.after(hint);
     }
+    password.autocomplete = form.getAttribute('action')==='/login'?'current-password':'new-password';
+    const caps = document.createElement('small');
+    caps.className = 'caps';
+    caps.setAttribute('role','status');
+    wrapper.after(caps);
+    function updateCaps(event) {
+      caps.textContent = event.getModifierState?.('CapsLock') ? 'Caps Lock aktif. Periksa huruf besar dan kecil.' : '';
+      caps.hidden = !caps.textContent;
+    }
+    ['keydown','keyup','blur'].forEach(type=>password.addEventListener(type,updateCaps));
+    caps.hidden = true;
     reveal.hidden = false;
+    reveal.setAttribute('aria-pressed','false');
     reveal.onclick = () => {
       const visible = password.type === 'password';
+      reveal.setAttribute('aria-pressed',String(visible));
       password.type = visible ? 'text' : 'password';
       reveal.textContent = visible ? 'Sembunyikan' : 'Lihat';
       reveal.setAttribute('aria-label', visible ? 'Sembunyikan kata sandi' : 'Lihat kata sandi');
@@ -79,11 +94,13 @@ document.addEventListener('DOMContentLoaded', () => {
     const error = document.createElement('small');
     error.id = input.id + '-error';
     error.className = 'field-error';
+    error.setAttribute('role','alert');
     error.hidden = true;
     input.closest('.field').append(error);
     const hint = input.getAttribute('aria-describedby') || '';
     input.addEventListener('invalid', () => {
-      error.textContent = input.validity.valueMissing ? 'Lengkapi kolom ini.' :
+      error.textContent = input.validity.valueMissing ? ({email:'Isi alamat email.',password:'Isi kata sandi.',name:'Isi nama.'}[input.name] || 'Lengkapi kolom ini.') :
+        input.validity.tooShort ? 'Gunakan minimal '+input.minLength+' karakter.' :
         input.validity.typeMismatch ? 'Masukkan alamat email yang valid.' : input.validationMessage;
       error.hidden = false;
       input.setAttribute('aria-invalid', 'true');
@@ -111,6 +128,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!navigator.onLine) {
       event.preventDefault();
       networkNote();
+      connection.tabIndex=-1;
+      connection.focus();
       connection.scrollIntoView({block:'nearest'});
       return;
     }

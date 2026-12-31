@@ -1,3 +1,4 @@
+import { publicBoot, publicTheme, connectionClient } from './public-theme.js';
 // Shared primitives for server-rendered views. Cloudflare Pages embeds the same tokens in its static document.
 export const tokens = `
 :root{
@@ -43,10 +44,26 @@ export function escapeUI(value) {
   return String(value ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 }
 
-export const publicBrand = '<a class="bk-brand" href="/" aria-label="BeresKonten, beranda"><img src="/bereskonten-app.png" width="38" height="38" alt=""><b>Beres<span>Konten</span></b></a>';
+export const publicBrand = `<script>${publicBoot}</script><a class="bk-brand" href="/" aria-label="BeresKonten, beranda"><img src="/bereskonten-app.png" width="38" height="38" alt=""><b>Beres<span>Konten</span></b></a><script>${connectionClient}</script>`;
 
 export const wordmarkStyles = `
-.bk-brand{display:inline-flex;align-items:center;gap:.55rem;font-size:1.35rem;letter-spacing:-.045em;line-height:1.2;text-decoration:none;color:var(--bk-navy)}
+${publicTheme}
+.bk-brand{display:inline-flex;align-items:center;gap:.55rem;font-size:1.35rem;letter-spacing:-.045em;line-height:1.2;text-decoration:none;color:var(--bk-ink)}
 .bk-brand img{border-radius:11px;width:38px;height:38px}
-.bk-brand span{color:var(--bk-action)}
+.bk-brand span{color:var(--bk-link)}
+.page>main.panel{overflow-wrap:anywhere;border-radius:var(--bk-radius);color:var(--bk-ink);background:var(--bk-paper)}
+.page>main.panel strong{color:inherit}
+.page>main.panel .button{min-height:3rem;max-width:100%;text-align:center;border-radius:var(--bk-field)}
+.page>main.panel a[href^="/connect/"]{background:#a3164f}
+.page>main.panel a[href^="/connect/"]:hover{background:#82113f}
+.page>main.panel .button[aria-busy=true]{cursor:progress;outline:2px dashed currentColor;outline-offset:-5px}
+.page>main.panel :is(#connection-scope,.connection-note:not(:empty),[role=alert]){margin-block:1rem;padding:.875rem;background:var(--bk-page);border-inline-start:4px solid var(--bk-control);color:var(--bk-ink)}
+.page>main.panel [role=alert]{border-color:var(--bk-danger)}
+.page>main.panel .connection-note:empty{margin:0}
+.page>main.panel>ul{list-style:none;padding:0}
+.page>main.panel>ul li{padding:.75rem;border-bottom:1px solid var(--bk-line)}
+@media(max-width:36rem){
+  .page>main.panel{padding:1.25rem}
+  .page>main.panel .button{width:100%;padding-inline:.75rem}
+}
 `;

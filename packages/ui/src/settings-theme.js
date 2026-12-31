@@ -8,6 +8,9 @@ export const settingsThemeScript = `
   let preference;
   try { if (key) preference = localStorage.getItem(key); } catch {}
   function apply() {
+    try {
+      if(key) localStorage.setItem('bk.public.theme',preference==='Gelap'?'dark':preference==='Terang'?'light':'system');
+    } catch {}
     const dark = preference === 'Gelap' || (preference !== 'Terang' && system.matches);
     document.documentElement.dataset.settingsTheme = dark ? 'dark' : 'light';
   }

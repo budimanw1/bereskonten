@@ -191,6 +191,7 @@ export const composeClient = String.raw`
     return true;
   }
   function complete(title,detail,history=false) {
+    editor.dispatchEvent(new Event('bk-saved'));
     editor.hidden = true;
     get('result').textContent = title;
     get('detail').textContent = detail;
@@ -204,6 +205,7 @@ export const composeClient = String.raw`
   async function submit(action) {
     if (busy) return;
     clearError();
+    if (navigator.onLine===false) return issue('Perangkat offline. Isian masih ada. Sambungkan ke internet sebelum mencoba lagi.');
     if (!validate(action)) return;
     const accounts = selected();
     const url = media.value.trim();
@@ -293,9 +295,15 @@ export const composeClient = String.raw`
   look.addEventListener('change',preview);
   caption.addEventListener('input',()=>{ variants.set(version.value,caption.value); render(); });
   get('reset').addEventListener('click',()=>{
+    if (caption.value && !confirm('Hapus caption khusus dan gunakan kembali caption utama?')) return;
     variants.delete(version.value);
     edit(version.value);
     caption.focus();
+  });
+  window.addEventListener('beforeunload',event=>{
+    if (editor.hidden || (!busy && !media.value && !Array.from(variants.values()).some(Boolean))) return;
+    event.preventDefault();
+    event.returnValue='';
   });
   media.addEventListener('input',render);
   editor.addEventListener('input',clearError);

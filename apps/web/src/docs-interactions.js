@@ -14,8 +14,8 @@ export const docsStyles = `
 .next-links a[rel=next]{text-align:end}
 .doc-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:.75rem}
 .doc-cards a{color:var(--bk-ink);border:1px solid var(--bk-line);border-radius:8px;padding:1rem;text-decoration:none}
-.doc-cards a:hover{border-color:var(--bk-action)}
-.doc-cards strong{display:flex;justify-content:space-between;gap:.75rem;color:var(--bk-action)}
+.doc-cards a:hover{border-color:var(--bk-link)}
+.doc-cards strong{display:flex;justify-content:space-between;gap:.75rem;color:var(--bk-link)}
 .doc-cards small,.results small{display:block;color:var(--bk-muted);margin-top:.25rem;font-size:.875rem}
 .sample{background:var(--bk-page);border:1px solid var(--bk-line);border-radius:8px;padding:.75rem 1rem;margin-top:1rem}
 .sample>div{display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap}
