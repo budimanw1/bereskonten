@@ -21,7 +21,11 @@ import { listIdeas, createIdea, updateIdea, deleteIdea, moveIdea, listIdeaColumn
 import { calendarPosts, importPostsCsv, ensurePostSchema } from './calendar.js';
 import { listLinks, createLink, updateLink, deleteLink, linkStats, handleShortLink } from './links.js';
 import { listAutomations, createAutomation, updateAutomation, deleteAutomation, processComment, recordInboxEvent, verifyMetaSignature, listAutomationRuns, testAutomation, ensureAutomationSchema } from './automations.js';
-import { listAccounts, disconnectAccount, assertAccountLimit, ensureAccountSchema, canAccessDestination, legacyOwnerId } from './accounts.js';
+import { listAccounts, disconnectAccount, assertAccountLimit, ensureAccountSchema, canAccessDestination, legacyOwnerId, planForUser } from './accounts.js';
+import { ensureBackendHardeningSchema, checkApiKeyRecord, touchApiKeyLastUsed, validateScopes, serializeScopes, effectiveScopes, revokeApiKey, recordError, listErrorLogs, claimIdempotency, completeIdempotency, releaseIdempotency, pruneExpiredIdempotency, effectivePlan, assertQuota } from './backend-hardening.js';
+import { listMedia, getMedia, deleteMedia, registerMediaFromUrl, uploadMedia, serveMedia, mediaStorageStatus } from './media-storage.js';
+import { emailProviderStatus } from './email-provider.js';
+import { hasTokenEncryptionKey } from './security.js';
 import { enforceRateLimit, encryptTokenValue, decryptToken, verifyCsrf } from './security.js';
 import { handleAccountSecurity } from './account-security.js';
 import { handleAdmin } from './admin.js';
@@ -41,7 +45,7 @@ const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'fac
 const MAX_RETRIES = 3;
 const RETRY_DELAYS_MS = [30_000, 120_000, 600_000];
 const ENDPOINTS = [
-  'GET /health', 'GET /v1/openapi.json', 'GET /v1/me', 'GET /v1/accounts',
+  'GET /health', 'GET /health/ready', 'GET /v1/api-keys', 'POST /v1/api-keys', 'DELETE /v1/api-keys/{id}', 'GET /v1/errors', 'GET /v1/media', 'POST /v1/media', 'GET /v1/media/{id}', 'DELETE /v1/media/{id}', 'POST /v1/media/from-url', 'GET /v1/openapi.json', 'GET /v1/me', 'GET /v1/accounts',
   'GET /v1/destinations', 'POST /v1/destinations', 'GET /v1/destinations/{id}', 'DELETE /v1/destinations/{id}', 'POST /v1/destinations/{id}/test',
   'GET /v1/posts', 'POST /v1/posts', 'GET /v1/posts/{id}', 'PATCH /v1/posts/{id}', 'DELETE /v1/posts/{id}',
   'POST /v1/posts/{id}/schedule', 'POST /v1/posts/{id}/publish-now', 'POST /v1/posts/{id}/cancel',
@@ -1192,6 +1196,9 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           { name: 'shopee_generate_short_link', description: 'Buat link affiliate resmi lewat Shopee Affiliate OpenAPI generateShortLink, opsional langsung disimpan ke produk (product_id)', inputSchema: { type: 'object', properties: { origin_url: { type: 'string' }, sub_id: { type: 'string' }, sub_ids: { type: 'array', items: { type: 'string' } }, product_id: { type: 'string' } }, required: ['origin_url'] } },
           { name: 'shopee_import_offer', description: 'Impor offer productOfferV2 jadi produk affiliate tersimpan (isi shop_id+item_id, atau offer langsung)', inputSchema: { type: 'object', properties: { shop_id: { type: 'number' }, item_id: { type: 'number' }, offer: { type: 'object' }, sub_id: { type: 'string' }, workspace_id: { type: 'string' } } } },
           { name: 'shopee_conversion_report', description: 'Laporan konversi Shopee Affiliate OpenAPI conversionReport untuk rentang waktu', inputSchema: { type: 'object', properties: { purchase_time_start: { type: 'string' }, purchase_time_end: { type: 'string' }, order_status: { type: 'string' }, scroll_id: { type: 'string' }, limit: { type: 'number' } }, required: ['purchase_time_start','purchase_time_end'] } },
+          { name: 'delete_media', description: 'Hapus media milik user/workspace', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
+          { name: 'list_api_keys', description: 'Daftar API key sendiri scope expiry last used revoked tanpa secret', inputSchema: { type: 'object', properties: {} } },
+          { name: 'revoke_api_key', description: 'Cabut API key sendiri', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'insights_summary', description: 'Ringkasan statistik', inputSchema: { type: 'object', properties: {} } },
         ];
         const reply = (result) => json({ jsonrpc: '2.0', id: rpc.id ?? null, result });
@@ -1200,7 +1207,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         if (rpc.method === 'tools/list') return reply({ tools });
         if (rpc.method === 'tools/call') {
           const name = rpc.params?.name; const args = rpc.params?.arguments || {};
-          const routes = { me: ['GET','/v1/me'], get_profile: ['GET','/v1/profile'], update_profile: ['PATCH','/v1/profile'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], sync_threads_account: ['POST','/v1/accounts/sync-threads'], sync_youtube_channel: ['POST','/v1/accounts/sync-youtube'], sync_linkedin_account: ['POST','/v1/accounts/sync-linkedin'], linkedin_profile: ['GET','/v1/linkedin/profile'], list_linkedin_posts: ['GET','/v1/linkedin/posts'], linkedin_insights: ['GET','/v1/linkedin/insights'], sync_pinterest_account: ['POST','/v1/accounts/sync-pinterest'], pinterest_profile: ['GET','/v1/pinterest/profile'], list_pinterest_boards: ['GET','/v1/pinterest/boards'], list_pinterest_pins: ['GET','/v1/pinterest/pins'], pinterest_insights: ['GET','/v1/pinterest/insights'], create_pinterest_affiliate_pin: ['POST','/v1/pinterest/affiliate-pins'], youtube_channel: ['GET','/v1/youtube/channel'], list_youtube_videos: ['GET','/v1/youtube/videos'], youtube_video_status: ['GET','/v1/youtube/video-status'], youtube_insights: ['GET','/v1/youtube/insights'], youtube_comments: ['GET','/v1/youtube/comments'], reply_youtube_comment: ['POST','/v1/youtube/reply'], youtube_quota: ['GET','/v1/youtube/quota'], threads_profile: ['GET','/v1/threads/profile'], list_threads_posts: ['GET','/v1/threads/posts'], threads_insights: ['GET','/v1/threads/insights'], threads_post_insights: ['GET','/v1/threads/post-insights'], threads_replies: ['GET','/v1/threads/replies'], reply_threads: ['POST','/v1/threads/reply'], threads_mentions: ['GET','/v1/threads/mentions'], threads_quota: ['GET','/v1/threads/quota'], instagram_profile: ['GET','/v1/instagram/profile'], list_instagram_media: ['GET','/v1/instagram/media'], instagram_insights: ['GET','/v1/instagram/insights'], instagram_media_insights: ['GET','/v1/instagram/media-insights'], instagram_comments: ['GET','/v1/instagram/comments'], reply_instagram_comment: ['POST','/v1/instagram/reply'], instagram_quota: ['GET','/v1/instagram/quota'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], create_idea_column: ['POST','/v1/idea-columns'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], calendar_posts: ['GET','/v1/calendar'], import_posts_csv: ['POST','/v1/posts/import-csv'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], run_automations: ['POST','/v1/automations/run'], automation_status: ['GET','/v1/automations/status'], list_automation_runs: ['GET','/v1/automations/runs'], test_automation: ['POST','/v1/automations/test'], list_feed: ['GET','/v1/feed'], list_mentions: ['GET','/v1/mentions'], list_workspaces: ['GET','/v1/workspaces'], create_workspace: ['POST','/v1/workspaces'], create_connect_link: ['POST','/v1/connect-links'], list_connect_links: ['GET','/v1/connect-links'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], insights_summary: ['GET','/v1/insights/summary'], list_shopee_affiliate_products: ['GET','/v1/shopee/products'], create_shopee_affiliate_product: ['POST','/v1/shopee/products'], shopee_credentials_status: ['GET','/v1/shopee/credentials'], shopee_product_offers: ['GET','/v1/shopee/product-offers'], shopee_generate_short_link: ['POST','/v1/shopee/generate-short-link'], shopee_import_offer: ['POST','/v1/shopee/products/import-offer'], shopee_conversion_report: ['GET','/v1/shopee/conversion-report'] };
+          const routes = { me: ['GET','/v1/me'], get_profile: ['GET','/v1/profile'], update_profile: ['PATCH','/v1/profile'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], sync_threads_account: ['POST','/v1/accounts/sync-threads'], sync_youtube_channel: ['POST','/v1/accounts/sync-youtube'], sync_linkedin_account: ['POST','/v1/accounts/sync-linkedin'], linkedin_profile: ['GET','/v1/linkedin/profile'], list_linkedin_posts: ['GET','/v1/linkedin/posts'], linkedin_insights: ['GET','/v1/linkedin/insights'], sync_pinterest_account: ['POST','/v1/accounts/sync-pinterest'], pinterest_profile: ['GET','/v1/pinterest/profile'], list_pinterest_boards: ['GET','/v1/pinterest/boards'], list_pinterest_pins: ['GET','/v1/pinterest/pins'], pinterest_insights: ['GET','/v1/pinterest/insights'], create_pinterest_affiliate_pin: ['POST','/v1/pinterest/affiliate-pins'], youtube_channel: ['GET','/v1/youtube/channel'], list_youtube_videos: ['GET','/v1/youtube/videos'], youtube_video_status: ['GET','/v1/youtube/video-status'], youtube_insights: ['GET','/v1/youtube/insights'], youtube_comments: ['GET','/v1/youtube/comments'], reply_youtube_comment: ['POST','/v1/youtube/reply'], youtube_quota: ['GET','/v1/youtube/quota'], threads_profile: ['GET','/v1/threads/profile'], list_threads_posts: ['GET','/v1/threads/posts'], threads_insights: ['GET','/v1/threads/insights'], threads_post_insights: ['GET','/v1/threads/post-insights'], threads_replies: ['GET','/v1/threads/replies'], reply_threads: ['POST','/v1/threads/reply'], threads_mentions: ['GET','/v1/threads/mentions'], threads_quota: ['GET','/v1/threads/quota'], instagram_profile: ['GET','/v1/instagram/profile'], list_instagram_media: ['GET','/v1/instagram/media'], instagram_insights: ['GET','/v1/instagram/insights'], instagram_media_insights: ['GET','/v1/instagram/media-insights'], instagram_comments: ['GET','/v1/instagram/comments'], reply_instagram_comment: ['POST','/v1/instagram/reply'], instagram_quota: ['GET','/v1/instagram/quota'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], create_idea_column: ['POST','/v1/idea-columns'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], calendar_posts: ['GET','/v1/calendar'], import_posts_csv: ['POST','/v1/posts/import-csv'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], run_automations: ['POST','/v1/automations/run'], automation_status: ['GET','/v1/automations/status'], list_automation_runs: ['GET','/v1/automations/runs'], test_automation: ['POST','/v1/automations/test'], list_feed: ['GET','/v1/feed'], list_mentions: ['GET','/v1/mentions'], list_workspaces: ['GET','/v1/workspaces'], create_workspace: ['POST','/v1/workspaces'], create_connect_link: ['POST','/v1/connect-links'], list_connect_links: ['GET','/v1/connect-links'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], list_api_keys: ['GET','/v1/api-keys'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], insights_summary: ['GET','/v1/insights/summary'], list_shopee_affiliate_products: ['GET','/v1/shopee/products'], create_shopee_affiliate_product: ['POST','/v1/shopee/products'], shopee_credentials_status: ['GET','/v1/shopee/credentials'], shopee_product_offers: ['GET','/v1/shopee/product-offers'], shopee_generate_short_link: ['POST','/v1/shopee/generate-short-link'], shopee_import_offer: ['POST','/v1/shopee/products/import-offer'], shopee_conversion_report: ['GET','/v1/shopee/conversion-report'] };
           let route = routes[name];
           if (name === 'list_posting_times' || name === 'set_posting_times' || name === 'add_posting_time') route = [name === 'list_posting_times' ? 'GET' : name === 'set_posting_times' ? 'PUT' : 'POST', `/v1/workspaces/${args.workspace_id || 'main'}/posting-times`];
           if (name === 'delete_posting_time') route = ['DELETE', `/v1/workspaces/${args.workspace_id || 'main'}/posting-times/${args.id}`];
@@ -1209,6 +1216,8 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
           if (name === 'invite_workspace_member') route = ['POST', `/v1/workspaces/${args.workspace_id || 'main'}/invites`];
           if (name === 'revoke_connect_link') route = ['DELETE', `/v1/connect-links/${args.id}`];
           if (name === 'publish_post') route = ['POST', `/v1/posts/${args.id}/publish-now`]; if (name === 'schedule_post') route = ['POST', `/v1/posts/${args.id}/schedule`]; if (name === 'get_post_status') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'cancel_scheduled') route = ['POST', `/v1/posts/${args.id}/cancel`]; if (name === 'get_post') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'update_post') route = ['PATCH', `/v1/posts/${args.id}`]; if (name === 'retry_delivery') route = ['POST', `/v1/deliveries/${args.id}/retry`]; if (name === 'account_insights') route = ['GET', `/v1/accounts/${args.id}/insights`]; if (name === 'check_api_quota') route = ['GET', `/v1/accounts/${args.id}/quota`]; if (name === 'disconnect_account') route = ['DELETE', `/v1/accounts/${args.id}`]; if (name === 'delete_idea') route = ['DELETE', `/v1/ideas/${args.id}`]; if (name === 'update_idea') route = ['PATCH', `/v1/ideas/${args.id}`]; if (name === 'move_idea') route = ['POST', `/v1/ideas/${args.id}/move`]; if (name === 'idea_to_post') route = ['POST', `/v1/ideas/${args.id}/to-post`]; if (name === 'delete_link') route = ['DELETE', `/v1/links/${args.id}`]; if (name === 'update_link') route = ['PATCH', `/v1/links/${args.id}`]; if (name === 'link_stats') route = ['GET', `/v1/links/${args.id}/stats`]; if (name === 'update_automation') route = ['PATCH', `/v1/automations/${args.id}`]; if (name === 'delete_automation') route = ['DELETE', `/v1/automations/${args.id}`]; if (name === 'delete_webhook') route = ['DELETE', `/v1/webhooks/${args.id}`]; if (name === 'delete_post') route = ['DELETE', `/v1/posts/${args.id}`];
+          if (name === 'delete_media') route = ['DELETE', `/v1/media/${args.id}`];
+          if (name === 'revoke_api_key') route = ['DELETE', `/v1/api-keys/${args.id}`];
           if (name === 'update_shopee_affiliate_product') route = ['PATCH', `/v1/shopee/products/${args.id}`];
           if (name === 'delete_shopee_affiliate_product') route = ['DELETE', `/v1/shopee/products/${args.id}`];
           if (name === 'shopee_affiliate_product_stats') route = ['GET', `/v1/shopee/products/${args.id}/stats`];
@@ -1229,15 +1238,15 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         request.__bkUser = sessionUser;
       }
       if (path === '/dashboard/api-key') {
-        await ensureWorkspaceSchema(env);
+        await ensureWorkspaceSchema(env); await ensureBackendHardeningSchema(env).catch(() => {});
         if (method === 'POST') {
           const form = await request.formData();
           const key = 'bk_' + [...crypto.getRandomValues(new Uint8Array(24))].map(b=>b.toString(16).padStart(2,'0')).join('');
           const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)))].map(b=>b.toString(16).padStart(2,'0')).join('');
-          await env.DB.prepare('INSERT INTO api_keys (id, name, key_hash, user_id, created_at) VALUES (?, ?, ?, ?, ?)').bind(crypto.randomUUID(), form.get('name') || 'API key', digest, request.__bkUser.id, now()).run();
+          await env.DB.prepare('INSERT INTO api_keys (id, name, key_hash, user_id, scopes, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(crypto.randomUUID(), form.get('name') || 'API key', digest, request.__bkUser.id, 'read,write', form.get('expires_at') || null, now()).run();
           return new Response(shellPage({ title: 'API key baru', active: 'api-key', user: request.__bkUser, body: newKeyView(key) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
         }
-        const { results } = await env.DB.prepare('SELECT name, created_at FROM api_keys WHERE user_id = ? ORDER BY created_at DESC').bind(request.__bkUser.id).all();
+        const { results } = await env.DB.prepare('SELECT id, name, scopes, expires_at, last_used_at, revoked_at, created_at FROM api_keys WHERE user_id = ? ORDER BY created_at DESC').bind(request.__bkUser.id).all();
         return new Response(shellPage({ title: 'API key', active: 'api-key', user: request.__bkUser, body: keyListView(results) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
       }
 
@@ -1648,6 +1657,8 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       if (path === '/sitemap.xml') { const base='https://bereskonten.pages.dev'; const urls=['/','/login','/register','/terms','/privacy','/docs',...Object.keys(DOC_PAGES).filter(Boolean).map(s=>'/docs/'+s)]; const xml='<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'+urls.map(u=>`  <url><loc>${base}${u}</loc></url>`).join('\n')+'\n</urlset>\n'; return new Response(xml,{headers:{'content-type':'application/xml; charset=utf-8'}}); }
       if (path === '/robots.txt') return new Response('User-agent: *\nAllow: /\nDisallow: /dashboard\nDisallow: /dashboard/\nDisallow: /v1/\nDisallow: /auth/\nSitemap: https://bereskonten.pages.dev/sitemap.xml\n',{headers:{'content-type':'text/plain; charset=utf-8'}});
       if (path === '/health') return json({ ok: true, service: 'bereskonten', version: '0.1.0' });
+      if (path === '/health/ready') { let db=false; try{db=Boolean(await env.DB.prepare('SELECT 1 AS ok').first());}catch{} const email=emailProviderStatus(env); const media=mediaStorageStatus(env); return json({ok:db,service:'bereskonten',version:'0.1.0',checks:{database:db,token_encryption_configured:hasTokenEncryptionKey(env),email_configured:email.configured,email_provider:email.provider,media_storage_configured:media.configured,meta_webhook_configured:Boolean(env.META_WEBHOOK_VERIFY_TOKEN),pinterest_configured:Boolean(env.PINTEREST_CLIENT_ID&&env.PINTEREST_CLIENT_SECRET)}},db?200:503); }
+      const publicMedia=path.match(/^\/media\/([^/]+)$/); if(publicMedia&&(method==='GET'||method==='HEAD')) return serveMedia(env,decodeURIComponent(publicMedia[1]),{request});
       const accountSecurity = await handleAccountSecurity(request, env, url, path).catch((e) => fail(500, 'account_security_failed', e.message));
       if (accountSecurity) return accountSecurity;
       if (method === 'POST' && (path.startsWith('/dashboard/') || path === '/invite/accept' || path === '/account/delete')) {
@@ -1718,11 +1729,15 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         if (env.BERESKONTEN_API_KEY && presented === env.BERESKONTEN_API_KEY) {
           apiUserId = null;
         } else {
-          await ensureWorkspaceSchema(env);
+          await ensureWorkspaceSchema(env); await ensureBackendHardeningSchema(env).catch(() => {});
           const digest = presented ? await sha256(presented) : '';
-          const found = presented ? await env.DB.prepare('SELECT id, user_id FROM api_keys WHERE key_hash = ?').bind(digest).first() : null;
+          const found = presented ? await env.DB.prepare('SELECT * FROM api_keys WHERE key_hash = ?').bind(digest).first() : null;
           if (!found) return fail(401, 'unauthorized', 'Header Authorization: Bearer <api_key> wajib dan harus benar');
+          const requiredScope = path === '/v1/errors' ? 'admin' : (method === 'GET' || method === 'HEAD' ? 'read' : 'write');
+          const authz = checkApiKeyRecord(found, requiredScope);
+          if (!authz.ok) return fail(authz.status || 403, authz.code || 'api_key_forbidden', authz.message || 'API key tidak diizinkan');
           apiUserId = found.user_id || null;
+          await touchApiKeyLastUsed(env, found.id, { lastUsedAt: found.last_used_at }).catch(() => {});
           const limited = await enforceRateLimit(env, request, { limit: 120, route: method + ' /v1/*', apiKeyId: found.id }).catch(() => null);
           if (limited) return limited;
         }
@@ -1730,6 +1745,10 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       if (path.startsWith('/v1/') && path !== '/v1/openapi.json' && path !== '/v1/me') {
         await ensureIsolation(env).catch(() => {});
         if (!apiUserId) return fail(403, 'api_key_not_bound_to_user', 'API key ini belum terikat user. Buat API key baru dari dashboard agar data terisolasi per user');
+      }
+      if (path === '/v1/media' && method === 'POST' && (request.headers.get('content-type') || '').includes('multipart/form-data')) {
+        try { const form=await request.formData(); const file=form.get('file'); if(!file||typeof file.arrayBuffer!=='function') return fail(400,'media_file_required','Field file wajib diisi'); const plan=await planForUser(env,apiUserId); return json({data:await uploadMedia(env,{userId:apiUserId,workspaceId:form.get('workspace_id')||null,file,filename:file.name,contentType:file.type,altText:form.get('alt_text')||null,plan:plan.plan})},201); }
+        catch(err){return fail(err.status||400,err.code||'media_upload_failed',err.message);}
       }
       const body = method === 'GET' || method === 'DELETE' ? {} : (path === '/v1/posts/import-csv' && (request.headers.get('content-type') || '').includes('csv') ? { csv: await request.text() } : await request.json().catch(() => ({})));
 
@@ -1787,6 +1806,10 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       }
 
 
+      if (path === '/v1/api-keys' && method === 'GET') { await ensureBackendHardeningSchema(env); const {results}=await env.DB.prepare('SELECT id,name,scopes,expires_at,last_used_at,revoked_at,created_at FROM api_keys WHERE user_id=? ORDER BY created_at DESC').bind(apiUserId).all(); return json({data:results.map(x=>({...x,scopes:effectiveScopes(x)}))}); }
+      if (path === '/v1/api-keys' && method === 'POST') { try { await ensureBackendHardeningSchema(env); const scopes=validateScopes(body.scopes||['read','write']); if(body.expires_at&&Number.isNaN(Date.parse(body.expires_at))) return fail(400,'invalid_expires_at','expires_at harus tanggal ISO'); const key='bk_'+[...crypto.getRandomValues(new Uint8Array(24))].map(b=>b.toString(16).padStart(2,'0')).join(''); const id=crypto.randomUUID(); await env.DB.prepare('INSERT INTO api_keys (id,name,key_hash,user_id,scopes,expires_at,created_at) VALUES (?,?,?,?,?,?,?)').bind(id,String(body.name||'API key').slice(0,80),await sha256(key),apiUserId,serializeScopes(scopes),body.expires_at||null,now()).run(); return json({data:{id,name:body.name||'API key',scopes,expires_at:body.expires_at||null,api_key:key}},201); } catch(err){return fail(err.status||400,err.code||'api_key_create_failed',err.message);} }
+      const apiKeyMatch=path.match(/^\/v1\/api-keys\/([^/]+)$/); if(apiKeyMatch&&method==='DELETE'){const ok=await revokeApiKey(env,apiUserId,decodeURIComponent(apiKeyMatch[1]));return ok?json({ok:true,revoked:true}):fail(404,'not_found','API key tidak ditemukan');}
+      if (path === '/v1/errors' && method === 'GET') return json({data:await listErrorLogs(env,{userId:apiUserId,limit:Number(url.searchParams.get('limit'))||50})});
       if (path === '/v1/accounts/sync-youtube' && method === 'POST') {
         try { return json({ data: await syncYoutubeDestination(env, { ownerUserId: apiUserId }) }); }
         catch (err) { return fail(err.code === 'needs_reauth' ? 401 : 502, err.code || 'failed', err.message); }
@@ -2056,7 +2079,10 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         } catch (err) { return fail(err.status || 400, err.code || 'links_failed', err.message); }
         return fail(405, 'method_not_allowed', 'Method tidak didukung untuk links');
       }
-      if (path === '/v1/media' && method === 'GET') return json({ data: [] });
+      if (path === '/v1/media' && method === 'GET') { const ws=await accessibleWsIds(env,apiUserId); return json(await listMedia(env,{userId:apiUserId,workspaceIds:ws,workspaceId:url.searchParams.get('workspace_id')||undefined,limit:Number(url.searchParams.get('limit'))||50,offset:Number(url.searchParams.get('offset'))||0})); }
+      const mediaMatch=path.match(/^\/v1\/media\/([^/]+)$/);
+      if(mediaMatch&&method==='GET'){const ws=await accessibleWsIds(env,apiUserId);const asset=await getMedia(env,{id:decodeURIComponent(mediaMatch[1]),userId:apiUserId,workspaceIds:ws});return asset?json({data:asset}):fail(404,'not_found','Media tidak ditemukan');}
+      if(mediaMatch&&method==='DELETE'){try{const ws=await accessibleWsIds(env,apiUserId);const ok=await deleteMedia(env,{id:decodeURIComponent(mediaMatch[1]),userId:apiUserId,workspaceIds:ws});return ok?json({ok:true}):fail(404,'not_found','Media tidak ditemukan');}catch(err){return fail(err.status||400,err.code||'media_delete_failed',err.message);}}
 
       if (path === '/v1/inbox' && method === 'GET') {
         const platform = (url.searchParams.get('platform') || 'facebook').toLowerCase();
@@ -2188,7 +2214,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         const listed = await listPostingTimes(env, apiUserId, url.searchParams.get('workspace_id') || 'main');
         return json({ data: listed.data.map((t) => t.time), posting_times: listed.data, timezone: listed.timezone, workspace_id: listed.workspace_id });
       }
-      if (path === '/v1/media/from-url' && method === 'POST') return json({ url: body.url || '' });
+      if (path === '/v1/media/from-url' && method === 'POST') { try{return json({data:await registerMediaFromUrl(env,{userId:apiUserId,workspaceId:body.workspace_id||null,url:body.url,filename:body.filename,contentType:body.content_type,sizeBytes:body.size_bytes,altText:body.alt_text})},201);}catch(err){return fail(err.status||400,err.code||'media_from_url_failed',err.message);} }
       if (path === '/v1/comments/reply' && method === 'POST') {
         if (body.platform === 'youtube') return handleRequest(new Request(url.origin + '/v1/youtube/reply', { method: 'POST', headers: { authorization: request.headers.get('authorization') || '', 'content-type': 'application/json' }, body: JSON.stringify({ comment_id: body.comment_id || body.id, text: body.text, destination_id: body.destination_id || null }) }), env);
         if (body.platform === 'threads' || body.platform === 'instagram') {
@@ -2278,16 +2304,10 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
       if (path === '/v1/posts' && method === 'POST') {
         const idempotencyKey = request.headers.get('idempotency-key');
         let hash = null;
-        if (idempotencyKey) {
-          hash = await sha256(JSON.stringify(body));
-          const seen = await env.DB.prepare('SELECT * FROM idempotency WHERE key = ?').bind(idempotencyKey).first();
-          if (seen && seen.hash !== hash) return fail(409, 'idempotency_conflict', 'Idempotency-Key sama tetapi isi permintaan berbeda');
-          if (seen) {
-            const post = await ownedPost(env, apiUserId, seen.post_id);
-            if (!post) return fail(409, 'idempotency_conflict', 'Idempotency-Key sudah dipakai permintaan lain');
-            return json(publicPost(post), 201);
-          }
-        }
+        let idemClaim=null;
+        if (idempotencyKey) { hash=await sha256(JSON.stringify(body)); idemClaim=await claimIdempotency(env,{userId:apiUserId,route:'POST /v1/posts',key:idempotencyKey,requestHash:hash}); if(idemClaim.state==='conflict') return fail(409,'idempotency_conflict','Idempotency-Key sama tetapi isi permintaan berbeda'); if(!idemClaim.claimed&&idemClaim.response_body) return new Response(idemClaim.response_body,{status:idemClaim.response_status||201,headers:{'content-type':'application/json; charset=utf-8','idempotency-replayed':'true'}}); if(!idemClaim.claimed) return fail(409,'idempotency_in_progress','Permintaan dengan Idempotency-Key sama sedang diproses'); }
+        try { const planRow=await env.DB.prepare('SELECT plan,trial_ends_at FROM users WHERE id=?').bind(apiUserId).first().catch(()=>null); const monthStart=new Date(); monthStart.setUTCDate(1); monthStart.setUTCHours(0,0,0,0); const usedRow=await env.DB.prepare('SELECT COUNT(*) AS n FROM posts WHERE user_id=? AND created_at>=?').bind(apiUserId,monthStart.toISOString()).first().catch(()=>({n:0})); assertQuota(effectivePlan(planRow),'posts_per_month',usedRow?.n||0,1); }
+        catch(err){ if(idemClaim) await releaseIdempotency(env,{userId:apiUserId,route:'POST /v1/posts',key:idempotencyKey}).catch(()=>{}); return fail(err.status||403,err.code||'quota_exceeded',err.message); }
         if (!body.text || typeof body.text !== 'string') return fail(400, 'invalid_text', 'text wajib diisi');
         if (!Array.isArray(body.destination_ids) || !body.destination_ids.length) return fail(400, 'invalid_destinations', 'destination_ids wajib berisi minimal satu tujuan');
         for (const id of body.destination_ids) {
@@ -2317,9 +2337,6 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         await env.DB.prepare(
           'INSERT INTO posts (id, text, title, media_url, link_url, alt_text, destination_ids, caption_variants, expires_at, status, user_id, workspace_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         ).bind(id, body.text, postTitle, body.media_url || null, postLink, postAlt, JSON.stringify(body.destination_ids), JSON.stringify(body.caption_variants || {}), body.expires_at || null, 'draft', apiUserId, destRows[0]?.workspace_id || null, now(), now()).run();
-        if (idempotencyKey) {
-          await env.DB.prepare('INSERT INTO idempotency (key, hash, post_id) VALUES (?, ?, ?)').bind(idempotencyKey, hash, id).run();
-        }
         let post = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first();
         if (body.queue === true || body.scheduled_at === 'queue') {
           const slot = await nextQueueSlot(env, apiUserId, body.workspace_id || destRows[0]?.workspace_id || 'main');
@@ -2327,7 +2344,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
         }
         else if (body.scheduled_at) post = await schedulePost(env, post, new Date(body.scheduled_at).toISOString());
         else if (body.publish_now) { post = await schedulePost(env, post, now()); await runDueDeliveries(env); post = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first(); }
-        return json(publicPost(post), (body.scheduled_at || body.queue) ? 202 : 201);
+        const postResponse=publicPost(post); const postStatus=(body.scheduled_at||body.queue)?202:201; if(idemClaim) await completeIdempotency(env,{userId:apiUserId,route:'POST /v1/posts',key:idempotencyKey,responseStatus:postStatus,responseBody:postResponse}).catch(()=>{}); return json(postResponse,postStatus);
       }
       const postMatch = path.match(/^\/v1\/posts\/([^/]+)(\/(schedule|publish-now|cancel))?$/);
       if (postMatch) {
@@ -2488,6 +2505,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
 
       return fail(404, 'not_found', `Endpoint ${method} ${path} tidak ada`);
     } catch (err) {
+      await recordError(env,{message:err.message,code:err.code||'internal_error',route:method+' '+path,status:500}).catch(()=>{});
       return fail(500, 'internal_error', err.message);
     }
 }
@@ -2495,6 +2513,7 @@ else fetch('/invite/accept', { method: 'POST', headers: { 'content-type': 'appli
 export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(runDueDeliveries(env));
+    if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() === 0) ctx.waitUntil(pruneExpiredIdempotency(env).catch(() => null));
     if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() % 5 === 0) {
       ctx.waitUntil(pollAutomations(env).catch(() => null));
     }

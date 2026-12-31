@@ -1,1 +1,19 @@
-{"description":"BeresKonten — Konten tayang, urusan beres. Penjadwal dan penerbit konten multi-platform untuk kreator affiliate, UMKM, dan freelancer Indonesia.","engines":{"node":">=20"},"name":"bereskonten","private":true,"scripts":{"start":"node src/server.js","test":"node --test"},"type":"module","version":"0.1.0"}
+{
+  "description": "BeresKonten \u2014 Konten tayang, urusan beres. Penjadwal dan penerbit konten multi-platform untuk kreator affiliate, UMKM, dan freelancer Indonesia.",
+  "engines": {
+    "node": ">=20"
+  },
+  "name": "bereskonten",
+  "private": true,
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test",
+    "check:monorepo": "node --check apps/web/src/index.js && node --check apps/api/src/index.js && node --check packages/ui/src/index.js && node --check packages/shared/src/index.js"
+  },
+  "type": "module",
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}

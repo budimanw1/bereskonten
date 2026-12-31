@@ -21,3 +21,12 @@ database_id = "5045ac45-cfe2-478a-8a85-3569a95d8139"
 #   wrangler secret put META_PAGE_ACCESS_TOKEN
 #   wrangler secret put INSTAGRAM_ACCESS_TOKEN
 #   wrangler secret put THREADS_ACCESS_TOKEN
+
+[vars]
+PINTEREST_API_BASE = "https://api-sandbox.pinterest.com/v5"
+
+# Aktifkan hanya setelah bucket R2 dibuat; tanpa binding ini upload media
+# menjawab 503 media_storage_unavailable dan register-from-url tetap jalan.
+# [[r2_buckets]]
+# binding = "MEDIA"
+# bucket_name = "bereskonten-media"

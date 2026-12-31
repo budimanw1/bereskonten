@@ -85,3 +85,22 @@ curl -X POST localhost:3210/v1/shopee/products -H "Authorization: Bearer $KEY" \
 curl -X POST localhost:3210/v1/shopee/products/<id>/to-post -H "Authorization: Bearer $KEY" -d '{"destination_ids":["<id>"]}'
 curl "localhost:3210/v1/shopee/products/<id>/stats?days=30" -H "Authorization: Bearer $KEY"
 ```
+
+## Backend hardening, media, dan readiness
+
+- `GET /health/ready` melaporkan status database dan apakah token encryption,
+  email, media storage, webhook Meta, serta Pinterest sudah terkonfigurasi,
+  tanpa menampilkan nilai secret.
+- API key mendukung `scopes` (`read`, `write`, `admin`), `expires_at`,
+  `last_used_at`, dan pencabutan. Key lama tanpa scope diperlakukan
+  `read,write` agar tidak putus. `GET/POST /v1/api-keys`,
+  `DELETE /v1/api-keys/{id}`; secret hanya tampil sekali saat dibuat.
+- `POST /v1/posts` memakai idempotency scoped per user+route+key selama
+  24 jam dan kuota post bulanan paket efektif. Trial habis turun ke Gratis.
+- Media: `GET /v1/media`, `POST /v1/media` multipart field `file`,
+  `POST /v1/media/from-url`, `GET/DELETE /v1/media/{id}`, publik
+  `GET /media/{id}`. Upload file butuh binding R2 `MEDIA`; tanpa binding
+  jawabannya 503 jujur, sedangkan register URL tetap berfungsi.
+- Error internal dicatat tersanitasi; `GET /v1/errors` butuh scope `admin`.
+- Operasi secret, email, R2, backup/restore: `docs/backend-operations.md`.
+- Migrasi monorepo tahap shim: `docs/monorepo-migration.md`.
