@@ -367,7 +367,7 @@ const INVOICE_SELECT = `
     LEFT JOIN billing_voucher_redemptions r
       ON r.invoice_id = i.id AND r.status IN ('reserved', 'redeemed')`;
 
-async function fetchInvoiceRow(env, userId, id) {
+export async function fetchInvoiceRow(env, userId, id) {
   return env.DB.prepare(`${INVOICE_SELECT} WHERE i.id = ? AND i.user_id = ?`)
     .bind(String(id || ''), userId).first();
 }

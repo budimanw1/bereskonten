@@ -1,3 +1,5 @@
+import { merchantQr } from './merchant-qr.js';
+import { referralPage } from './referral-ledger.js';
 import { dispatchHooks } from './hook-dispatch.js';
 import { safeKeyName } from '../../../packages/shared/src/key-metadata.js';
 import { dashboardHooks, ensureHookSchema, maskedHost, MAX_WEBHOOKS_PER_USER } from './dashboard-webhooks.js';
@@ -23,7 +25,7 @@ import {
 } from '../../web/src/account-views.js';
 import { termsPage, privacyPage } from '../../web/src/legal-pages.js';
 import { ensureWorkspaceSchema, listWorkspaces, createWorkspace, WORKSPACE_COLOURS } from './workspaces.js';
-import { listMembers, inviteMember, revokeInvite, removeMember, acceptInvite, accessibleWorkspaces } from './workspace-members.js';
+import { ensureMemberSchema, listMembers, inviteMember, revokeInvite, removeMember, acceptInvite, accessibleWorkspaces } from './workspace-members.js';
 import { listIdeas, createIdea, updateIdea, deleteIdea, moveIdea, listIdeaColumns, createIdeaColumn, updateIdeaColumn, deleteIdeaColumn, ideaToPost } from './ideas.js';
 import { calendarPosts, importPostsCsv, ensurePostSchema } from './calendar.js';
 import { listLinks, createLink, updateLink, deleteLink, linkStats, handleShortLink } from './links.js';
@@ -58,6 +60,7 @@ const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'fac
 const MAX_RETRIES = 3;
 const RETRY_DELAYS_MS = [30_000, 120_000, 600_000];
 const ENDPOINTS = [
+  'GET /v1/referrals/events',
   'GET /health', 'GET /health/ready', 'GET /v1/api-keys', 'POST /v1/api-keys', 'DELETE /v1/api-keys/{id}', 'GET /v1/errors', 'GET /v1/errors/summary', 'GET /v1/admin/summary', 'GET /v1/admin/users', 'GET /v1/admin/users/{id}', 'POST /v1/admin/users/{id}/extend-trial', 'PATCH /v1/admin/users/{id}/plan', 'POST /v1/admin/users/{id}/disable', 'POST /v1/admin/users/{id}/enable', 'PATCH /v1/admin/users/{id}/status', 'GET /v1/admin/audit-logs', 'GET /v1/media', 'POST /v1/media', 'GET /v1/media/{id}', 'DELETE /v1/media/{id}', 'POST /v1/media/from-url', 'GET /v1/openapi.json', 'GET /v1/me', 'GET /v1/accounts',
   'GET /v1/destinations', 'POST /v1/destinations', 'GET /v1/destinations/{id}', 'DELETE /v1/destinations/{id}', 'POST /v1/destinations/{id}/test',
   'GET /v1/posts', 'POST /v1/posts', 'GET /v1/posts/{id}', 'PATCH /v1/posts/{id}', 'DELETE /v1/posts/{id}',
@@ -1033,6 +1036,11 @@ function accountNotice(url) {
   return settingsErrors.get(url.searchParams.get('error')) || 'Perubahan belum terkonfirmasi. Periksa daftar dan izin akun sebelum mengulangi.';
 }
 
+async function loadAttributions(env,owner,url) {
+  await ensureMemberSchema(env);
+  return referralPage(env.DB,owner,url.searchParams.get('before') || '');
+}
+
 async function handleRequestInner(request, env) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/$/, '') || '/';
@@ -1078,6 +1086,10 @@ async function handleRequestInner(request, env) {
         const gateUser = await currentUser(env, request);
         if (path === '/dashboard/integrations/webhooks') return dashboardHooks(env, request, gateUser);
         if (!gateUser) return new Response(null, { status: 302, headers: { location: '/login' } });
+        if (path === '/dashboard/billing/merchant-qr') {
+          if (method !== 'GET') return fail(405,'method_not_allowed','Gunakan GET.');
+          return merchantQr(env,gateUser.id,url.searchParams.get('invoice_id'));
+        }
         // Auth entry views need only the existing gate decision, never dashboard data.
         if (method === 'HEAD' && path === '/dashboard') {
           return new Response(null, { status: 200, headers: { 'content-type':'text/html; charset=utf-8', 'cache-control':'private, no-store' } });
@@ -1701,7 +1713,7 @@ async function handleRequestInner(request, env) {
         if (!dashUser) return new Response(null, { status: 302, headers: { location: '/login' } });
       }
       if (path === '/dashboard/billing') return new Response(shellPage({ title: 'Langganan', active: 'billing', user: request.__bkUser, body: billingView(request.__bkUser) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
-      if (path === '/dashboard/affiliate') return new Response(shellPage({ title: 'Afiliasi', active: 'affiliate', user: request.__bkUser, body: affiliateView() }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      if (path === '/dashboard/affiliate') return new Response(shellPage({ title: 'Afiliasi', active: 'affiliate', user: request.__bkUser, body: affiliateView(await loadAttributions(env,request.__bkUser.id,url).catch(()=>null)) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
       if (path === '/dashboard/accounts/disconnect' && method === 'POST') {
         const form = await request.formData();
         try {
@@ -2719,6 +2731,10 @@ async function handleRequestInner(request, env) {
           if (autoMatch && method === 'DELETE') return json({ data: await deleteAutomation(env, apiUserId, decodeURIComponent(autoMatch[1]), url.searchParams.get('workspace_id') || undefined) });
         } catch (err) { return fail(err.status || 400, err.code || 'automations_failed', err.message); }
         return fail(405, 'method_not_allowed', 'Method tidak didukung untuk automations');
+      }
+      if (path === '/v1/referrals/events' && method === 'GET') {
+        try { return json(await loadAttributions(env,apiUserId,url)); }
+        catch { return fail(503,'attribution_unavailable','Catatan belum dapat dimuat.'); }
       }
       if (path === '/v1/webhooks') {
         await ensureHookSchema(env.DB);

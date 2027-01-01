@@ -62,7 +62,7 @@ export function billingView(user={}) {
         <div class="bi-box">
           <h3>Ringkasan biaya</h3>
           <div id="bi-cost" aria-live="polite">Pilih paket untuk melihat biaya.</div>
-          <p>Pastikan kamu sudah memiliki QRIS resmi BeresKonten sebelum membuat invoice. Gambar QR tidak tersedia di sini. <a href="/docs/bantuan">Panduan pembayaran</a></p>
+          <p>Periksa QRIS dan nama merchant di detail invoice. Jika QR tidak tersedia atau nama berbeda, jangan bayar. <a href="/docs/bantuan">Panduan pembayaran</a></p>
           <p>Kode unik ${price(QRIS_UNIQUE_CODE_MIN)}–${price(QRIS_UNIQUE_CODE_MAX)} ditambahkan saat invoice dibuat. Bayar sesuai nominal akhir di invoice.</p>
           <button class="bk-button bk-button--primary" id="bi-create" type="submit" disabled>Buat invoice QRIS</button>
           <p role="alert" id="bi-error"></p>

@@ -1,3 +1,4 @@
+import { reconcileInvitations } from './referral-ledger.js';
 // Backend anggota & undangan workspace BeresKonten.
 // Pemilik workspace (workspaces.user_id) satu-satunya yang boleh mengundang,
 // mencabut undangan, dan mengeluarkan anggota. Token undangan acak 32 byte,
@@ -249,6 +250,8 @@ export async function acceptInvite(env, user, token) {
     ).bind(invite.id, user.id).run().catch(() => {});
     throw e;
   }
+  // Reconcile again on read if bookkeeping was unavailable. Never undo a successful membership.
+  await reconcileInvitations(env.DB,invite.invited_by,invite.id).catch(()=>{});
   return { ok: true, workspace: { id: ws.id, name: ws.name }, role: invite.role };
 }
 

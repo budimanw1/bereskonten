@@ -37,6 +37,7 @@ export const webhookPanel = `
 #hook-panel details{flex:1 0 100%;width:100%}
 #hook-panel fieldset{display:grid;gap:.25rem;margin:0;padding:.75rem;border:1px solid var(--color-bk-line)}
 #hook-panel :is(summary,button,.hook-check,select){min-height:2.75rem;white-space:normal;line-height:1.5}
+#hook-panel a{display:inline-flex;min-height:2.75rem;align-items:center}
 #hook-panel summary{cursor:pointer;text-decoration:underline;text-underline-offset:.25em}
 #hook-panel .hook-check{display:flex;gap:.75rem;align-items:center}
 #hook-panel input[type=checkbox]{width:1.25rem;height:1.25rem;min-height:0;flex:none}
@@ -67,7 +68,7 @@ export const webhookPanel = `
   function settings(row,choices) {
     const details=document.createElement('details');
     const summary=document.createElement('summary');
-    summary.textContent='Pilih peristiwa · '+row.events.length+' dipilih · '+(row.events.length && row.ready?'aktif':'nonaktif');
+    summary.textContent='Pilih peristiwa · '+row.id.slice(0,8)+' · '+row.events.length+' dipilih · '+(row.events.length && row.ready?'aktif':'nonaktif');
     const editor=document.createElement('form');
     editor.className='bk-stack';
     editor.method='post';
@@ -127,7 +128,7 @@ export const webhookPanel = `
     const attempts=get('attempts');
     for (const a of data.attempts) {
       const result=(outcomes[a.outcome] || 'Tidak diketahui')+(a.http_status?' · HTTP '+a.http_status:'');
-      const retry=a.state==='queued'?' · Dijadwalkan ulang '+date(a.due):'';
+      const retry=a.state==='queued' && a.claims===a.attempt?' · Dijadwalkan ulang '+date(new Date(a.due).toISOString()):'';
       attempts.append(item((data.choices[a.event] || a.event)+' · Tujuan '+a.hook_id.slice(0,8)+' · Event '+a.job_id.slice(0,8)+' · Upaya '+a.attempt+' · '+result+' · '+date(a.started_at)+' – '+date(a.finished_at)+retry));
     }
     if (!data.attempts.length) attempts.append(item('Belum ada upaya pengiriman yang tercatat.'));
@@ -162,7 +163,7 @@ export const webhookPanel = `
     if (!res.ok) throw {status:res.status,code:(await res.json().catch(()=>({}))).error};
     return res.json();
   }
-  async function run(body) {
+  async function run(body,manual=false) {
     if (pending) return;
     pending=true;
     controller=new AbortController();
@@ -195,7 +196,7 @@ export const webhookPanel = `
       list.inert=false;
       controls.forEach(el=>el.disabled=false);
       pending=false;
-      if (body || document.activeElement===document.body) status.focus();
+      if (body || manual) status.focus();
     }
   }
   form.onsubmit=e=>{
@@ -213,7 +214,7 @@ export const webhookPanel = `
     }
   };
   field.oninput=()=>field.setCustomValidity('');
-  get('refresh').onclick=()=>run();
+  get('refresh').onclick=()=>run(null,true);
   filter.onchange=renderEvents;
   addEventListener('pagehide',()=>{controller?.abort(); field.value=''; clear();});
   addEventListener('pageshow',e=>{if(e.persisted) run();});

@@ -40,6 +40,7 @@ export async function ensureOutbox(db) {
       lease TEXT, lease_until INTEGER)`),
     db.prepare('CREATE INDEX IF NOT EXISTS hook_due ON hook_jobs(state,due)'),
     db.prepare('CREATE INDEX IF NOT EXISTS hook_endpoint ON hook_jobs(hook_id,state)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS hook_post_owner ON hook_jobs(user_id,post_id)'),
     db.prepare('CREATE INDEX IF NOT EXISTS hook_age ON hook_jobs(occurred_at)'),
     db.prepare(`CREATE TABLE IF NOT EXISTS hook_attempts (
       job_id TEXT NOT NULL, user_id TEXT NOT NULL, hook_id TEXT NOT NULL, event TEXT NOT NULL,
@@ -80,8 +81,9 @@ export async function saveEvents(env, owner, input) {
     }
     if (!key) return reject('signing_key_required');
     await ensurePostSchema(env);
-    await db.prepare(`CREATE TRIGGER IF NOT EXISTS hook_post_transition AFTER UPDATE OF status ON posts
-      WHEN OLD.status IS NOT NEW.status AND NEW.user_id IS NOT NULL
+    // CSV imports insert scheduled posts directly. Other paths transition from draft.
+    const capture = (name, operation, condition) => db.prepare(`CREATE TRIGGER IF NOT EXISTS hook_post_${name}
+      AFTER ${operation} ON posts WHEN NEW.user_id IS NOT NULL AND (${condition})
       BEGIN
         INSERT INTO hook_jobs(id,hook_id,user_id,revision,event,post_id,occurred_at,due)
         SELECT lower(hex(randomblob(16))),s.hook_id,s.user_id,s.revision,'post.'||NEW.status,NEW.id,
@@ -89,7 +91,14 @@ export async function saveEvents(env, owner, input) {
           FROM hook_subscriptions s
          WHERE s.user_id=NEW.user_id AND s.signing_key!=''
            AND EXISTS (SELECT 1 FROM json_each(s.events) WHERE value='post.'||NEW.status);
-      END`).run();
+      END`);
+    await db.batch([
+      capture('transition','UPDATE OF status','OLD.status IS NOT NEW.status'),
+      capture('created','INSERT',"NEW.status='scheduled'"),
+      db.prepare(`CREATE TRIGGER IF NOT EXISTS hook_post_removed AFTER DELETE ON posts BEGIN
+        UPDATE hook_jobs SET state='cancelled' WHERE user_id=OLD.user_id AND post_id=OLD.id AND state IN ('queued','sending');
+      END`)
+    ]);
   }
   const revision = crypto.randomUUID();
   const saved = await db.prepare(`INSERT INTO hook_subscriptions(hook_id,user_id,events,signing_key,revision,updated_at)
@@ -104,7 +113,7 @@ export async function saveEvents(env, owner, input) {
 
 export async function deliveryHistory(db,owner) {
   const result = await db.prepare(`SELECT a.job_id,a.hook_id,a.event,a.attempt,a.started_at,a.finished_at,
-    a.http_status,a.outcome,j.state,j.due FROM hook_attempts a LEFT JOIN hook_jobs j
+    a.http_status,a.outcome,j.state,j.claims,j.due FROM hook_attempts a LEFT JOIN hook_jobs j
       ON j.id=a.job_id AND j.user_id=a.user_id
     WHERE a.user_id=? ORDER BY a.finished_at DESC,a.job_id,a.attempt DESC LIMIT 50`).bind(owner).all();
   return result.results;

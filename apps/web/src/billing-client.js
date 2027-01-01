@@ -219,6 +219,28 @@ export const billingClient = `
     get('confirm').hidden = !show;
     if (show) get('back').focus();
   }
+  async function showMerchant(row,host) {
+    const current=()=>host.isConnected && active===row && dialog.open && Date.parse(row.expires_at)>Date.now();
+    const unavailable='QR merchant belum tersedia untuk invoice ini. Jangan bayar dulu. Cek status invoice atau buka bantuan.';
+    try {
+      const {data}=await request('/dashboard/billing/merchant-qr?invoice_id='+encodeURIComponent(row.id));
+      if (!current()) return;
+      if (data.id!==row.id || data.amount_idr!==row.amount_idr || data.expires_at!==row.expires_at ||
+          !data.merchant || !data.src?.startsWith('data:image/png;base64,')) throw new Error();
+      const image=element('img');
+      image.alt='QRIS statis untuk '+data.merchant;
+      image.src=data.src;
+      await image.decode();
+      if (!current()) return;
+      const steps=element('ol');
+      steps.append(element('li','Pindai QRIS. Jika nama merchant di aplikasi pembayaran berbeda, batalkan.'),
+        element('li','Masukkan '+money(row.amount_idr)+' persis, termasuk kode unik.'),
+        element('li','Setelah membayar, cek status invoice. Jangan bayar dua kali.'));
+      host.replaceChildren(element('strong','Merchant · '+data.merchant),image,steps);
+    } catch (e) {
+      if (current()) host.textContent=e.publicMessage || unavailable;
+    }
+  }
   function renderInvoice(row) {
     clearTimeout(timer);
     active = row;
@@ -256,11 +278,10 @@ export const billingClient = `
         }
       };
       total.append(copy);
-      const steps = element('ol');
-      steps.append(element('li','Pindai QRIS resmi BeresKonten dan periksa nama merchant. Gambar QR tidak tersedia di halaman ini.'),
-        element('li','Masukkan '+money(row.amount_idr)+' persis, termasuk kode unik.'),
-        element('li','Setelah membayar, cek status invoice. Jangan bayar dua kali.'));
-      detail.append(element('strong','Bayar sebelum '+date(row.expires_at)),steps);
+      const qr=element('div','Memuat QR merchant…','bi-merchant');
+      qr.setAttribute('role','status');
+      detail.append(element('strong','Bayar sebelum '+date(row.expires_at)),qr);
+      showMerchant(row,qr);
       const help = element('a','Buka bantuan di tab baru');
       help.href = '/docs/bantuan';
       help.target = '_blank';
