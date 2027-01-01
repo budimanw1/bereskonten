@@ -37,7 +37,14 @@ Daftar lengkap dan contoh curl ada di [docs/api.md](docs/api.md). Ringkasnya:
 
 Semua endpoint `/v1` wajib header `Authorization: Bearer <api_key>`.
 
+## Worker Cloudflare
+
+Worker produksi memakai `worker/wrangler.toml` dan entri `apps/api/src/index.js`. Perintah `npm start` di atas menjalankan server Node terpisah. Lihat [konfigurasi Workers Builds](docs/workers-builds.md) untuk bundling tanpa deploy.
+
 ## Dokumen
+
+- [Persiapan demo peninjauan platform](docs/platform-review.md)
+- [Kontrak webhook dan pemulihan antrean](docs/events-referrals-merchant-qr.md)
 
 - [Riset MVP](docs/riset-mvp.md) — pasar, kompetitor, izin platform, harga, validasi 30 hari.
 - [Prompt riset](docs/prompt-riset-mvp.md)

@@ -1,3 +1,4 @@
+import { queueSnapshot, requeue } from './hook-operations.js';
 import { ensureOutbox, saveEvents, hookEvents, deliveryHistory, canSend } from './hook-subscriptions.js';
 import { validatePublicHttpsUrl, trustedOrigin } from './http-security.js';
 import { removeWebhook } from './remove-webhook.js';
@@ -48,6 +49,10 @@ export async function dashboardHooks(env, request, user) {
   const db = env.DB;
   if (request.method === 'GET') {
     await ensureHookSchema(db);
+    const cursor=new URL(request.url).searchParams.get('before');
+    if (cursor && !/^[a-f0-9]{32}$/.test(cursor)) return reply({error:'invalid_cursor'},400);
+    const operations=await queueSnapshot(env,user.id,cursor||'');
+    if (cursor) return reply({operations});
     const [hooks,history] = await db.batch([
       db.prepare(`SELECT w.id,w.url,w.created_at,s.events,s.revision
         FROM webhooks w LEFT JOIN hook_subscriptions s ON w.id=s.hook_id AND w.user_id=s.user_id
@@ -60,7 +65,7 @@ export async function dashboardHooks(env, request, user) {
         events:(()=>{try{const v=JSON.parse(events||'[]');return Array.isArray(v)?v.filter(e=>Object.hasOwn(hookEvents,e)):[];}catch{return[];}})(),
         revision:revision||'',ready:canSend(env,url)
       })),
-      choices:hookEvents,history:history.results,attempts:await deliveryHistory(db,user.id)
+      operations,choices:hookEvents,history:history.results,attempts:await deliveryHistory(db,user.id)
     });
   }
   if (request.method !== 'POST') return reply({error:'method_not_allowed'},405);
@@ -71,6 +76,10 @@ export async function dashboardHooks(env, request, user) {
     return reply({error:'csrf_failed'},403);
   }
   const body = await request.json().catch(()=>null);
+  if (body?.action === 'requeue') {
+    await ensureHookSchema(db);
+    return requeue(env,user.id,body);
+  }
   if (body?.action === 'events') {
     await ensureHookSchema(db);
     return saveEvents(env,user.id,body);

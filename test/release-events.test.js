@@ -1,3 +1,4 @@
+import { queueSnapshot, requeue } from '../apps/api/src/hook-operations.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { approvedTarget } from '../apps/api/src/hook-subscriptions.js';
@@ -163,4 +164,49 @@ test('ledger: satu event per pasangan, undangan lama tidak di-backfill', async (
   assert.equal(again.data.length, 1);
   assert.equal((await referralPage(env.DB, 'recv')).data.length, 0);
   assert.equal((await referralPage(env.DB, 'sender', 'bukan-cursor')).invalid_cursor, true);
+});
+
+test('Recovery uses the original job, requires definite refusal and never resets the budget',async()=>{
+  const env={...makeDb(),WEBHOOK_ALLOWED_ORIGINS:'https://events.example.org',TOKEN_ENCRYPTION_KEY:ENC_KEY};
+  const db=env._db;
+  db.exec(`CREATE TABLE users (id TEXT PRIMARY KEY,status TEXT);
+    CREATE TABLE webhooks (id TEXT PRIMARY KEY,url TEXT,user_id TEXT,created_at TEXT);
+    INSERT INTO users VALUES ('owner','active');
+    INSERT INTO webhooks VALUES ('dest','https://events.example.org/private-path','owner','');`);
+  await ensureOutbox(env.DB);
+  const config=await (await saveEvents(env,'owner',{
+    id:'dest',revision:'',events:['post.scheduled'],secret:SECRET
+  })).json();
+  db.exec("INSERT INTO posts(id,user_id,status) VALUES('p','owner','scheduled')");
+  const {id}=db.prepare('SELECT id FROM hook_jobs').get();
+  const input={id,confirmed:true};
+  db.prepare("UPDATE hook_jobs SET state='failed',claims=1 WHERE id=?").run(id);
+  const denied=async()=>assert.equal((await requeue(env,'owner',input)).status,409);
+  await denied();
+  db.exec(`INSERT INTO hook_attempts SELECT id,user_id,hook_id,event,1,occurred_at,occurred_at,NULL,'timeout' FROM hook_jobs`);
+  await denied();
+  db.exec("UPDATE hook_attempts SET outcome='http_error',http_status=403");
+  const snapshot=await queueSnapshot(env,'owner');
+  assert.equal(snapshot.counts.failed,1);
+  assert.equal(snapshot.issues[0].recoverable,true);
+  assert.doesNotMatch(JSON.stringify(snapshot),/private-path|signing_key|enc:v1/);
+  assert.equal((await queueSnapshot(env,'other')).issues.length,0);
+  assert.equal((await requeue(env,'other',input)).status,409);
+  assert.equal((await requeue(env,'owner',{id})).status,409);
+  assert.equal((await requeue({...env,WEBHOOK_ALLOWED_ORIGINS:''},'owner',input)).status,409);
+  for (const state of ['delivered','unknown','blocked','cancelled','sending','queued']) {
+    db.prepare('UPDATE hook_jobs SET state=?').run(state);
+    await denied();
+  }
+  db.exec("UPDATE hook_jobs SET state='failed',claims=3");
+  await denied();
+  db.exec("UPDATE hook_jobs SET claims=1");
+  const replies=await Promise.all([requeue(env,'owner',input),requeue(env,'owner',input)]);
+  assert.deepEqual(replies.map(r=>r.status).sort(),[200,409]);
+  assert.equal((await queueSnapshot(env,'owner')).counts.retrying,1);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM hook_jobs').get().n,1);
+  assert.equal(db.prepare('SELECT claims FROM hook_jobs WHERE id=?').get(id).claims,1);
+  await saveEvents(env,'owner',{id:'dest',revision:config.revision,events:['post.scheduled']});
+  assert.equal(db.prepare('SELECT state FROM hook_jobs').get().state,'cancelled');
+  db.close();
 });

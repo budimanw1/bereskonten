@@ -1,8 +1,8 @@
 import { decryptToken, isEncryptedToken } from '../../../packages/shared/src/security.js';
 import { approvedTarget, hookEvents, signingContext } from './hook-subscriptions.js';
+import { delays, day, retention } from './hook-policy.js';
 
 const encoder = new TextEncoder();
-const delays = [60000,300000];
 
 export function nextAttempt(number,status) {
   const retry = status===null || [408,425,429].includes(status) || status>=500;
@@ -21,7 +21,7 @@ async function sign(secret,time,body) {
 // paling lama 24 jam sejak peristiwa. Hanya event tak dikenal atau
 // format secret rusak yang terminal 'blocked'.
 async function deferOrBlock(db,id,lease,occurredAt) {
-  const fresh = Date.parse(occurredAt||'') > Date.now()-86400000;
+  const fresh = Date.parse(occurredAt||'') > Date.now()-day;
   await db.prepare(fresh
     ? `UPDATE hook_jobs SET state='queued',due=?,claims=MAX(claims-1,0),lease=NULL,lease_until=NULL
        WHERE id=? AND lease=? AND state='sending'`
@@ -37,7 +37,7 @@ async function deliver(env,id) {
     WHERE id=? AND state='queued' AND due<=? AND claims<=?`).bind(lease,now+60000,id,now,delays.length).run();
   if (!claimed.meta?.changes) return;
   const job = await db.prepare('SELECT * FROM hook_jobs WHERE id=? AND lease=? AND state=\'sending\'')
-    .bind(id,lease).first().catch(()=>null);
+    .bind(id,lease).first();
   if (!job) return;
   if (!Object.hasOwn(hookEvents,job.event)) {
     await db.prepare("UPDATE hook_jobs SET state='blocked',lease=NULL,lease_until=NULL WHERE id=? AND lease=? AND state='sending'")
@@ -48,8 +48,8 @@ async function deliver(env,id) {
       COALESCE(u.status,'') AS user_status FROM hook_jobs j
     LEFT JOIN hook_subscriptions s ON s.hook_id=j.hook_id AND s.user_id=j.user_id
     LEFT JOIN webhooks w ON w.id=j.hook_id AND w.user_id=j.user_id
-    LEFT JOIN users u ON u.id=j.user_id
-    WHERE j.id=? AND j.lease=? AND j.state='sending'`).bind(id,lease).first().catch(()=>null);
+    JOIN users u ON u.id=j.user_id
+    WHERE j.id=? AND j.lease=? AND j.state='sending'`).bind(id,lease).first();
   if (!row || !row.url || !row.sub_revision) {
     // Webhook/subscription sudah dicabut: tidak ada tujuan yang sah.
     await db.prepare("UPDATE hook_jobs SET state='cancelled',lease=NULL,lease_until=NULL WHERE id=? AND lease=? AND state='sending'")
@@ -91,8 +91,16 @@ async function deliver(env,id) {
   let signature;
   try { signature = await sign(secret,time,body); }
   catch { await deferOrBlock(db,id,lease,job.occurred_at); return; }
-  const active = await db.prepare("SELECT 1 FROM hook_jobs WHERE id=? AND lease=? AND state='sending' AND lease_until>?")
-    .bind(id,lease,Date.now()+6000).first();
+  // Recheck at the send boundary after asynchronous key handling.
+  const active = await db.prepare(`SELECT 1 FROM hook_jobs j
+    JOIN hook_subscriptions s ON s.hook_id=j.hook_id AND s.user_id=j.user_id AND s.revision=j.revision
+    JOIN webhooks w ON w.id=j.hook_id AND w.user_id=j.user_id
+    JOIN users u ON u.id=j.user_id AND COALESCE(u.status,'')!='disabled'
+    WHERE j.id=? AND j.lease=? AND j.state='sending' AND j.lease_until>?
+      AND s.revision=? AND w.url=? AND s.signing_key=?
+      AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(s.events) THEN s.events ELSE '[]' END)
+        WHERE value=j.event AND type='text')`)
+    .bind(id,lease,Date.now()+6000,row.revision,row.url,row.signing_key).first();
   if (!active) return;
   const started = new Date().toISOString();
   let status=null, outcome='network_error';
@@ -127,7 +135,7 @@ export async function dispatchHooks(env) {
   const db = env.DB;
   // On installations without any registered endpoints, cron need not create a schema.
   if (!(await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hook_jobs'").first())) return;
-  const now=Date.now(), cutoff=new Date(now-30*86400000).toISOString();
+  const now=Date.now(), cutoff=new Date(now-retention).toISOString();
   await db.batch([
     db.prepare(`UPDATE hook_jobs SET state=CASE WHEN claims>? THEN 'unknown' ELSE 'queued' END,lease=NULL
       WHERE state='sending' AND lease_until<=?`).bind(delays.length,now),
