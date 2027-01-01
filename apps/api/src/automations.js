@@ -212,9 +212,15 @@ export function keywordMatches(text, keyword, matchType = 'contains') {
 // webhook + polling bersamaan tidak dobel kirim. Jangan mengulang DM tanpa kepastian hasil.
 async function claimRun(env, automation, comment) {
   const existing = await env.DB.prepare(
-    'SELECT id, status FROM automation_runs WHERE automation_id = ? AND commenter_id = ? AND post_id = ?'
+    'SELECT id, status, comment_id FROM automation_runs WHERE automation_id = ? AND commenter_id = ? AND post_id = ?'
   ).bind(automation.id, comment.commenter_id || null, comment.post_id || null).first();
-  if (existing || !comment.commenter_id || !comment.post_id) return null;
+  if (!comment.commenter_id || !comment.post_id) return null;
+  if (existing) {
+    if (existing.status!=='failed' || !comment.id || existing.comment_id===comment.id) return null;
+    const retry=await env.DB.prepare(`UPDATE automation_runs SET comment_id=?,commenter_name=?,status='processing',error=NULL,created_at=?
+      WHERE id=? AND status='failed' AND comment_id IS NOT ?`).bind(comment.id,comment.commenter_name||null,nowIso(),existing.id,comment.id).run().catch(()=>null);
+    return retry?.meta?.changes===1?existing.id:null;
+  }
   const id = crypto.randomUUID();
   try {
     await env.DB.prepare(
@@ -306,7 +312,7 @@ export async function processComment(env, comment, sendDm, replyComment = null) 
       await finishRun(env, runId, 'sent', publicStatus && publicStatus !== 'sent' ? 'DM terkirim; balasan publik ' + publicStatus : null);
       outcomes.push({ automation_id: rule.id, status: 'sent', public_reply: publicStatus });
     } catch (err) {
-      const refused=err.code==='needs_reauth' || (err.status>=400 && err.status<500 && err.status!==408);
+      const refused=err.code==='needs_reauth' || (err.status>=400 && err.status<500 && ![408,425].includes(err.status));
       const status=refused?'failed':'unknown';
       const error=refused?'Periksa izin, koneksi dan aturan DM.':'Periksa kotak masuk sebelum tindakan lain.';
       await finishRun(env,runId,status,error);

@@ -165,6 +165,7 @@ export async function dispatchHooks(env) {
   if (!(await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hook_jobs'").first())) return;
   const now=Date.now(), cutoff=new Date(now-retention).toISOString();
   await db.batch([
+    db.prepare("UPDATE hook_jobs SET state='unknown',lease=NULL,lease_until=NULL WHERE state='sending' AND lease_until IS NOT NULL AND lease_until<=?").bind(now),
     // A lost response or interrupted lease must never trigger a second POST.
     db.prepare(`UPDATE hook_jobs SET state='unknown' WHERE state='queued' AND claims>0 AND
       (claims>? OR NOT EXISTS (SELECT 1 FROM hook_attempts a WHERE a.job_id=hook_jobs.id

@@ -647,11 +647,12 @@ export async function notifyIncident(env,kind,evaluation,{
         return {...evaluation,sent:false,skipped:'cooldown'};
     }
     const previous=await env.DB.prepare('SELECT active,sampled,notified FROM operations_incidents WHERE kind=?').bind(kind).first();
-    const shouldSend=previous ? previous.active!==active || (active && previous.notified<=past) : !!active;
+    const shouldSend=previous ? (active ? (!previous.notified || previous.notified<=past) : previous.active!==active) : !!active;
     const slot=await env.DB.prepare(`INSERT INTO operations_incidents(kind,active,sampled,notified)
       VALUES (?,?,?,?) ON CONFLICT(kind) DO UPDATE SET active=excluded.active,
       sampled=excluded.sampled,notified=excluded.notified
-      WHERE operations_incidents.sampled=? AND operations_incidents.sampled<excluded.sampled`)
+      WHERE operations_incidents.sampled=? AND (operations_incidents.sampled<excluded.sampled
+        OR (operations_incidents.sampled=excluded.sampled AND operations_incidents.active<>excluded.active))`)
       .bind(kind,active,now,shouldSend?now:previous?.notified??0,previous?.sampled??-1).run();
     if (!shouldSend || slot.meta?.changes!==1)
       return {...evaluation,sent:false,skipped:active?'cooldown':'below_threshold'};

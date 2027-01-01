@@ -132,7 +132,7 @@ export async function listAccounts(env, user, { platform, page, limit, search, s
     'SELECT * FROM destinations ORDER BY platform, created_at').all().catch(() => ({ results: [] }));
   const mine = (dests || []).filter((d) => canAccessDestination(d, userId, wsIds, legacyOwner));
   const { results: conns } = await env.DB.prepare(
-    'SELECT id, platform, scope, expires_at, refresh_token IS NOT NULL AND length(refresh_token)>0 AS refresh_token, access_token IS NOT NULL AND length(access_token)>0 AS has_token, created_at, user_id, workspace_id FROM connections ORDER BY created_at DESC')
+    'SELECT id, platform, scope, expires_at, updated_at, refresh_token IS NOT NULL AND length(refresh_token)>0 AS refresh_token, access_token IS NOT NULL AND length(access_token)>0 AS has_token, created_at, user_id, workspace_id FROM connections ORDER BY created_at DESC')
     .all().catch(() => ({ results: [] }));
   // Status token hanya dari koneksi yang boleh diakses user ini (atau yang
   // memang dipakai destination-nya), bukan koneksi user lain.
@@ -146,7 +146,7 @@ export async function listAccounts(env, user, { platform, page, limit, search, s
   // Publishing permission is separate from quota/account counting.
   const denied=new Map();
   if (mine.length) {
-    const rows=await env.DB.prepare("SELECT destination_id,max(updated_at) AS rejected FROM deliveries WHERE status='needs_reauth' AND destination_id IN (SELECT value FROM json_each(?)) GROUP BY destination_id").bind(JSON.stringify(mine.map(d=>d.id))).all().catch(()=>null);
+    const rows=await env.DB.prepare("SELECT destination_id,max(updated_at) AS rejected FROM deliveries d WHERE status='needs_reauth' AND destination_id IN (SELECT value FROM json_each(?)) AND NOT EXISTS (SELECT 1 FROM deliveries p WHERE p.destination_id=d.destination_id AND p.status='published' AND coalesce(p.published_at,p.updated_at)>d.updated_at) GROUP BY destination_id").bind(JSON.stringify(mine.map(d=>d.id))).all().catch(()=>null);
     for (const row of rows?.results||[]) denied.set(row.destination_id,row.rejected);
   }
   let accounts = mine.map((d) => {
@@ -167,7 +167,7 @@ export async function listAccounts(env, user, { platform, page, limit, search, s
       legacy: !d.user_id && !d.workspace_id,
       picture_url: metadata?.picture_url || metadata?.profile_picture_url || metadata?.avatar_url || null,
       ...accountStatus(d, conn),
-      publishing_access:Date.parse(denied.get(d.id))>=Date.parse(conn?.created_at)?'reconnect':
+      publishing_access:Date.parse(denied.get(d.id))>=Math.max(Date.parse(conn?.created_at)||0,Date.parse(conn?.updated_at)||0)?'reconnect':
         publishingAccess(d,d.connection_id?connById.get(d.connection_id):null),
     };
   });

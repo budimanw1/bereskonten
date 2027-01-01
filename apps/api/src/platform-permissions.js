@@ -4,11 +4,11 @@ export function grantList(value) {
   if (Array.isArray(value)) value=value.filter(s=>typeof s==='string').join(' ');
   return typeof value==='string'?[...new Set(value.split(/[,\s]+/).filter(Boolean))]:[];
 }
-export function requestedScopes(override,allowed,separator=' ') {
+export function requestedScopes(override,allowed,separator=' ',required='') {
   const supported=grantList(allowed);
   if (!override) return supported.join(separator);
   const filtered=grantList(override).filter(key=>supported.includes(key));
-  if (!filtered.length) throw Object.assign(new Error('Konfigurasi izin platform tidak sesuai.'),{status:503});
+  if (!filtered.length || grantList(required).some(key=>!filtered.includes(key))) throw Object.assign(new Error('Konfigurasi izin platform tidak sesuai.'),{status:503});
   return filtered.join(separator);
 }
 export function expiryMs(value) {
@@ -18,7 +18,7 @@ export function expiryMs(value) {
   return Number.isFinite(new Date(ms).getTime())?ms:null;
 }
 export function publishingAccess(destination,conn,now=Date.now()) {
-  if (['x','discord'].includes(destination.platform)) return 'manual';
+  if (['x','discord','telegram'].includes(destination.platform)) return 'manual';
   if (!conn) return destination.connection_id?'reconnect':'unknown';
   const expiry=expiryMs(conn.expires_at);
   const refreshable=!!conn.refresh_token && ['youtube','linkedin','pinterest'].includes(destination.platform);
@@ -37,8 +37,18 @@ export function publishingAccess(destination,conn,now=Date.now()) {
   return 'check';
 }
 export async function guardPublishing(db,dest) {
-  if (!dest.connection_id) return;
-  const row=await db.prepare('SELECT scope,expires_at,length(refresh_token)>0 AS refresh_token,coalesce(length(access_token),0)>0 AS has_token FROM connections WHERE id=?')
-    .bind(dest.connection_id).first();
+  if (['x','discord','telegram'].includes(dest.platform)) return;
+  const platform=['facebook','instagram'].includes(dest.platform)?'meta':dest.platform;
+  const cols='platform,user_id,workspace_id,scope,expires_at,length(refresh_token)>0 AS refresh_token,coalesce(length(access_token),0)>0 AS has_token';
+  const row=dest.connection_id
+    ? await db.prepare(`SELECT ${cols} FROM connections WHERE id=?`).bind(dest.connection_id).first()
+    : dest.user_id ? await db.prepare(`SELECT ${cols} FROM connections WHERE platform=? AND user_id=? ORDER BY created_at DESC LIMIT 1`).bind(platform,dest.user_id).first() : null;
+  if (!row) {
+    if (dest.connection_id || dest.user_id) throw Object.assign(new Error(reconnectMessage),{code:'needs_reauth',status:403});
+    return;
+  }
+  if (row.platform!==platform || (dest.user_id && row.user_id && row.user_id!==dest.user_id) ||
+      (dest.workspace_id && row.workspace_id && row.workspace_id!==dest.workspace_id))
+    throw Object.assign(new Error(reconnectMessage),{code:'needs_reauth',status:403});
   if (publishingAccess(dest,row)==='reconnect') throw Object.assign(new Error(reconnectMessage),{code:'needs_reauth',status:403});
 }

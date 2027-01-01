@@ -16,7 +16,7 @@ import { validateShopeeAffiliateUrl, addAffiliateDisclosure, assertNoFalseClaims
 
 export const PINTEREST_SCOPES = 'boards:read,pins:read,pins:write,user_accounts:read';
 
-export function pinterestScopes(env) { return requestedScopes(env.PINTEREST_SCOPES,PINTEREST_SCOPES,','); }
+export function pinterestScopes(env) { return requestedScopes(env.PINTEREST_SCOPES,PINTEREST_SCOPES,',','boards:read,pins:write,user_accounts:read'); }
 export function pinterestConfigured(env) {
   return Boolean(env.PINTEREST_CLIENT_ID && env.PINTEREST_CLIENT_SECRET);
 }
@@ -159,7 +159,7 @@ export async function pinterestToken(env, connectionId, ownerUserId) {
     .bind(
       await encryptTokenValue(env, data.access_token),
       data.refresh_token ? await encryptTokenValue(env, data.refresh_token) : await encryptTokenValue(env, row.refresh_token),
-      grantList(data.scope).join(' ')||null, Date.now() + (data.expires_in || 2592000) * 1000,
+      grantList(data.scope).join(' ')||row.scope||null, Date.now() + (data.expires_in || 2592000) * 1000,
       new Date().toISOString(), row.id,
     ).run().catch(() => {});
   return data.access_token;

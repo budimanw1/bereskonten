@@ -120,7 +120,7 @@ export async function evaluateOperations(env) {
   });
   if (beats) {
     const failed=beats.filter(b=>b.lastFailed || ['stuck','overdue','failure','partial'].includes(b.state));
-    if (failed.length || beats.every(b=>b.success!=null && b.state!=='never')) {
+    if (failed.length || beats.every(b=>b.state==='never'||b.success!=null)) {
       checks.push(Promise.resolve({kind:'cron',count:failed.length}));
     }
   }

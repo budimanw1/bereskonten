@@ -2,6 +2,25 @@
 
 ## 2 Januari 2027
 
+- Heartbeat cron, karantina antrean, penguatan izin platform, dan
+  kesiapan rilis (PR #45): satu registri jadwal menggerakkan delapan
+  tugas cron dan deteksi keterlambatan; panel Operasi menampilkan
+  mulai, sukses/gagal terakhir, durasi, proses bersamaan, antrean
+  tertahan, dan kandidat karantina publikasi/webhook/otomasi DM.
+  Karantina hanya untuk sesi super admin dengan CSRF, origin sama,
+  konfirmasi, batas per aktor, validasi ulang klaim, dan audit dalam
+  transaksi D1; hasilnya `unknown`, tanpa replay, dan hasil ambigu
+  wajib direkonsiliasi di tujuan. Percobaan otomatis pengiriman ulang
+  dibatasi penolakan HTTP 429. Notifikasi insiden dideduplikasi per
+  sinyal dengan jeda dan transisi pulih. Permintaan izin LinkedIn
+  dan Pinterest dipersempit, grant dipisahkan dari permintaan, akses
+  kedaluwarsa/ditolak diarahkan hubung ulang, dan matriks bukti serta
+  panduan rilis diperbarui tanpa mengajukan review. Harga, nominal,
+  perhitungan, dan hak paket tidak berubah. Batas jujur: pemantauan
+  independen, bukti izin/akun resmi, rekaman demo, email, R2, QRIS,
+  review platform, Workers Builds, dan WCAG browser nyata belum
+  selesai.
+
 - Pemantauan layanan dan antrean lintas modul, paket bukti platform,
   dan panduan verifikasi rilis (PR #44): panel super admin
   `/admin#operations` hanya untuk sesi super admin (kunci API ditolak)

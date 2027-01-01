@@ -23,7 +23,7 @@ export const LINKEDIN_MEMBER_SCOPES = 'openid profile w_member_social';
 export const LINKEDIN_ORG_SCOPES = 'w_organization_social r_organization_social r_organization_admin';
 
 export function linkedinScopes(env) {
-  if (env.LINKEDIN_SCOPES) return requestedScopes(env.LINKEDIN_SCOPES,LINKEDIN_MEMBER_SCOPES+' '+LINKEDIN_ORG_SCOPES);
+  if (env.LINKEDIN_SCOPES) return requestedScopes(env.LINKEDIN_SCOPES,LINKEDIN_MEMBER_SCOPES+' '+LINKEDIN_ORG_SCOPES,' ',LINKEDIN_MEMBER_SCOPES);
   return env.LINKEDIN_ENABLE_ORG === '1'
     ? LINKEDIN_MEMBER_SCOPES + ' ' + LINKEDIN_ORG_SCOPES
     : LINKEDIN_MEMBER_SCOPES;
@@ -122,7 +122,14 @@ export async function syncLinkedinDestinations(env, upsertDestination, opts = {}
     },
   }, opts)];
   let orgNote = null;
-  if ((opts.scope || linkedinScopes(env)).includes('w_organization_social')) {
+  let granted=opts.scope;
+  if (granted==null) {
+    const row=opts.connectionId
+      ? await env.DB.prepare("SELECT scope FROM connections WHERE id=? AND platform='linkedin'").bind(opts.connectionId).first().catch(()=>null)
+      : opts.ownerUserId ? await env.DB.prepare("SELECT scope FROM connections WHERE platform='linkedin' AND user_id=? ORDER BY created_at DESC LIMIT 1").bind(opts.ownerUserId).first().catch(()=>null) : null;
+    granted=row?.scope;
+  }
+  if (grantList(granted).includes('w_organization_social')) {
     try {
       for (const org of await linkedinOrganizations(env, token)) {
         saved.push(await upsertDestination(env, {
@@ -185,7 +192,7 @@ export async function linkedinToken(env, connectionId, ownerUserId) {
     .bind(
       await encryptTokenValue(env, data.access_token),
       await encryptTokenValue(env, data.refresh_token || row.refresh_token),
-      grantList(data.scope).join(' ')||null, Date.now() + (data.expires_in || 5184000) * 1000, new Date().toISOString(), row.id).run().catch(() => {});
+      grantList(data.scope).join(' ')||row.scope||null, Date.now() + (data.expires_in || 5184000) * 1000, new Date().toISOString(), row.id).run().catch(() => {});
   return data.access_token;
 }
 async function uploadLinkedinImage(env, token, ownerUrn, mediaUrl) {

@@ -2036,7 +2036,7 @@ async function handleRequestInner(request, env) {
         data.access_token, data.refresh_token, '', data.scope, Date.now() + (data.expires_in || 5184000) * 1000);
       let synced = []; let syncError = null;
       try {
-        const out = await syncLinkedinDestinations(env, upsertDestination, { accessToken: data.access_token, connectionId: connId, scope: data.scope || linkedinScopes(env), ownerUserId: connectCtx?.ownerUserId || liUser?.id || null, workspaceId: connectCtx?.workspaceId || null });
+        const out = await syncLinkedinDestinations(env, upsertDestination, { accessToken: data.access_token, connectionId: connId, scope: data.scope || null, ownerUserId: connectCtx?.ownerUserId || liUser?.id || null, workspaceId: connectCtx?.workspaceId || null });
         synced = out.destinations;
         if (out.profile?.sub) await env.DB.prepare('UPDATE connections SET open_id = ? WHERE id = ?').bind(String(out.profile.sub), connId).run().catch(() => {});
       } catch (e) { syncError = e.message; }
@@ -2871,10 +2871,10 @@ async function handleRequestInner(request, env) {
         }
         let destConnectionId = null;
         if (body.connection_id) {
-          const conn = await env.DB.prepare('SELECT id, user_id, workspace_id FROM connections WHERE id = ?')
+          const conn = await env.DB.prepare('SELECT id, platform, user_id, workspace_id FROM connections WHERE id = ?')
             .bind(String(body.connection_id)).first().catch(() => null);
           const wsIds = await accessibleWsIds(env, apiUserId);
-          if (!conn || (conn.user_id !== apiUserId && !(conn.workspace_id && wsIds.includes(conn.workspace_id)))) {
+          if (!conn || conn.platform !== (['facebook','instagram'].includes(body.platform)?'meta':body.platform) || (conn.user_id !== apiUserId && !(conn.workspace_id && wsIds.includes(conn.workspace_id)))) {
             return fail(403, 'forbidden', 'Koneksi ini bukan milik user/workspace ini');
           }
           destConnectionId = conn.id;
@@ -2901,6 +2901,7 @@ async function handleRequestInner(request, env) {
             const result = await sendToPlatform(env, destination, { media_url: null, caption_variants: '{}' }, 'BeresKonten tersambung. Konten tayang, urusan beres.');
             return json({ ok: true, provider_message_id: result.provider_message_id });
           } catch (err) {
+            if (!destination.connection_id && destination.platform!=='telegram' && err.code==='needs_reauth') return fail(502,'failed','Akun belum disambungkan. Hubungkan akun sosial terlebih dahulu.');
             return err.code==='needs_reauth' ? fail(403,'needs_reauth',reconnectMessage)
               : fail(502,'failed','Periksa hasil di platform sebelum mengirim lagi.');
           }

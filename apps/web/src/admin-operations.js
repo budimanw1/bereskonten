@@ -73,7 +73,7 @@ function operationsView(data) {
     const title=names[q.kind]||'Otomasi DM';
     if (q.total===null) gaps.push('Pemeriksaan batas proses '+title+' tidak tersedia.');
     if (q.kind==='automation') flag(q.total,'Otomasi melewati 30 menit');
-    for (const item of q.items) holds.append(recoveryControl(q.kind,title,item));
+    for (const item of q.items||[]) holds.append(recoveryControl(q.kind,title,item));
   }
   const recovery=box('Pemulihan terbatas',
     help('Maksimal lima proses tertua per modul. Karantina hanya menandai hasil belum pasti. Cocokkan hasil dengan penerima, lalu periksa Audit log.'),

@@ -339,7 +339,8 @@ test('holds compare lease and attempt, require confirmation and fail closed with
 });
 
 test('new scope requests are bounded, legacy unknowns do not imply permission',()=>{
-  assert.equal(pinterestScopes({PINTEREST_SCOPES:'boards:write,boards:read'}),'boards:read');
+  assert.throws(()=>pinterestScopes({PINTEREST_SCOPES:'boards:write,boards:read'}),/izin platform/);
+  assert.equal(pinterestScopes({PINTEREST_SCOPES:'boards:write,boards:read,pins:write,user_accounts:read'}),'boards:read,pins:write,user_accounts:read');
   assert.doesNotMatch(linkedinScopes({}),/email|organization/);
   assert.match(linkedinScopes({LINKEDIN_ENABLE_ORG:'1'}),/w_organization_social/);
   assert.deepEqual(grantList('a,b b'),['a','b']);
