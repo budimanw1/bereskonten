@@ -1,11 +1,11 @@
 import { decryptToken, isEncryptedToken } from '../../../packages/shared/src/security.js';
 import { approvedTarget, hookEvents, signingContext } from './hook-subscriptions.js';
-import { delays, day, retention, recovered } from './hook-policy.js';
+import { delays, day, retention, recovered, refusal } from './hook-policy.js';
 
 const encoder = new TextEncoder();
 
 export function nextAttempt(number,status) {
-  const retry = status===null || [408,425,429].includes(status) || status>=500;
+  const retry = status===429;
   return retry ? delays[number-1] ?? null : null;
 }
 
@@ -145,7 +145,8 @@ async function deliver(env,id) {
     if (controller.signal.aborted) outcome='timeout';
   } finally { clearTimeout(timer); }
   const delay = nextAttempt(row.claims,status);
-  const state = outcome==='delivered'?'delivered':delay?'queued':'failed';
+  const ambiguous=status===null || status===408 || status===425 || status>=500;
+  const state = outcome==='delivered'?'delivered':ambiguous?'unknown':delay?'queued':'failed';
   const finished = new Date();
   // A killed Worker can leave an unknown attempt. Never invent a response for that lease.
   await db.batch([
@@ -164,8 +165,12 @@ export async function dispatchHooks(env) {
   if (!(await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hook_jobs'").first())) return;
   const now=Date.now(), cutoff=new Date(now-retention).toISOString();
   await db.batch([
-    db.prepare(`UPDATE hook_jobs SET state=CASE WHEN claims>? THEN 'unknown' ELSE 'queued' END,lease=NULL
-      WHERE state='sending' AND lease_until<=?`).bind(delays.length,now),
+    db.prepare("UPDATE hook_jobs SET state='unknown',lease=NULL,lease_until=NULL WHERE state='sending' AND lease_until IS NOT NULL AND lease_until<=?").bind(now),
+    // A lost response or interrupted lease must never trigger a second POST.
+    db.prepare(`UPDATE hook_jobs SET state='unknown' WHERE state='queued' AND claims>0 AND
+      (claims>? OR NOT EXISTS (SELECT 1 FROM hook_attempts a WHERE a.job_id=hook_jobs.id
+        AND a.user_id=hook_jobs.user_id AND a.attempt=hook_jobs.claims AND a.outcome='http_error'
+        AND (a.http_status=429 OR (${refusal}))))`).bind(delays.length),
     db.prepare('DELETE FROM hook_attempts WHERE rowid IN (SELECT rowid FROM hook_attempts WHERE finished_at<? LIMIT 200)').bind(cutoff),
     db.prepare('DELETE FROM hook_jobs WHERE id IN (SELECT id FROM hook_jobs WHERE occurred_at<? LIMIT 200)').bind(cutoff)
   ]);

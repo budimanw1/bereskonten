@@ -8,7 +8,7 @@ const actions = {
   'admin.user.extend_trial':'Perpanjang trial','admin.user.change_plan':'Ubah paket',
   'admin.user.disable':'Nonaktifkan akun','admin.user.enable':'Aktifkan akun',
   'admin.users.list':'Daftar pengguna','admin.user.view':'Detail pengguna',
-  'admin.audit.list':'Baca audit log','admin.summary.view':'Baca ringkasan','admin.operations.view':'Baca layanan dan antrean'
+  'admin.audit.list':'Baca audit log','admin.summary.view':'Baca ringkasan','admin.operations.view':'Baca layanan dan antrean','admin.operations.quarantine':'Karantina proses'
 };
 const labels = {active:'Aktif',disabled:'Nonaktif',published:'Tayang',scheduled:'Terjadwal',draft:'Draf',
   failed:'Gagal',pending:'Menunggu',action_required:'Perlu tindakan',cancelled:'Dibatalkan',
@@ -110,7 +110,7 @@ class AdminError extends Error {}
 async function api(path,body,method='GET') {
   const res = await fetch('/v1/admin/'+path,{method,credentials:'same-origin',mode:'same-origin',
     cache:'no-store',redirect:'error',signal:AbortSignal.timeout(30000),
-    headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});
+    headers:body?{'Content-Type':'application/json',...(path==='operations/quarantine'?{'X-BK-Action':'quarantine'}:{})}:{},body:body?JSON.stringify(body):undefined});
   if (!res.ok) {
     const messages = {400:'Periksa format dan batas nilai yang dimasukkan.',401:'Sesi berakhir. Masuk kembali.',
       403:'Akses ditolak. Periksa izin super admin.',404:'Data tidak ditemukan.',429:'Terlalu banyak permintaan. Coba lagi nanti.'};
@@ -118,6 +118,7 @@ async function api(path,body,method='GET') {
       const denied=await res.json().catch(()=>null);
       if (denied?.error?.code==='cannot_disable_self') throw new AdminError('Kamu tidak dapat menonaktifkan akun sendiri.');
     }
+    if (res.status===409 && path==='operations/quarantine') throw new AdminError('Status sudah berubah. Muat ulang sebelum melanjutkan.');
     if (messages[res.status]) throw new AdminError(messages[res.status]);
     throw new Error();
   }

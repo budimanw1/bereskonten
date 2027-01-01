@@ -593,7 +593,7 @@ export async function evaluateErrorAlert(env = {}, { now = Date.now() } = {}) {
   const cfg = alertConfig(env);
   const since = new Date(now - cfg.window_minutes * 60_000).toISOString();
   const base = { alert: false, count: 0, ...cfg, since, latest_at: null, top_code: null, top_route: null };
-  if (!(await errorLogTableExists(env))) return base;
+  if (!(await errorLogTableExists(env))) return {...base,unavailable:true};
   const out = { ...base,...await alertWindow(env,now,cfg) };
   const count=out.count;
   if (count > 0) {
@@ -621,35 +621,63 @@ export async function maybeSendErrorAlert(env = {}, {
 } = {}) {
   const evaluation = await evaluateErrorAlert(env, { now }).catch(() => null);
   if (!evaluation) return { alert: false, sent: false, skipped: 'evaluation_failed' };
-  if (!evaluation.alert) return { ...evaluation, sent: false, skipped: 'below_threshold' };
+  if (evaluation.unavailable || !observabilityStatus(env).d1_error_recording)
+    return {...evaluation,sent:false,skipped:'no_data'};
+  return notifyIncident(env,'error',evaluation,{now,sink,fetchImpl});
+}
+
+// A compare-and-set protects concurrent evaluators. A resolved edge can only
+// follow a recorded open edge. The slot describes an attempt, never receipt.
+export async function notifyIncident(env,kind,evaluation,{
+  now=Date.now(),sink=console,fetchImpl=globalThis.fetch
+}={}) {
+  if (!['error','cron','deliveries','hooks','automation'].includes(kind)) throw new Error('Unknown signal');
+  const active=evaluation.alert?1:0;
+  const stamp=new Date(now).toISOString();
+  const past=now-evaluation.cooldown_minutes*60000;
   try {
-    await ensureAlertState(env);
-    // Atomic cooldown claim, including concurrent cron invocations.
-    const slot=await env.DB.prepare(
-      `INSERT INTO error_alert_state (id,last_alert_at) VALUES (1,?)
-       ON CONFLICT(id) DO UPDATE SET last_alert_at=excluded.last_alert_at
-       WHERE last_alert_at IS NULL OR last_alert_at<=?`,
-    ).bind(new Date(now).toISOString(),new Date(now-evaluation.cooldown_minutes*60000).toISOString()).run();
-    if (slot.meta?.changes!==1) return {...evaluation,sent:false,skipped:'cooldown'};
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS operations_incidents(
+      kind TEXT PRIMARY KEY, active INTEGER NOT NULL, sampled INTEGER NOT NULL, notified INTEGER NOT NULL)`).run();
+    if (kind==='error') {
+      await ensureAlertState(env);
+      // Carry forward the previous release's cooldown without fabricating an open incident.
+      const legacy=await env.DB.prepare('SELECT last_alert_at FROM error_alert_state WHERE id=1').first();
+      if (active && Date.parse(legacy?.last_alert_at)>past &&
+          !await env.DB.prepare("SELECT 1 FROM operations_incidents WHERE kind='error'").first())
+        return {...evaluation,sent:false,skipped:'cooldown'};
+    }
+    const previous=await env.DB.prepare('SELECT active,sampled,notified FROM operations_incidents WHERE kind=?').bind(kind).first();
+    const shouldSend=previous ? (active ? (!previous.notified || previous.notified<=past) : previous.active!==active) : !!active;
+    const slot=await env.DB.prepare(`INSERT INTO operations_incidents(kind,active,sampled,notified)
+      VALUES (?,?,?,?) ON CONFLICT(kind) DO UPDATE SET active=excluded.active,
+      sampled=excluded.sampled,notified=excluded.notified
+      WHERE operations_incidents.sampled=? AND (operations_incidents.sampled<excluded.sampled
+        OR (operations_incidents.sampled=excluded.sampled AND operations_incidents.active<>excluded.active))`)
+      .bind(kind,active,now,shouldSend?now:previous?.notified??0,previous?.sampled??-1).run();
+    if (!shouldSend || slot.meta?.changes!==1)
+      return {...evaluation,sent:false,skipped:active?'cooldown':'below_threshold'};
+    if (kind==='error' && active) await env.DB.prepare(`INSERT INTO error_alert_state(id,last_alert_at) VALUES(1,?)
+      ON CONFLICT(id) DO UPDATE SET last_alert_at=excluded.last_alert_at WHERE last_alert_at IS NULL OR last_alert_at<excluded.last_alert_at`)
+      .bind(stamp).run();
   } catch {
     return { ...evaluation, sent: false, skipped: 'state_failed' };
   }
   const payload = {
-    event: 'error_alert', service: 'bereskonten-api',
-    count: evaluation.count, threshold: evaluation.threshold,
+    event: kind+(active?'_alert':'_resolved'), service: 'bereskonten-api',
+    observed_at:stamp,count:evaluation.count,threshold:evaluation.threshold,
     window_minutes: evaluation.window_minutes, since: evaluation.since,
     latest_at: evaluation.latest_at,
     // Keep the payload keys without shipping paths or provider-generated labels.
     top_code: null, top_route: null,
   };
-  logEvent(env, { level: 'error', event: 'error_alert', context: payload }, { sink });
+  logEvent(env,{level:active?'error':'info',event:payload.event,context:payload},{sink});
   if (!evaluation.webhook_configured || typeof fetchImpl !== 'function') {
     return { ...evaluation, sent: false, skipped: 'webhook_not_configured' };
   }
   try {
     const res = await fetchImpl(env.ERROR_ALERT_WEBHOOK_URL, {
       method: 'POST', redirect:'manual', signal:AbortSignal.timeout(5000),
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type':'application/json','Idempotency-Key':kind+'-'+now },
       body: JSON.stringify(payload),
     });
     res?.body?.cancel?.()?.catch(()=>{});

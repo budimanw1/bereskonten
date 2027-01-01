@@ -1,5 +1,34 @@
 // Client fragment uses the existing admin element builders. No backend text is inserted.
 export const operationsClient = String.raw`
+let holding=false;
+function recoveryControl(kind,title,item) {
+  const ref=item.ref.slice(0,12);
+  const label=title+' · '+ref;
+  const feedback=el('p','bk-help');
+  feedback.setAttribute('role','status');
+  const control=button('Karantina',async()=>{
+    if (holding || !confirm('Karantina '+label+'? Hasil menjadi belum pasti. Ini tidak membatalkan permintaan yang sudah keluar. Periksa tujuan sebelum tindakan lain.')) return;
+    holding=true;
+    const ticket=revision;
+    control.disabled=true;
+    feedback.textContent='Menyimpan karantina dan audit…';
+    try {
+      const saved=await api('operations/quarantine',{kind,ref:item.ref,confirm:'quarantine'},'POST');
+      if (!saved.ok) throw new Error();
+      if (revision!==ticket) return;
+      await loadPage(true);
+      if (page==='operations' && revision===ticket+1) notice.textContent='Karantina tercatat. Tidak ada kiriman ulang. '+notice.textContent;
+    } catch(err) {
+      if (revision!==ticket) return;
+      feedback.textContent=err instanceof AdminError?err.message:'Hasil belum diketahui. Muat ulang dan periksa Audit log.';
+      feedback.tabIndex=-1;
+      feedback.focus();
+    } finally { holding=false; }
+  });
+  control.setAttribute('aria-label','Karantina '+label);
+  return el('li','stack',el('strong','',label),help((kind==='automation'?'Mulai ':'Batas proses ')+date(item.at)+
+    (item.attempts==null?'':' · '+amount(item.attempts)+' upaya atau klaim')),control,feedback);
+}
 function operationsView(data) {
   const {alerts:a,deliveries:d,hooks:h,automation:r,cron:c}=data;
   const signals=[];
@@ -24,6 +53,38 @@ function operationsView(data) {
   flag(h?.blocked,'Webhook diblokir');
   if (r) flag(r.failed,'Otomasi gagal dalam 24 jam');
   else gaps.push('Data otomasi belum dapat dibaca.');
+  const states={never:'Belum ada catatan',running:'Berjalan',success:'Selesai',partial:'Sebagian gagal',
+    failure:'Gagal',stuck:'Proses terlalu lama',overdue:'Jadwal terlewat'};
+  const stampOf=t=>Number.isFinite(t)?date(new Date(t).toISOString()):'—';
+  const pulses=(data.heartbeats||[]).map(p=>{
+    if (p.state==='never') gaps.push(names[p.name]+' belum pernah tercatat.');
+    if (p.lastFailed || ['failure','partial','stuck','overdue'].includes(p.state)) signals.push(names[p.name]+' · '+(p.lastFailed && ['success','running'].includes(p.state)?'Kegagalan terakhir belum disusul keberhasilan':states[p.state]));
+    return el('section','inset stack',el('h3','bk-heading',names[p.name]),el('strong','',states[p.state]),
+      help('Setiap '+p.minutes+' menit · Durasi terakhir tercatat '+(p.duration==null?'—':amount(p.duration)+' ms')),
+      el('p','','Mulai · '+stampOf(p.started)),el('p','','Sukses terakhir · '+stampOf(p.success)),
+      el('p','','Gagal atau parsial · '+stampOf(p.failure)),
+      ...(p.stuck?[help('Masih terbuka sejak '+stampOf(p.oldest))]:[]));
+  });
+  if (!data.heartbeats) gaps.push('Catatan eksekusi belum bisa dibaca.');
+  const pulsePanel=box('Eksekusi cron',help('Waktu WIB. Tanda — berarti belum ada data. Selesai berarti fungsi berakhir tanpa kegagalan yang teramati.'),
+    el('div','ops-grid',...pulses));
+  const holds=el('ul','ops-list stack');
+  for (const q of data.queues||[]) {
+    const title=names[q.kind]||'Otomasi DM';
+    if (q.total===null) gaps.push('Pemeriksaan batas proses '+title+' tidak tersedia.');
+    if (q.kind==='automation') flag(q.total,'Otomasi melewati 30 menit');
+    for (const item of q.items||[]) holds.append(recoveryControl(q.kind,title,item));
+  }
+  const recovery=box('Pemulihan terbatas',
+    help('Maksimal lima proses tertua per modul. Karantina hanya menandai hasil belum pasti. Cocokkan hasil dengan penerima, lalu periksa Audit log.'),
+    stats([['Publikasi tertahan',data.overdue?.publishing],['Webhook tertahan',data.overdue?.webhooks]]),
+    help('Antrean tertahan sudah jatuh tempo 30 menit atau mencapai batas upaya. Akun nonaktif juga dapat menahan pekerjaan.'),
+    holds.children.length?holds:help('Tidak ada kandidat yang dapat ditampilkan dari sumber yang terbaca.'));
+  if (data.overdue?.publishing==null) gaps.push('Umur antrean publikasi tidak tersedia.');
+  if (data.overdue?.webhooks==null) gaps.push('Umur antrean webhook tidak tersedia.');
+  flag(data.overdue?.publishing,'Publikasi tertahan');
+  flag(data.overdue?.webhooks,'Webhook tertahan');
+  flag(r?.uncertain,'DM dengan hasil belum pasti');
   const notes=[...signals,...gaps];
   const stamp=date(data.generated_at);
   notice.textContent='Diperbarui '+stamp+' · '+amount(signals.length)+' jenis peringatan · '+amount(gaps.length)+' keterbatasan data.';
@@ -40,7 +101,7 @@ function operationsView(data) {
     help('Error terbaru dalam jendela ini · '+date(a.latest_at)),
     help('Slot peringatan terakhir · '+date(a.last_slot_at)+'. Slot tidak membuktikan notifikasi diterima.'),
     help(a.webhook_configured?'Tujuan peringatan dikonfigurasi. Periksa penerimaan secara terpisah.':'Tujuan notifikasi eksternal belum dikonfigurasi. Periksa log layanan.'),
-    help('Ambang berlaku untuk catatan berstatus ≥ 500. Peringatan antrean di halaman ini tidak mengirim notifikasi tersendiri.'));
+    help('Ambang berlaku untuk catatan berstatus ≥ 500. Cron juga mengevaluasi batas proses dan keterlambatan tugas. Notifikasi pulih hanya menyatakan sinyal itu mereda.'));
   const missing=()=>help('Belum ada sumber yang dapat dibaca. Periksa inisialisasi modul dan akses D1, lalu muat ulang.');
   const queue=(title,q,extras,tip)=>box(title,...(q?[
     stats([['Menunggu',q.pending],['Menunggu ulang',q.retrying],['Sedang diproses',q.sending],
@@ -52,12 +113,12 @@ function operationsView(data) {
   const hooks=queue('Webhook · peristiwa 30 hari terakhir',h,[['Diblokir',h?.blocked]],
     'Minta pemilik memeriksa Integrasi, izin tujuan dan catatan penerima. Jangan mengulang hasil yang belum pasti.');
   const runs=box('Otomasi komentar',...(r?[
-    stats([['Diproses · semua',r.processing],['Terkirim · 24 jam',r.sent],['Gagal · 24 jam',r.failed]]),
+    stats([['Diproses · semua',r.processing],['Belum pasti · semua',r.uncertain],['Terkirim · 24 jam',r.sent],['Gagal · 24 jam',r.failed]]),
     help('Awal proses terbaru · '+date(r.latest_at)+'. Periode dihitung dari waktu mulai pada catatan yang masih tersimpan.'),
     el('p','','Periksa izin akun dan riwayat Kotak masuk sebelum menindaklanjuti. Jangan mengirim DM kedua tanpa memeriksa hasil pertama.')]:[missing()]));
   const jobs=box('Tugas terjadwal · 24 jam',...(c?[
     stats(Object.entries(names).map(([key,title])=>[title,c[key]])),
     help('Jumlah kegagalan dan hasil parsial yang tercatat. Angka nol tidak membuktikan cron berjalan. Periksa pemicu dan log eksekusi sebelum mencoba pemulihan.')]:[missing()]));
-  return [overview,alerts,delivery,hooks,runs,jobs,configured];
+  return [overview,recovery,pulsePanel,alerts,delivery,hooks,runs,jobs,configured];
 }
 `;

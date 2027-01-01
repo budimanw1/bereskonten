@@ -1,10 +1,11 @@
+import { grantList, requestedScopes } from './platform-permissions.js';
 // Backend LinkedIn: OAuth 2.0 (OpenID Connect + Share on LinkedIn),
 // posting teks/gambar ke profil, dan Page perusahaan bila Community
 // Management API disetujui. Tanpa app LinkedIn Developer yang terkonfigurasi
 // (LINKEDIN_CLIENT_ID/LINKEDIN_CLIENT_SECRET di secret Worker) semua alur
 // berhenti dengan pesan jujur, tidak ada data contoh.
 //
-// Scope bawaan hanya yang self-serve: openid profile email w_member_social.
+// Scope bawaan hanya yang self-serve: openid profile w_member_social.
 // Scope organisasi (w_organization_social, r_organization_social,
 // r_organization_admin) hanya diminta bila LINKEDIN_ENABLE_ORG=1, karena
 // meminta scope yang belum disetujui LinkedIn menggagalkan seluruh OAuth.
@@ -18,11 +19,11 @@
 import { decryptToken, encryptTokenValue } from '../../../packages/shared/src/security.js';
 import { fetchPublicHttps } from './http-security.js';
 
-export const LINKEDIN_MEMBER_SCOPES = 'openid profile email w_member_social';
+export const LINKEDIN_MEMBER_SCOPES = 'openid profile w_member_social';
 export const LINKEDIN_ORG_SCOPES = 'w_organization_social r_organization_social r_organization_admin';
 
 export function linkedinScopes(env) {
-  if (env.LINKEDIN_SCOPES) return env.LINKEDIN_SCOPES;
+  if (env.LINKEDIN_SCOPES) return requestedScopes(env.LINKEDIN_SCOPES,LINKEDIN_MEMBER_SCOPES+' '+LINKEDIN_ORG_SCOPES,' ',LINKEDIN_MEMBER_SCOPES);
   return env.LINKEDIN_ENABLE_ORG === '1'
     ? LINKEDIN_MEMBER_SCOPES + ' ' + LINKEDIN_ORG_SCOPES
     : LINKEDIN_MEMBER_SCOPES;
@@ -58,8 +59,7 @@ export async function linkedinExchangeCode(env, code, redirect) {
   });
   const data = await res.json().catch(() => ({}));
   if (!data.access_token) {
-    throw err('Penukaran kode ditolak LinkedIn: ' + (data.error_description || data.error || res.status) +
-      '. Pastikan redirect URI ' + redirect + ' terdaftar di app LinkedIn Developer dan produk Share on LinkedIn + Sign In with LinkedIn using OpenID Connect aktif.', 'needs_reauth', 401);
+    throw err('LinkedIn menolak otorisasi. Periksa izin dan hubungkan ulang.', 'needs_reauth', 401);
   }
   return data;
 }
@@ -76,8 +76,7 @@ async function linkedinFetch(env, token, path, init = {}) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const msg = data.message || data.error_description || data.error || ('LinkedIn API HTTP ' + res.status);
-    throw err(msg, res.status === 401 || res.status === 403 ? 'needs_reauth' : 'failed', res.status);
+    throw err('LinkedIn menolak permintaan. Periksa peran dan izin akun.',res.status===401 || res.status===403?'needs_reauth':'failed',res.status);
   }
   return { data, headers: res.headers };
 }
@@ -116,14 +115,21 @@ export async function syncLinkedinDestinations(env, upsertDestination, opts = {}
     platform: 'linkedin',
     name: me.name || 'LinkedIn',
     chat_id: 'urn:li:person:' + me.sub,
-    username: me.email || null,
+    username: null,
     metadata: {
       kind: 'person', given_name: me.given_name || null, family_name: me.family_name || null,
       picture_url: me.picture || null, locale: me.locale?.language || null,
     },
   }, opts)];
   let orgNote = null;
-  if ((opts.scope || linkedinScopes(env)).includes('w_organization_social')) {
+  let granted=opts.scope;
+  if (granted==null) {
+    const row=opts.connectionId
+      ? await env.DB.prepare("SELECT scope FROM connections WHERE id=? AND platform='linkedin'").bind(opts.connectionId).first().catch(()=>null)
+      : opts.ownerUserId ? await env.DB.prepare("SELECT scope FROM connections WHERE platform='linkedin' AND user_id=? ORDER BY created_at DESC LIMIT 1").bind(opts.ownerUserId).first().catch(()=>null) : null;
+    granted=row?.scope;
+  }
+  if (grantList(granted).includes('w_organization_social')) {
     try {
       for (const org of await linkedinOrganizations(env, token)) {
         saved.push(await upsertDestination(env, {
@@ -181,12 +187,12 @@ export async function linkedinToken(env, connectionId, ownerUserId) {
     }),
   });
   const data = await res.json().catch(() => ({}));
-  if (!data.access_token) throw err('Refresh token LinkedIn ditolak: ' + (data.error_description || data.error || res.status) + '. Hubungkan ulang di /auth/linkedin/start', 'needs_reauth', 401);
-  await env.DB.prepare('UPDATE connections SET access_token = ?, refresh_token = ?, expires_at = ?, updated_at = ? WHERE id = ?')
+  if (!data.access_token) throw err('Perbarui akses LinkedIn melalui Akun sosial.', 'needs_reauth',401);
+  await env.DB.prepare('UPDATE connections SET access_token = ?, refresh_token = ?, scope=coalesce(?,scope), expires_at = ?, updated_at = ? WHERE id = ?')
     .bind(
       await encryptTokenValue(env, data.access_token),
       await encryptTokenValue(env, data.refresh_token || row.refresh_token),
-      Date.now() + (data.expires_in || 5184000) * 1000, new Date().toISOString(), row.id).run().catch(() => {});
+      grantList(data.scope).join(' ')||row.scope||null, Date.now() + (data.expires_in || 5184000) * 1000, new Date().toISOString(), row.id).run().catch(() => {});
   return data.access_token;
 }
 async function uploadLinkedinImage(env, token, ownerUrn, mediaUrl) {
