@@ -191,6 +191,7 @@ export async function resolveConnectToken(env, token) {
   if (!row) return { error: 'Tautan sambung tidak ditemukan. Minta tautan baru ke pengelola akunmu.' };
   if (row.status === 'revoked') return { error: 'Tautan sambung ini sudah dicabut oleh pengelola akun. Minta tautan baru.' };
   if (row.status === 'used') return { error: 'Tautan sambung ini sudah dipakai. Minta tautan baru ke pengelola akunmu.' };
+  if (row.status === 'completing') return { error: 'Tautan ini sedang menyelesaikan penyambungan akun. Tunggu sebentar.' };
   if (Date.parse(row.expires_at) <= Date.now()) {
     await env.DB.prepare("UPDATE connect_links SET status = 'expired' WHERE id = ? AND status = 'pending'").bind(row.id).run().catch(() => {});
     return { error: 'Tautan sambung ini sudah kedaluwarsa. Minta tautan baru ke pengelola akunmu.' };
@@ -259,35 +260,53 @@ export async function connectContext(env, request, url, platform) {
   };
 }
 
+export async function claimConnectAttempt(env, ctx) {
+  if (!ctx || ctx.invalid) return false;
+  await ensureConnectLinkSchema(env);
+  const stamp = nowIso();
+  const [link, attempt] = await env.DB.batch([
+    env.DB.prepare(`UPDATE connect_links SET status = 'completing'
+      WHERE id = ? AND status = 'pending' AND expires_at > ? AND platform = ?
+        AND (single_use = 0 OR active_attempt_id = ?)
+        AND EXISTS (SELECT 1 FROM connect_link_attempts
+          WHERE id = ? AND connect_link_id = connect_links.id
+            AND status = 'started' AND expires_at > ?)`)
+      .bind(ctx.linkId, stamp, ctx.platform, ctx.attemptId, ctx.attemptId, stamp),
+    env.DB.prepare(`UPDATE connect_link_attempts SET status = 'completing'
+      WHERE id = ? AND status = 'started' AND expires_at > ?
+        AND EXISTS (SELECT 1 FROM connect_links
+          WHERE id = connect_link_attempts.connect_link_id AND status = 'completing')`)
+      .bind(ctx.attemptId, stamp),
+  ]);
+  return link?.meta?.changes === 1 && attempt?.meta?.changes === 1;
+}
 export async function completeConnectAttempt(env, ctx) {
   if (!ctx || ctx.invalid) return false;
-  const done = await env.DB.prepare(
-    "UPDATE connect_link_attempts SET status = 'completed', completed_at = ? WHERE id = ? AND status = 'started'"
-  ).bind(nowIso(), ctx.attemptId).run().catch(() => null);
-  if ((done?.meta?.changes ?? 0) !== 1) return false;
-  if (ctx.singleUse) {
-    const used = await env.DB.prepare(
-      `UPDATE connect_links SET status = 'used', use_count = use_count + 1, used_at = ?,
-         active_attempt_id = NULL, active_attempt_expires_at = NULL
-        WHERE id = ? AND status = 'pending' AND active_attempt_id = ?`
-    ).bind(nowIso(), ctx.linkId, ctx.attemptId).run().catch(() => null);
-    return (used?.meta?.changes ?? 0) === 1;
-  }
-  const counted = await env.DB.prepare(
-    "UPDATE connect_links SET use_count = use_count + 1, used_at = ? WHERE id = ? AND status = 'pending'"
-  ).bind(nowIso(), ctx.linkId).run().catch(() => null);
-  return (counted?.meta?.changes ?? 0) === 1;
+  const stamp = nowIso();
+  const [attempt, link] = await env.DB.batch([
+    env.DB.prepare(`UPDATE connect_link_attempts SET status = 'completed', completed_at = ?
+      WHERE id = ? AND status = 'completing'
+        AND EXISTS (SELECT 1 FROM connect_links
+          WHERE id = connect_link_attempts.connect_link_id AND status = 'completing')`).bind(stamp, ctx.attemptId),
+    ctx.singleUse
+      ? env.DB.prepare(`UPDATE connect_links SET status = 'used', use_count = use_count + 1, used_at = ?,
+           active_attempt_id = NULL, active_attempt_expires_at = NULL
+          WHERE id = ? AND status = 'completing' AND active_attempt_id = ?`).bind(stamp, ctx.linkId, ctx.attemptId)
+      : env.DB.prepare(`UPDATE connect_links SET status = 'pending', use_count = use_count + 1, used_at = ?
+          WHERE id = ? AND status = 'completing'`).bind(stamp, ctx.linkId),
+  ]).catch(() => [null, null]);
+  return attempt?.meta?.changes === 1 && link?.meta?.changes === 1;
 }
 
 export async function failConnectAttempt(env, ctx) {
   if (!ctx || ctx.invalid) return;
-  await env.DB.prepare("UPDATE connect_link_attempts SET status = 'failed', completed_at = ? WHERE id = ? AND status = 'started'")
-    .bind(nowIso(), ctx.attemptId).run().catch(() => {});
-  // Kegagalan OAuth tidak menghanguskan tautan sekali pakai: klaim aktif
-  // dilepas hanya bila masih milik attempt ini.
-  await env.DB.prepare(
-    'UPDATE connect_links SET active_attempt_id = NULL, active_attempt_expires_at = NULL WHERE id = ? AND active_attempt_id = ?'
-  ).bind(ctx.linkId, ctx.attemptId).run().catch(() => {});
+  await env.DB.batch([
+    env.DB.prepare("UPDATE connect_link_attempts SET status = 'failed', completed_at = ? WHERE id = ? AND status IN ('started','completing')").bind(nowIso(), ctx.attemptId),
+    env.DB.prepare(`UPDATE connect_links SET status = 'pending',
+        active_attempt_id = NULL, active_attempt_expires_at = NULL
+      WHERE id = ? AND status IN ('pending','completing')
+        AND (single_use = 0 OR active_attempt_id = ?)`).bind(ctx.linkId, ctx.attemptId),
+  ]).catch(() => {});
 }
 
 export const CONNECT_COOKIE_CLEAR = 'bk_connect=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax';

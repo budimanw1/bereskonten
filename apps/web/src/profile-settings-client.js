@@ -133,9 +133,9 @@ export const profileClient = `
     try {
       const response = await fetch(form.action,{method:'POST',body:data,mode:'same-origin',cache:'no-store'});
       const url = new URL(response.url);
-      const error = fields.workspace_id
-        ? url.searchParams.get('error')?.replaceAll('Jam posting','Jam tayang').replaceAll('jam posting','jam tayang').replaceAll('workspace','ruang kerja')
-        : url.searchParams.get('error');
+      const errorCode = url.searchParams.get('error');
+      const errorMessages = {workspace_not_found:'Workspace tidak ditemukan atau tidak dapat diakses.',invalid_expires_hours:'Masa berlaku tautan harus antara 1 dan 720 jam.',invalid_platform:'Pilih platform yang didukung.',connect_link_not_found:'Tautan tidak ditemukan. Muat ulang daftar.',invalid_email:'Periksa alamat email penerima.',already_member:'Pengguna sudah menjadi anggota workspace.',invalid_role:'Pilih peran yang tersedia.',session_expired:'Sesi berakhir. Masuk kembali sebelum menghubungkan Google.',google_conflict:'Akun Google sudah ditautkan ke akun lain.',weak_password:'Kata sandi baru minimal 8 karakter.',wrong_current_password:'Kata sandi saat ini salah.',password_conflict:'Kata sandi berubah. Masuk kembali.',invalid_name:'Nama wajib diisi.',invalid_timezone:'Periksa zona waktu.',invalid_posting_time:'Periksa format jam tayang.',too_many_posting_times:'Maksimal 12 jam tayang.',workspace_read_only:'Perlu akses pengelola workspace.',save_failed:'Perubahan belum terkonfirmasi. Periksa isian dan coba lagi.'};
+      const error = errorCode ? (errorMessages[errorCode] || errorMessages.save_failed) : null;
       if (error || !response.ok || url.pathname!=='/dashboard/settings' || !url.searchParams.has('ok')) {
         msg.dataset.state = 'error';
         msg.textContent = error || (url.pathname==='/login'?'Sesi berakhir. Masuk kembali.':'Penyimpanan belum terkonfirmasi. Periksa koneksi dan muat ulang.');

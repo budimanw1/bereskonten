@@ -1,5 +1,5 @@
 import { safeKeyName } from '../../../packages/shared/src/key-metadata.js';
-import { dashboardHooks, ensureHookSchema } from './dashboard-webhooks.js';
+import { dashboardHooks, ensureHookSchema, maskedHost, MAX_WEBHOOKS_PER_USER } from './dashboard-webhooks.js';
 import { privateByDefault } from '../../../packages/shared/src/response-policy.js';
 import { removeWebhook } from './remove-webhook.js';
 import { legacyDocument, inviteDocument, demoProfile, demoVideos, demoForm, demoStatus } from '../../web/src/legacy-views.js';
@@ -52,7 +52,7 @@ import {
 import { corsPreflight, withSecurityHeaders, trustedOrigin, enforceRequestBodyLimit, fetchPublicHttps, validatePublicHttpsUrl } from './http-security.js';
 import { permissionForRoute, RESOURCE_TABLES } from './route-permissions.js';
 import { canWorkspaceRole } from '../../../packages/shared/src/backend-hardening.js';
-import { CONNECT_PLATFORMS, createConnectLink, listConnectLinks, revokeConnectLink, resolveConnectToken, startConnectAttempt, connectContext, completeConnectAttempt, failConnectAttempt, connectPage, CONNECT_COOKIE_CLEAR, ensureConnectLinkSchema } from './connect-links.js';
+import { CONNECT_PLATFORMS, createConnectLink, listConnectLinks, revokeConnectLink, resolveConnectToken, startConnectAttempt, connectContext, claimConnectAttempt, completeConnectAttempt, failConnectAttempt, connectPage, CONNECT_COOKIE_CLEAR, ensureConnectLinkSchema } from './connect-links.js';
 const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'facebook', 'x', 'pinterest', 'linkedin', 'discord'];
 const MAX_RETRIES = 3;
 const RETRY_DELAYS_MS = [30_000, 120_000, 600_000];
@@ -973,6 +973,7 @@ async function saveCallbackConnection(env, ctx, user, id, platform, access, refr
   const owner = ctx?.ownerUserId || user?.id;
   if (!owner || !access) throw new Error('Incomplete OAuth connection');
   await ensureConnectLinkSchema(env);
+  if (ctx && !(await claimConnectAttempt(env, ctx))) throw Object.assign(new Error('Connect link no longer available'), { code: 'connect_link_unavailable', status: 409 });
   const identifier = platform === 'tiktok' ? 'external_id' : 'open_id';
   const stamp = now();
   await env.DB.prepare(`INSERT INTO connections
@@ -982,10 +983,17 @@ async function saveCallbackConnection(env, ctx, user, id, platform, access, refr
       external,scope,expiry,stamp,stamp,owner,ctx?.workspaceId || null,ctx?.linkId || null).run();
 }
 
+async function rollbackCallbackConnection(env, id) {
+  const conn = await env.DB.prepare('SELECT created_at FROM connections WHERE id = ?').bind(id).first().catch(() => null);
+  if (!conn) return;
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM destinations WHERE connection_id = ? AND created_at >= ?').bind(id, conn.created_at),
+    env.DB.prepare('UPDATE destinations SET connection_id = NULL WHERE connection_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM connections WHERE id = ?').bind(id),
+  ]).catch(() => {});
+}
 async function incompleteSync(env, ctx, id) {
-  // A partial Meta sync may already have linked some destinations. Keep those intact.
-  await env.DB.prepare(`DELETE FROM connections WHERE id = ?
-    AND NOT EXISTS (SELECT 1 FROM destinations WHERE connection_id = ?)`).bind(id,id).run().catch(()=>{});
+  await rollbackCallbackConnection(env, id);
   await failConnectAttempt(env,ctx);
   return callbackFailure(409);
 }
@@ -1247,7 +1255,7 @@ async function handleRequestInner(request, env) {
         } catch (e) {}
         if (!synced?.length) return incompleteSync(env, connectCtx, connId);
         if (connectCtx) {
-          if (!(await completeConnectAttempt(env, connectCtx))) return callbackFailure(409);
+          if (!(await completeConnectAttempt(env, connectCtx))) return incompleteSync(env, connectCtx, connId);
           return new Response(connectPage({ link: { platform: 'tiktok' }, done: true, destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': CONNECT_COOKIE_CLEAR } });
         }
         const connCookie = `bk_tiktok_conn=${connId}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000`;
@@ -1583,12 +1591,24 @@ async function handleRequestInner(request, env) {
         if (!sessionUser) return new Response(null, { status: 302, headers: { location: '/login' } });
         request.__bkUser = sessionUser;
       }
+      if (path === '/dashboard/api-key/revoke' && method === 'POST') {
+        const sessionUser = await currentUser(env, request);
+        if (!sessionUser) return new Response(null, { status: 302, headers: { location: '/login' } });
+        await ensureBackendHardeningSchema(env);
+        const form = await request.formData();
+        const prefix = String(form.get('id') || '');
+        if (/^[a-f0-9]{8}$/i.test(prefix)) {
+          const { results } = await env.DB.prepare('SELECT id FROM api_keys WHERE user_id = ? AND substr(id,1,8) = ? LIMIT 2').bind(sessionUser.id, prefix).all();
+          if (results.length === 1) await revokeApiKey(env, sessionUser.id, results[0].id);
+        }
+        return new Response(null, { status: 302, headers: { location: '/dashboard/api-key' } });
+      }
       if (path === '/dashboard/api-key') {
         await ensureWorkspaceSchema(env); await ensureBackendHardeningSchema(env).catch(() => {});
         if (method === 'POST') {
           const form = await request.formData();
           const expiry = form.get('expires_at');
-          if (expiry && (typeof expiry !== 'string' || !Number.isFinite(Date.parse(expiry)))) return fail(400,'invalid_expires_at','Tanggal kedaluwarsa tidak valid.');
+          if (expiry && (typeof expiry !== 'string' || !Number.isFinite(Date.parse(expiry)) || Date.parse(expiry) <= Date.now())) return fail(400,'invalid_expires_at','Tanggal kedaluwarsa harus di masa depan.');
           let dashScopes = ['read', 'write'];
           const requestedScopes = form.getAll('scopes').flatMap((v) => String(v).split(',')).map((v) => v.trim()).filter(Boolean);
           if (requestedScopes.length) {
@@ -1601,11 +1621,12 @@ async function handleRequestInner(request, env) {
           const id = crypto.randomUUID();
           const key = 'bk_' + [...crypto.getRandomValues(new Uint8Array(24))].map(b=>b.toString(16).padStart(2,'0')).join('');
           const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)))].map(b=>b.toString(16).padStart(2,'0')).join('');
-          await env.DB.prepare('INSERT INTO api_keys (id, name, key_hash, user_id, scopes, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(id, safeKeyName(form.get('name')), digest, request.__bkUser.id, serializeScopes(dashScopes), expiry || null, now()).run();
+          const inserted = await env.DB.prepare(`INSERT INTO api_keys (id, name, key_hash, user_id, scopes, expires_at, created_at) SELECT ?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM api_keys WHERE user_id = ? AND revoked_at IS NULL) < 20`).bind(id, safeKeyName(form.get('name')), digest, request.__bkUser.id, serializeScopes(dashScopes), expiry || null, now(), request.__bkUser.id).run();
+          if (!inserted.meta?.changes) return fail(409,'api_key_limit_reached','Maksimal 20 API key aktif. Cabut yang tidak dipakai.');
           if (request.headers.get('accept') === 'application/json') return json({id,api_key:key},201);
           return new Response(shellPage({ title: 'API key baru', active: 'api-key', user: request.__bkUser, body: newKeyView(key,id) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
         }
-        const { results } = await env.DB.prepare('SELECT id, name, scopes, expires_at, last_used_at, revoked_at, created_at FROM api_keys WHERE user_id = ? ORDER BY created_at DESC').bind(request.__bkUser.id).all();
+        const { results } = await env.DB.prepare('SELECT id, name, scopes, expires_at, last_used_at, revoked_at, created_at FROM api_keys WHERE user_id = ? ORDER BY created_at DESC LIMIT 100').bind(request.__bkUser.id).all();
         return new Response(shellPage({ title: 'API key', active: 'api-key', user: request.__bkUser, body: keyListView(results) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
       }
 
@@ -1833,7 +1854,7 @@ async function handleRequestInner(request, env) {
       try { synced = await syncMetaDestinations(env, { accessToken: data.access_token, connectionId: metaConnId, ownerUserId: connectCtx?.ownerUserId || metaUser?.id || null, workspaceId: connectCtx?.workspaceId || null }); } catch (e) {}
       if (!synced?.length) return incompleteSync(env, connectCtx, metaConnId);
       if (connectCtx) {
-        if (!(await completeConnectAttempt(env, connectCtx))) return callbackFailure(409);
+        if (!(await completeConnectAttempt(env, connectCtx))) return incompleteSync(env, connectCtx, metaConnId);
         return new Response(connectPage({ link: { platform: 'meta' }, done: true, destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': CONNECT_COOKIE_CLEAR } });
       }
       return new Response(metaCallbackPage({ ok: true, destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -1885,7 +1906,7 @@ async function handleRequestInner(request, env) {
       try { synced = await syncThreadsDestination(env, { accessToken: token, connectionId: threadsConnId, ownerUserId: connectCtx?.ownerUserId || threadsUser?.id || null, workspaceId: connectCtx?.workspaceId || null }); } catch (e) {}
       if (!synced?.length) return incompleteSync(env, connectCtx, threadsConnId);
       if (connectCtx) {
-        if (!(await completeConnectAttempt(env, connectCtx))) return callbackFailure(409);
+        if (!(await completeConnectAttempt(env, connectCtx))) return incompleteSync(env, connectCtx, threadsConnId);
         return new Response(connectPage({ link: { platform: 'threads' }, done: true, destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': CONNECT_COOKIE_CLEAR } });
       }
       return new Response(metaCallbackPage({ ok: true, platform: 'Threads', destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -1932,7 +1953,7 @@ async function handleRequestInner(request, env) {
         AND id NOT IN (SELECT connection_id FROM destinations WHERE connection_id IS NOT NULL)`).bind(connId, connId, connId).run().catch(() => {});
       if (!synced?.length) return incompleteSync(env, connectCtx, connId);
       if (connectCtx) {
-        if (!(await completeConnectAttempt(env, connectCtx))) return callbackFailure(409);
+        if (!(await completeConnectAttempt(env, connectCtx))) return incompleteSync(env, connectCtx, connId);
         const headers = new Headers({ 'content-type': 'text/html; charset=utf-8' });
         headers.append('set-cookie', CONNECT_COOKIE_CLEAR);
         headers.append('set-cookie', 'bk_yt_state=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax');
@@ -1981,7 +2002,7 @@ async function handleRequestInner(request, env) {
       const clearState = 'bk_li_state=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax';
       if (!synced?.length) return incompleteSync(env, connectCtx, connId);
       if (connectCtx) {
-        if (!(await completeConnectAttempt(env, connectCtx))) return callbackFailure(409);
+        if (!(await completeConnectAttempt(env, connectCtx))) return incompleteSync(env, connectCtx, connId);
         const headers = new Headers({ 'content-type': 'text/html; charset=utf-8' });
         headers.append('set-cookie', CONNECT_COOKIE_CLEAR);
         headers.append('set-cookie', clearState);
@@ -2030,7 +2051,7 @@ async function handleRequestInner(request, env) {
       const clearState = 'bk_pin_state=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax';
       if (!synced?.length) return incompleteSync(env, connectCtx, connId);
       if (connectCtx) {
-        if (!(await completeConnectAttempt(env, connectCtx))) return callbackFailure(409);
+        if (!(await completeConnectAttempt(env, connectCtx))) return incompleteSync(env, connectCtx, connId);
         const headers = new Headers({ 'content-type': 'text/html; charset=utf-8' });
         headers.append('set-cookie', CONNECT_COOKIE_CLEAR);
         headers.append('set-cookie', clearState);
@@ -2195,7 +2216,7 @@ async function handleRequestInner(request, env) {
           const digest = presented ? await sha256(presented) : '';
           const found = presented ? await env.DB.prepare('SELECT * FROM api_keys WHERE key_hash = ?').bind(digest).first() : null;
           if (!found) return fail(401, 'unauthorized', 'Header Authorization: Bearer <api_key> wajib dan harus benar');
-          const requiredScope = path === '/v1/errors' || path === '/v1/errors/summary' || (path === '/v1/billing/vouchers' || path.startsWith('/v1/billing/vouchers/')) && path !== '/v1/billing/vouchers/validate' ? 'admin' : (method === 'GET' || method === 'HEAD' ? 'read' : 'write');
+          const requiredScope = path === '/v1/errors' || path === '/v1/errors/summary' || (path === '/v1/api-keys' || path.startsWith('/v1/api-keys/')) && method !== 'GET' && method !== 'HEAD' || (path === '/v1/billing/vouchers' || path.startsWith('/v1/billing/vouchers/')) && path !== '/v1/billing/vouchers/validate' ? 'admin' : (method === 'GET' || method === 'HEAD' ? 'read' : 'write');
           const authz = checkApiKeyRecord(found, requiredScope);
           if (!authz.ok) return fail(authz.status || 403, authz.code || 'api_key_forbidden', authz.message || 'API key tidak diizinkan');
           if (found.user_id && await isUserDisabled(env, found.user_id)) {
@@ -2295,8 +2316,8 @@ async function handleRequestInner(request, env) {
       }
 
 
-      if (path === '/v1/api-keys' && method === 'GET') { await ensureBackendHardeningSchema(env); const {results}=await env.DB.prepare('SELECT id,name,scopes,expires_at,last_used_at,revoked_at,created_at FROM api_keys WHERE user_id=? ORDER BY created_at DESC').bind(apiUserId).all(); return json({data:results.map(x=>({...x,name:safeKeyName(x.name),scopes:effectiveScopes(x)}))}); }
-      if (path === '/v1/api-keys' && method === 'POST') { try { await ensureBackendHardeningSchema(env); const scopes=validateScopes(body.scopes||['read','write']); if (scopes.includes('admin') && !(await isSuperUserId(env, apiUserId))) return fail(403,'admin_scope_forbidden','Scope admin hanya untuk super admin BeresKonten'); if(body.expires_at&&Number.isNaN(Date.parse(body.expires_at))) return fail(400,'invalid_expires_at','expires_at harus tanggal ISO'); const key='bk_'+[...crypto.getRandomValues(new Uint8Array(24))].map(b=>b.toString(16).padStart(2,'0')).join(''); const id=crypto.randomUUID(); await env.DB.prepare('INSERT INTO api_keys (id,name,key_hash,user_id,scopes,expires_at,created_at) VALUES (?,?,?,?,?,?,?)').bind(id,safeKeyName(body.name),await sha256(key),apiUserId,serializeScopes(scopes),body.expires_at||null,now()).run(); return json({data:{id,name:safeKeyName(body.name),scopes,expires_at:body.expires_at||null,api_key:key}},201); } catch(err){return fail(err.status===400?400:500,'api_key_create_failed','Periksa izin dan masa berlaku. Periksa daftar sebelum mencoba lagi.');} }
+      if (path === '/v1/api-keys' && method === 'GET') { await ensureBackendHardeningSchema(env); const {results}=await env.DB.prepare('SELECT id,name,scopes,expires_at,last_used_at,revoked_at,created_at FROM api_keys WHERE user_id=? ORDER BY created_at DESC LIMIT 100').bind(apiUserId).all(); return json({data:results.map(x=>({...x,name:safeKeyName(x.name),scopes:effectiveScopes(x)}))}); }
+      if (path === '/v1/api-keys' && method === 'POST') { try { await ensureBackendHardeningSchema(env); const scopes=validateScopes(body.scopes||['read','write']); if (scopes.includes('admin') && !(await isSuperUserId(env, apiUserId))) return fail(403,'admin_scope_forbidden','Scope admin hanya untuk super admin BeresKonten'); if(body.expires_at&&(Number.isNaN(Date.parse(body.expires_at))||Date.parse(body.expires_at)<=Date.now())) return fail(400,'invalid_expires_at','expires_at harus tanggal ISO di masa depan'); const key='bk_'+[...crypto.getRandomValues(new Uint8Array(24))].map(b=>b.toString(16).padStart(2,'0')).join(''); const id=crypto.randomUUID(); const inserted=await env.DB.prepare('INSERT INTO api_keys (id,name,key_hash,user_id,scopes,expires_at,created_at) SELECT ?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM api_keys WHERE user_id=? AND revoked_at IS NULL)<20').bind(id,safeKeyName(body.name),await sha256(key),apiUserId,serializeScopes(scopes),body.expires_at||null,now(),apiUserId).run(); if(!inserted.meta?.changes) return fail(409,'api_key_limit_reached','Maksimal 20 API key aktif'); return json({data:{id,name:safeKeyName(body.name),scopes,expires_at:body.expires_at||null,api_key:key}},201); } catch(err){return fail(err.status===400?400:500,'api_key_create_failed','Periksa izin dan masa berlaku. Periksa daftar sebelum mencoba lagi.');} }
       const apiKeyMatch=path.match(/^\/v1\/api-keys\/([^/]+)$/); if(apiKeyMatch&&method==='DELETE'){const ok=await revokeApiKey(env,apiUserId,decodeURIComponent(apiKeyMatch[1]));return ok?json({ok:true,revoked:true}):fail(404,'not_found','API key tidak ditemukan');}
       if (path === '/v1/errors' && method === 'GET') return json({data:await listErrorLogs(env,{userId:apiUserId,limit:Number(url.searchParams.get('limit'))||50})});
       if (path === '/v1/errors/summary' && method === 'GET') return json({data:await errorSummary(env,{sinceHours:Number(url.searchParams.get('since_hours'))||24,topLimit:Number(url.searchParams.get('top_limit'))||10})});
@@ -2700,8 +2721,17 @@ async function handleRequestInner(request, env) {
       }
       if (path === '/v1/webhooks') {
         await ensureHookSchema(env.DB);
-        if (method === 'POST') { try { validatePublicHttpsUrl(body.url, 'url'); } catch (e) { return fail(400, e.code || 'invalid_url', e.message); } const id = crypto.randomUUID(); await env.DB.prepare('INSERT INTO webhooks (id, url, user_id, created_at) VALUES (?, ?, ?, ?)').bind(id, body.url || '', apiUserId, now()).run(); return json({ id }); }
-        const { results } = await env.DB.prepare('SELECT * FROM webhooks WHERE user_id = ? ORDER BY created_at DESC').bind(apiUserId).all(); return json({ data: results });
+        if (method === 'POST') {
+          if (typeof body.url !== 'string' || body.url.length > 2048) return fail(400,'invalid_url','URL webhook tidak valid');
+          let target; try { target = validatePublicHttpsUrl(body.url, 'url'); } catch { return fail(400,'invalid_url','URL webhook harus HTTPS publik'); }
+          if (target.hash || /bk_[a-f0-9]{48}/i.test(body.url)) return fail(400,'invalid_url','URL webhook tidak boleh memuat fragmen atau API key');
+          const id = crypto.randomUUID();
+          const inserted = await env.DB.prepare(`INSERT INTO webhooks (id, url, user_id, created_at) SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM webhooks WHERE user_id=? AND url=?) AND (SELECT COUNT(*) FROM webhooks WHERE user_id=?) < ?`).bind(id,target.href,apiUserId,now(),apiUserId,target.href,apiUserId,MAX_WEBHOOKS_PER_USER).run();
+          if (!inserted.meta?.changes) return fail(409,'webhook_conflict','Webhook sudah terdaftar atau batas tercapai');
+          return json({ id, host: maskedHost(target.href) }, 201);
+        }
+        const { results } = await env.DB.prepare('SELECT id,url,created_at FROM webhooks WHERE user_id = ? ORDER BY created_at DESC LIMIT 100').bind(apiUserId).all();
+        return json({ data: results.map((row) => ({ id: row.id, host: maskedHost(row.url), created_at: row.created_at })) });
       }
 
       if (path === '/v1/insights/best-times' && method === 'GET') {
@@ -3061,8 +3091,16 @@ async function handleRequest(request, env) {
   if (!cookie) return withSecurityHeaders(request, await handleRequestInner(limited.request, env), env);
   // Check before looking up or consuming an attempt. Do not clear another tab's valid state on a mismatch.
   if (request.method !== 'GET' || url.searchParams.getAll('state').length !== 1 ||
-      !oauthStateOk(request, cookie, url)) return withSecurityHeaders(request, callbackFailure(), env);
+      !oauthStateOk(request, cookie, url)) {
+    const ctx = await connectContext(env, request, url, provider).catch(() => null);
+    if (ctx && !ctx.invalid) await failConnectAttempt(env, ctx);
+    return withSecurityHeaders(request, callbackFailure(), env);
+  }
   const result = await handleRequestInner(limited.request, env).catch(() => callbackFailure(502));
+  if (result.status >= 500) {
+    const ctx = await connectContext(env, request, url, provider).catch(() => null);
+    if (ctx && !ctx.invalid) await failConnectAttempt(env, ctx);
+  }
   const response = withSecurityHeaders(request, result.status >= 500 ? callbackFailure(502) : result, env);
   const path = provider === 'google' ? '/auth/google' : '/';
   if (!response.headers.get('set-cookie')?.includes(cookie+'=')) {

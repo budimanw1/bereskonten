@@ -30,8 +30,9 @@ export function keyListView(keys) {
   </div>
   ${block('list','API key yang ada',keys.length ? `<ul class="account-list">${keys.map(r =>
     `<li><div><strong>${esc(safeKeyName(r.name))}</strong>
-      <p>ID ${maskedKeyId(r.id)} · ${r.revoked_at?'Dicabut':Date.parse(r.expires_at)<=Date.now()?'Kedaluwarsa':'Belum dicabut'}</p>
+      <p>ID ${maskedKeyId(r.id)} · Izin ${esc(r.scopes || 'read,write')} · ${r.revoked_at?'Dicabut':Date.parse(r.expires_at)<=Date.now()?'Kedaluwarsa':'Aktif'}</p>
       <small>Dibuat ${esc(r.created_at)} · Terakhir dipakai ${esc(r.last_used_at || 'belum tercatat')} · Berakhir ${esc(r.expires_at || 'tidak ditentukan')}</small>
+      ${r.revoked_at ? '' : `<form method="post" action="/dashboard/api-key/revoke"><input type="hidden" name="id" value="${esc(String(r.id).slice(0,8))}"><button type="submit">Cabut kunci</button></form>`}
     </div></li>`).join('')}</ul>` : '<p>Belum ada API key. Buat key pertama lewat formulir di atas.</p>')}
   <script>(() => {
     const form=document.getElementById('key-create');
