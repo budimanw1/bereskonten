@@ -91,7 +91,7 @@ export async function ensureBillingVoucherSchema(env) {
 
 async function requireUser(env, userId) {
   if (!userId) throw fail(403, 'api_key_not_bound_to_user', 'Hanya untuk user yang terautentikasi');
-  const user = await env.DB.prepare('SELECT id FROM users WHERE id = ?').bind(userId).first();
+  const user = await env.DB.prepare('SELECT id, is_admin, status FROM users WHERE id = ?').bind(userId).first().catch(async () => env.DB.prepare('SELECT id FROM users WHERE id = ?').bind(userId).first());
   if (!user) throw fail(404, 'user_not_found', 'User tidak ditemukan');
   return user;
 }
@@ -391,7 +391,10 @@ function randomUnusedCode(used) {
 export async function createBillingInvoice(env, userId, input = {}, now) {
   if (!userId) throw fail(403, 'api_key_not_bound_to_user', 'Invoice hanya bisa dibuat untuk user yang terautentikasi');
   await ensureBillingVoucherSchema(env);
-  await requireUser(env, userId);
+  const billingUser = await requireUser(env, userId);
+  if (Number(billingUser?.is_admin) === 1 && billingUser?.status !== 'disabled') {
+    throw fail(409, 'owner_permanent_plan', 'Akun pemilik adalah Agency permanen tanpa pembayaran; invoice tidak diperlukan');
+  }
   const nowMs = toMs(now);
   if (!input.voucher_code) {
     const { invoice, reused } = await createQrisInvoice(env, userId, input, nowMs);

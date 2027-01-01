@@ -116,7 +116,7 @@ export async function ensureAdminSchema(env) {
       // Only a Google-verified owner account may bootstrap; an unverified
       // email registration must never be promoted (pre-hijacking guard),
       // and the migration is recorded only once that account exists.
-      env.DB.prepare(`UPDATE users SET is_admin=1 WHERE lower(email)=?
+      env.DB.prepare(`UPDATE users SET is_admin=1, plan='agency', plan_expires_at=NULL, trial_ends_at=NULL WHERE lower(email)=?
         AND email_verified_at IS NOT NULL AND google_sub IS NOT NULL
         AND NOT EXISTS(SELECT 1 FROM admin_migrations WHERE id=?)`)
         .bind('devnoca@gmail.com',bootstrapId),
@@ -126,6 +126,13 @@ export async function ensureAdminSchema(env) {
         .bind(bootstrapId,new Date().toISOString(),'devnoca@gmail.com')
     ]);
   }
+  // Pemilik/super admin aktif selalu Agency permanen: bukan trial, tanpa
+  // expiry, tanpa pembayaran. Idempoten dan hanya menyentuh is_admin=1,
+  // user lain tidak berubah. Dijalankan tiap ensure agar baris lama yang
+  // masih trial/plan lain ternormalisasi saat admin pertama kali diakses.
+  await env.DB.prepare(`UPDATE users SET plan='agency', plan_expires_at=NULL, trial_ends_at=NULL
+    WHERE is_admin=1 AND COALESCE(NULLIF(status,''),'active')='active'
+      AND (lower(COALESCE(plan,''))<>'agency' OR plan_expires_at IS NOT NULL OR trial_ends_at IS NOT NULL)`).run().catch(()=>{});
 }
 
 export async function isSuperAdmin(env, user) {
@@ -261,12 +268,14 @@ export async function getAdminSummary(env, { now = Date.now() } = {}) {
   const users = await one(env, `SELECT COUNT(*) total,
     SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) new_7d,
     SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) new_30d,
-    SUM(CASE WHEN trial_ends_at > ? THEN 1 ELSE 0 END) trial_active,
-    SUM(CASE WHEN trial_ends_at > ? AND trial_ends_at <= ? THEN 1 ELSE 0 END) trial_ending_7d,
-    SUM(CASE WHEN lower(COALESCE(plan, '')) IN ('starter', 'basic', 'pro', 'agency')
+    SUM(CASE WHEN COALESCE(is_admin,0)<>1 AND trial_ends_at > ? THEN 1 ELSE 0 END) trial_active,
+    SUM(CASE WHEN is_admin=1 AND COALESCE(NULLIF(status,''),'active')='active' THEN 1 ELSE 0 END) owner_permanent,
+    SUM(CASE WHEN COALESCE(is_admin,0)<>1 AND trial_ends_at > ? AND trial_ends_at <= ? THEN 1 ELSE 0 END) trial_ending_7d,
+    SUM(CASE WHEN COALESCE(is_admin,0)<>1 AND lower(COALESCE(plan, '')) IN ('starter', 'basic', 'pro', 'agency')
       AND (plan_expires_at IS NULL OR plan_expires_at > ?) THEN 1 ELSE 0 END) paid_active
     FROM users`, [d7, d30, nowIso, nowIso, trialEndingBy, nowIso]);
   const byPlan = await all(env, `SELECT CASE
+      WHEN is_admin=1 AND COALESCE(NULLIF(status,''),'active')='active' THEN 'agency'
       WHEN lower(COALESCE(plan, '')) IN ('starter', 'basic', 'pro', 'agency')
         AND (plan_expires_at IS NULL OR plan_expires_at > ?) THEN lower(plan)
       WHEN trial_ends_at > ? THEN 'pro_trial' ELSE 'free' END k, COUNT(*) n
@@ -325,7 +334,8 @@ export async function getAdminSummary(env, { now = Date.now() } = {}) {
       trial_active: trialActive,
       trial_ending_7d: num(users.trial_ending_7d),
       paid_active: paidActive,
-      free: Math.max(0, totalUsers - trialActive - paidActive),
+      owner_permanent: num(users.owner_permanent),
+      free: Math.max(0, totalUsers - trialActive - paidActive - num(users.owner_permanent)),
       by_plan: groupMap(byPlan),
       by_provider: groupMap(byProvider),
     },
@@ -452,6 +462,7 @@ async function adminReadColumns(env) {
 const colExpr = (cols, alias, column, fallback = 'NULL') =>
   (cols.has(column) ? `${alias}.${column}` : fallback);
 const effectivePlanExpr = (alias = 'u') => `CASE
+  WHEN ${alias}.is_admin=1 AND COALESCE(NULLIF(${alias}.status,''),'active')='active' THEN 'agency'
   WHEN lower(COALESCE(${alias}.plan, '')) IN ('starter', 'basic', 'pro', 'agency')
     AND (${alias}.plan_expires_at IS NULL OR ${alias}.plan_expires_at > ?)
     THEN lower(${alias}.plan)
@@ -461,9 +472,10 @@ const effectiveStatusExpr = (alias = 'u') =>
 const escapeLike = (value) => value.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 function serializeAdminUser(row, now) {
-  const trialEndsAt = row.trial_ends_at || null;
+  const ownerPermanent = Number(row.is_admin) === 1 && row.effective_status !== 'disabled' && row.status !== 'disabled';
+  const trialEndsAt = ownerPermanent ? null : (row.trial_ends_at || null);
   const trialActive = !!trialEndsAt && Date.parse(trialEndsAt) > now;
-  const plan = ADMIN_PLANS.includes(row.effective_plan) ? row.effective_plan : 'free';
+  const plan = ownerPermanent ? 'agency' : (ADMIN_PLANS.includes(row.effective_plan) ? row.effective_plan : 'free');
   return {
     id: row.id,
     name: row.name || null,
@@ -477,9 +489,11 @@ function serializeAdminUser(row, now) {
     disabled_at: row.disabled_at || null,
     is_admin: Number(row.is_admin) === 1,
     plan,
-    plan_label: ADMIN_PLAN_LABELS[plan],
+    plan_label: ownerPermanent ? 'Agency · Pemilik permanen' : ADMIN_PLAN_LABELS[plan],
+    permanent: ownerPermanent,
+    plan_source: ownerPermanent ? 'owner' : null,
     stored_plan: row.plan || null,
-    plan_expires_at: row.plan_expires_at || null,
+    plan_expires_at: ownerPermanent ? null : (row.plan_expires_at || null),
     trial_ends_at: trialEndsAt,
     trial_active: trialActive,
     trial_ending_7d: trialActive && Date.parse(trialEndsAt) <= now + 7 * 86400_000,
@@ -1099,6 +1113,7 @@ function parseAdminDays(value, { name = 'days', fallback = null, max = 365 } = {
 }
 
 function effectivePlanOf(row, now) {
+  if (Number(row.is_admin) === 1 && row.status !== 'disabled') return 'agency';
   const paid = String(row.plan || '').toLowerCase();
   const paidExpired = !!(row.plan_expires_at && Date.parse(row.plan_expires_at) <= now);
   if (ADMIN_STORED_PLANS.includes(paid) && paid !== 'free' && !paidExpired) return paid;
@@ -1107,11 +1122,13 @@ function effectivePlanOf(row, now) {
 }
 
 function adminUserSnapshot(row, now) {
+  const ownerPermanent = Number(row.is_admin) === 1 && row.status !== 'disabled';
   return {
-    plan: row.plan || null,
+    plan: ownerPermanent ? 'agency' : (row.plan || null),
     effective_plan: effectivePlanOf(row, now),
-    plan_expires_at: row.plan_expires_at || null,
-    trial_ends_at: row.trial_ends_at || null,
+    permanent: ownerPermanent,
+    plan_expires_at: ownerPermanent ? null : (row.plan_expires_at || null),
+    trial_ends_at: ownerPermanent ? null : (row.trial_ends_at || null),
     status: ADMIN_USER_STATUSES.includes(row.status) ? row.status : 'active',
     disabled_at: row.disabled_at || null,
   };
@@ -1163,6 +1180,11 @@ export async function performAdminUserAction(env, {
   let heldDeliveries = 0;
   let alreadyInState = false;
 
+  if (Number(target.is_admin) === 1 && (action === 'extend_trial' || action === 'change_plan')) {
+    throw Object.assign(
+      new Error('Akun pemilik/super admin adalah Agency permanen tanpa trial dan tidak bisa diubah paketnya'),
+      { status: 409, code: 'owner_permanent_plan' });
+  }
   if (action === 'extend_trial') {
     const days = parseAdminDays(body.days ?? body.trial_days);
     const currentEnd = target.trial_ends_at ? Date.parse(target.trial_ends_at) : NaN;
@@ -1241,7 +1263,7 @@ export async function performAdminUserAction(env, {
     detail.already_active = alreadyInState;
   }
   after.effective_plan = effectivePlanOf(
-    { plan: after.plan, plan_expires_at: after.plan_expires_at, trial_ends_at: after.trial_ends_at }, now);
+    { plan: after.plan, plan_expires_at: after.plan_expires_at, trial_ends_at: after.trial_ends_at, is_admin: target.is_admin, status: after.status }, now);
 
   const auditRow = buildAdminAuditRow({
     actor,
@@ -1290,7 +1312,8 @@ export async function performAdminUserAction(env, {
       is_admin: Number(target.is_admin) === 1,
       ...after,
       plan_label: ADMIN_PLAN_LABELS[after.effective_plan],
-      trial_active: !!(after.trial_ends_at && Date.parse(after.trial_ends_at) > now),
+      permanent: Number(target.is_admin) === 1 && after.status !== 'disabled',
+      trial_active: Number(target.is_admin) !== 1 && !!(after.trial_ends_at && Date.parse(after.trial_ends_at) > now),
     },
   };
 }

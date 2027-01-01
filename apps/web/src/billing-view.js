@@ -21,6 +21,17 @@ function planCard({id,amount,name,accounts,storage,totals:prices}) {
 }
 
 function status(user) {
+  if (user.permanent || Number(user.is_admin) === 1) {
+    return `<section class="bk-card bi-current">
+    <div><h2 class="bk-heading">Paket saat ini</h2>
+      <strong id="bi-current" role="status">Agency · Pemilik permanen</strong>
+      <p id="bi-usage" role="status">Tanpa masa trial, tanpa tanggal berakhir, dan tanpa pembayaran.</p><a href="/dashboard/accounts">Lihat akun sosial</a>
+    </div>
+    <div><h2 class="bk-heading">Masa uji coba</h2>
+      <strong>Tidak berlaku untuk akun pemilik</strong>
+    </div>
+  </section>`;
+  }
   const end = Date.parse(user.trial_ends_at);
   const date = Number.isFinite(end) ? new Date(end).toLocaleDateString('id-ID',{
     day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Jakarta'
@@ -38,10 +49,12 @@ function status(user) {
 }
 
 export function billingView(user={},qrReady=false) {
+  const owner = user.permanent || Number(user.is_admin) === 1;
   return `<style>${billingStyles}</style><div class="bk-ui bk-stack" id="bi" data-qr-ready="${qrReady ? '1' : '0'}">
-    <noscript>Aktifkan JavaScript untuk melihat paket, membuat invoice, dan memeriksa pembayaran.</noscript>
-    ${status(user)}
-    <form id="bi-order" class="bk-card" method="post">
+    <noscript>Aktifkan JavaScript untuk melihat paket${owner ? '' : ', membuat invoice, dan memeriksa pembayaran'}.</noscript>
+    ${status(user)}${owner ? `
+    <section class="bk-card"><h2 class="bk-heading">Tidak perlu membayar</h2><p>Paket Agency akun pemilik berlaku permanen. Formulir invoice disembunyikan agar tidak ada pembayaran yang tidak diperlukan; riwayat invoice lama, bila ada, tetap dapat dilihat di bawah.</p></section>` : ''}
+    <form id="bi-order" class="bk-card" method="post"${owner ? ' hidden aria-hidden="true"' : ''}>
       <div class="bi-row"><h2 class="bk-heading">Pilih paket</h2><a href="#bi-history">Riwayat invoice</a></div>
       <fieldset class="bi-plans"><legend class="sr-only">Paket bulanan</legend>
         ${plans.map(planCard).join('')}
