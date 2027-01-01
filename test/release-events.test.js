@@ -210,3 +210,62 @@ test('Recovery uses the original job, requires definite refusal and never resets
   assert.equal(db.prepare('SELECT state FROM hook_jobs').get().state,'cancelled');
   db.close();
 });
+
+test('Stale send boundary hands the claim back instead of stranding the job',async()=>{
+  const env={...makeDb(),WEBHOOK_ALLOWED_ORIGINS:'https://events.example.org',TOKEN_ENCRYPTION_KEY:ENC_KEY};
+  const db=env._db;
+  db.exec(`CREATE TABLE users (id TEXT PRIMARY KEY,status TEXT);
+    CREATE TABLE webhooks (id TEXT PRIMARY KEY,url TEXT,user_id TEXT,created_at TEXT);
+    INSERT INTO users VALUES ('owner','active');
+    INSERT INTO webhooks VALUES ('dest','https://events.example.org/sink','owner','');`);
+  await ensureOutbox(env.DB);
+  await saveEvents(env,'owner',{id:'dest',revision:'',events:['post.scheduled'],secret:SECRET});
+  db.exec("INSERT INTO posts(id,user_id,status) VALUES('p','owner','scheduled')");
+  let fetched=0;
+  const realFetch=globalThis.fetch, realSign=crypto.subtle.sign.bind(crypto.subtle);
+  globalThis.fetch=async()=>{fetched++;return new Response(null,{status:200});};
+  // Reconfigure while the dispatcher is signing: the send-boundary
+  // recheck must refuse the stale revision without burning the claim.
+  crypto.subtle.sign=async(...args)=>{
+    db.exec("UPDATE hook_subscriptions SET revision='rev-baru' WHERE hook_id='dest'");
+    return realSign(...args);
+  };
+  try { await dispatchHooks(env); }
+  finally { globalThis.fetch=realFetch; crypto.subtle.sign=realSign; }
+  const job=db.prepare('SELECT state,claims,revision,lease FROM hook_jobs').get();
+  assert.equal(fetched,0);
+  assert.equal(job.state,'queued');
+  assert.equal(job.claims,0);
+  assert.equal(job.revision,'rev-baru');
+  assert.equal(job.lease,null);
+  db.close();
+});
+
+test('Recovered job is cancelled, never migrated, when config changes mid-sign',async()=>{
+  const env={...makeDb(),WEBHOOK_ALLOWED_ORIGINS:'https://events.example.org',TOKEN_ENCRYPTION_KEY:ENC_KEY};
+  const db=env._db;
+  db.exec(`CREATE TABLE users (id TEXT PRIMARY KEY,status TEXT);
+    CREATE TABLE webhooks (id TEXT PRIMARY KEY,url TEXT,user_id TEXT,created_at TEXT);
+    INSERT INTO users VALUES ('owner','active');
+    INSERT INTO webhooks VALUES ('dest','https://events.example.org/sink','owner','');`);
+  await ensureOutbox(env.DB);
+  await saveEvents(env,'owner',{id:'dest',revision:'',events:['post.scheduled'],secret:SECRET});
+  db.exec("INSERT INTO posts(id,user_id,status) VALUES('p','owner','scheduled')");
+  // Simulate manual recovery: claim 1 refused with 403, job requeued.
+  db.exec(`INSERT INTO hook_attempts SELECT id,user_id,hook_id,event,1,occurred_at,occurred_at,403,'http_error' FROM hook_jobs;
+           UPDATE hook_jobs SET claims=1,due=0`);
+  let fetched=0;
+  const realFetch=globalThis.fetch, realSign=crypto.subtle.sign.bind(crypto.subtle);
+  globalThis.fetch=async()=>{fetched++;return new Response(null,{status:200});};
+  crypto.subtle.sign=async(...args)=>{
+    db.exec("UPDATE hook_subscriptions SET revision='rev-baru' WHERE hook_id='dest'");
+    return realSign(...args);
+  };
+  try { await dispatchHooks(env); }
+  finally { globalThis.fetch=realFetch; crypto.subtle.sign=realSign; }
+  const job=db.prepare('SELECT state,claims,revision FROM hook_jobs').get();
+  assert.equal(fetched,0);
+  assert.equal(job.state,'cancelled');
+  assert.notEqual(job.revision,'rev-baru');
+  db.close();
+});

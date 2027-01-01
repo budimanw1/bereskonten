@@ -1,6 +1,7 @@
 name = "bereskonten-api"
 # Canonical Worker config. Recommended Workers Builds root: worker/
-# Build only: npm --prefix .. run build:worker (uses root package.json).
+# Build step (dry-run bundling): npm --prefix .. run build:worker (root package.json).
+# That does not disable a separate deploy/preview step in Workers Builds; check the dashboard.
 # From repository root: npm run build:worker. See ../docs/workers-builds.md.
 # main is relative to this TOML. The ignored dry-run output is never the entry.
 # Wrangler follows the Worker entry and its shared workspace imports.

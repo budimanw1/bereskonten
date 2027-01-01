@@ -4,11 +4,10 @@
 
 Penjadwal dan penerbit konten multi-platform untuk kreator affiliate, UMKM, dan freelancer Indonesia.
 
-## Status MVP (29 Desember 2026)
+## Status (2 Januari 2027)
 
-- Backend REST API jalan tanpa dependensi eksternal (Node.js >= 20 saja).
-- **Telegram Channel: otomatis.** Bot jadi admin channel, konten terjadwal terkirim sendiri.
-- Platform lain (Instagram, TikTok, Threads, YouTube, Facebook, X, Pinterest, LinkedIn, Discord): status `action_needed` — dijadwalkan dan diingatkan, upload tetap manual sampai izin API resmi tiap platform didapat. Kami tidak menjanjikan auto-posting yang belum diizinkan platform.
+- Layanan utama berjalan sebagai Cloudflare Worker + D1 dari repo ini; server Node di bawah adalah jalur lokal terpisah.
+- Beberapa platform sudah tersambung dan terbukti terbatas (mis. Facebook Page, Threads, LinkedIn profil, YouTube), tetapi peninjauan publik Meta/TikTok/Google belum selesai, TikTok masih sandbox `SELF_ONLY`, Pinterest masih Trial, dan Shopee Affiliate Open API belum dibuka untuk akun pemilik. Kami tidak menjanjikan auto-posting publik yang belum diizinkan platform.
 - Setiap promo bisa punya masa kedaluwarsa; jadwal yang melewati kedaluwarsa ditolak, pengiriman yang telat melewati kedaluwarsa dibatalkan, bukan tetap ditayangkan.
 - Pengiriman gagal dicoba lagi maksimal 3 kali. Hasil yang tidak diketahui (jaringan putus di tengah kirim) ditandai `unknown` dan tidak dikirim ulang membabi buta agar tidak dobel.
 
@@ -16,7 +15,7 @@ Penjadwal dan penerbit konten multi-platform untuk kreator affiliate, UMKM, dan 
 
 ```bash
 cp .env.example .env   # isi BERESKONTEN_API_KEY dan TELEGRAM_BOT_TOKEN
-export $(grep -v '^#' .env | xargs)
+# Ekspor kedua variabel itu manual di shell; jangan mengevaluasi isi .env sebagai perintah shell.
 npm start              # http://localhost:3210
 npm test
 ```
@@ -39,7 +38,7 @@ Semua endpoint `/v1` wajib header `Authorization: Bearer <api_key>`.
 
 ## Worker Cloudflare
 
-Worker produksi memakai `worker/wrangler.toml` dan entri `apps/api/src/index.js`. Perintah `npm start` di atas menjalankan server Node terpisah. Lihat [konfigurasi Workers Builds](docs/workers-builds.md) untuk bundling tanpa deploy.
+Konfigurasi kanonis Worker di repo adalah `worker/wrangler.toml` dengan entri `apps/api/src/index.js`. Perintah `npm start` di atas menjalankan server Node terpisah. Lihat [konfigurasi Workers Builds](docs/workers-builds.md): langkah build-nya berupa dry-run bundling, tetapi langkah deploy/preview terpisah di dashboard Cloudflare tetap harus diperiksa atau dinonaktifkan bila tujuannya hanya validasi.
 
 ## Dokumen
 
@@ -54,7 +53,7 @@ Worker produksi memakai `worker/wrangler.toml` dan entri `apps/api/src/index.js`
 
 Daftar/masuk email + kata sandi ada di `/register` dan `/login` (selain Google).
 Kata sandi disimpan sebagai hash PBKDF2-SHA256 + salt; token verifikasi email
-disimpan sebagai hash SHA-256 dan kedaluwarsa 48 jam (`/verify-email#token=...`).
+disimpan sebagai hash SHA-256 dan kedaluwarsa 48 jam (`/verify-email#token=...``).
 Akun baru dapat Pro Trial 14 hari dan wajib konfirmasi email sebelum masuk dashboard,
 lalu melewati welcome wizard di `/welcome`.
 

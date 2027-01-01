@@ -21,11 +21,11 @@ Panduan internal. Semua kotak sengaja kosong. Tidak ada persetujuan atau bukti y
 
 ## Webhook keluar dan pemulihan
 
-- [ ] Gunakan penerima pengujian khusus yang telah disetujui operator, kunci terenkripsi dan deduplikasi atomik. Ikuti [kontrak dan batas pemulihan](events-referrals-merchant-qr.md). Webhook keluar BeresKonten terpisah dari callback dan webhook masuk penyedia.
+- [ ] Gunakan penerima pengujian khusus yang telah disetujui operator, kunci terenkripsi dan deduplikasi atomik, di lingkungan terisolasi. Ikuti [kontrak dan batas pemulihan](events-referrals-merchant-qr.md). Webhook keluar BeresKonten terpisah dari callback dan webhook masuk penyedia. Satu origin pada `WEBHOOK_ALLOWED_ORIGINS` mengizinkan seluruh path di origin itu: bila terpaksa memakai produksi, catat pemilik dan masa berlaku allowlist, lalu setelah demo cabut allowlist dan tujuan demo serta verifikasi pencabutannya.
 - [ ] Di Integrasi, pilih hanya `post.scheduled` untuk tujuan demo. Tunjukkan host tersamar. Hentikan bila konfigurasi belum siap. Jangan merekam URL, query, kunci atau tanda tangan.
 - [ ] Jadwalkan post demo sah jauh sebelum waktu tayang, muat ulang antrean dan cocokkan ID, waktu, verifikasi HMAC dan respons 2xx di penerima. Batalkan jadwal sebelum tayang bila tidak ada izin terbit.
 - [ ] Untuk skenario gagal, gunakan penerima terkontrol yang menolak satu pengiriman baru dengan 403 sebelum efek samping. Jangan mengubah akses produksi. Perlihatkan penolakan asli dan cocokkan ID.
-- [ ] Pulihkan penerima tanpa mengganti konfigurasi tujuan. Pastikan ID belum diproses. Konfirmasi satu pemulihan dan tunggu cron. Tunjukkan ID sama, nomor upaya bertambah, hasil sebenarnya dan satu efek samping. Bila tidak tersedia, catat kendala. Jangan merekayasa riwayat.
+- [ ] Pulihkan penerima tanpa mengganti konfigurasi tujuan, dalam waktu kurang dari 24 jam sejak peristiwa. Pastikan ID belum diproses. Konfirmasi satu pemulihan dan tunggu cron. Tunjukkan ID sama, nomor upaya bertambah, hasil sebenarnya dan satu efek samping. Bila tidak tersedia, catat kendala. Jangan merekayasa riwayat.
 - [ ] Perlihatkan bahwa hasil sukses tidak dapat dipulihkan. Jika hasil ambigu atau kuota klaim habis, gunakan rekonsiliasi penerima. Bersihkan jadwal, tujuan dan akses khusus demo.
 
 ## Bukti privat per langkah

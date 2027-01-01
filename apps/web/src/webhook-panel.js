@@ -17,6 +17,7 @@ export const webhookPanel = `
   <section id="hook-ops" aria-labelledby="hook-heading" hidden>
     <h3 tabindex="-1" id="hook-heading">Antrean webhook</h3>
     <p id="hook-asof"></p>
+    <p>Angka ini hanya menghitung kiriman menunggu, antre ulang, diproses, gagal, diblokir, dan belum pasti; kiriman berhasil dan dibatalkan tidak dihitung.</p>
     <dl id="hook-counts"></dl>
     <p id="hook-due"></p>
     <h4>Perlu perhatian</h4>
@@ -157,17 +158,19 @@ export const webhookPanel = `
   }
   function renderOps(op,choices,append=false) {
     const counts=get('counts'), issues=get('issues'), more=get('more');
-    counts.replaceChildren();
+    if (!append) counts.replaceChildren();
     const labels={pending:'Menunggu',retrying:'Antre ulang',sending:'Diproses',failed:'Gagal',blocked:'Diblokir',unknown:'Belum pasti'};
-    for (const [key,label] of Object.entries(labels)) {
-      const box=document.createElement('div'), dt=document.createElement('dt'), dd=document.createElement('dd');
-      dt.textContent=label; dd.textContent=String(op.counts[key]);
-      box.append(dt,dd); counts.append(box);
+    if (!append) {
+      for (const [key,label] of Object.entries(labels)) {
+        const box=document.createElement('div'), dt=document.createElement('dt'), dd=document.createElement('dd');
+        dt.textContent=label; dd.textContent=String(op.counts[key]);
+        box.append(dt,dd); counts.append(box);
+      }
+      get('asof').textContent='Peristiwa 30 hari terakhir · Ringkasan diperbarui '+date(new Date(op.asOf).toISOString())+'. Daftar kendala di bawah dapat berasal dari cuplikan yang sama; muat ulang untuk menyegarkan keduanya.';
+      get('due').textContent=op.earliest==null?'Tidak ada kiriman yang menunggu.':
+        (op.counts.pending+op.counts.retrying)+' dalam antrean · Jadwal terawal '+date(new Date(op.earliest).toISOString())+
+          (op.earliest<=op.asOf?' · Menunggu giliran pemrosesan.':'');
     }
-    get('asof').textContent='Peristiwa 30 hari terakhir · Diperbarui '+date(new Date(op.asOf).toISOString());
-    get('due').textContent=op.earliest==null?'Tidak ada kiriman yang menunggu.':
-      (op.counts.pending+op.counts.retrying)+' dalam antrean · Jadwal terawal '+date(new Date(op.earliest).toISOString())+
-        (op.earliest<=op.asOf?' · Menunggu giliran pemrosesan.':'');
     if (!append) issues.replaceChildren();
     let first;
     for (const job of op.issues) {
@@ -179,7 +182,7 @@ export const webhookPanel = `
       if (job.recoverable) {
         const b=document.createElement('button');
         b.type='button'; b.className='bk-button'; b.textContent='Antrekan kembali';
-        b.setAttribute('aria-label','Antrekan kembali peristiwa '+job.id.slice(0,8));
+        b.setAttribute('aria-label','Antrekan kembali '+(choices[job.event] || 'peristiwa')+' '+date(job.occurred_at)+' ID '+job.id);
         b.onclick=()=>{
           if (!pending && confirm('Peristiwa '+job.id+' akan memakai ID yang sama. Sudah memastikan penerima belum memproses ID ini, mendukung deduplikasi, dan penyebab penolakan telah diperbaiki?')) {
             run({action:'requeue',id:job.id,confirmed:true});
@@ -244,7 +247,7 @@ export const webhookPanel = `
     pending=true;
     controller=new AbortController();
     const timer=setTimeout(()=>controller.abort(),20000);
-    const controls=[field,form.querySelector('button'),get('refresh')];
+    const controls=[field,form.querySelector('button'),get('refresh'),filter];
     controls.forEach(el=>el.disabled=true);
     list.inert=true;
     get('ops').inert=true;
@@ -264,18 +267,18 @@ export const webhookPanel = `
       const data=await request(null,cursor);
       if (cursor) focusTarget=renderOps(data.operations,choices,true) || get('heading');
       else render(data);
-      status.textContent=result+'Daftar diperbarui.';
+      status.textContent=result+(cursor?'Kendala berikutnya dimuat; ringkasan tetap cuplikan sebelumnya.':'Daftar diperbarui.');
     } catch (err) {
       if (result || body?.action==='requeue' || err.status===401 || err.status===403) clear();
       login.hidden=err.status!==401;
       const message={400:'Periksa format URL HTTPS publik.',401:'Sesi berakhir. Masuk kembali.',403:'Permintaan ditolak. Muat ulang halaman.',409:'Alamat sudah terdaftar. Muat ulang daftar.',429:'Terlalu banyak permintaan. Tunggu sebentar.'};
-      const reason={recovery_unavailable:'Pemulihan tidak tersedia. Muat ulang dan periksa status terakhir.',stale:'Pilihan sudah berubah. Muat ulang daftar.',target_not_approved:'Origin atau enkripsi belum disetujui.',invalid_signing_key:'Periksa format kunci tanda tangan.',signing_key_required:'Kunci tanda tangan wajib diisi.',webhook_limit_reached:'Batas tujuan tercapai.'};
+      const reason={invalid_cursor:'Daftar sudah berubah. Muat ulang antrean.',signing_key_unavailable:'Kunci tanda tangan belum tersedia. Minta pengelola memeriksa konfigurasi enkripsi.',recovery_unavailable:'Pemulihan tidak tersedia. Muat ulang dan periksa status terakhir.',stale:'Pilihan sudah berubah. Muat ulang daftar.',target_not_approved:'Origin atau enkripsi belum disetujui.',invalid_signing_key:'Periksa format kunci tanda tangan.',signing_key_required:'Kunci tanda tangan wajib diisi.',webhook_limit_reached:'Batas tujuan tercapai.'};
       status.textContent=result+(reason[err.code] || message[err.status] || (body && !result?'Hasil belum pasti. Muat ulang daftar sebelum mengulangi.':'Daftar gagal dimuat. Periksa koneksi lalu muat ulang.'));
     } finally {
       clearTimeout(timer);
       list.inert=false;
       get('ops').inert=false;
-      controls.forEach(el=>el.disabled=false);
+      controls.forEach(el=>el.disabled=el===filter && !events);
       pending=false;
       if (body || manual) focusTarget.focus();
     }

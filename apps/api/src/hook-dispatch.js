@@ -1,6 +1,6 @@
 import { decryptToken, isEncryptedToken } from '../../../packages/shared/src/security.js';
 import { approvedTarget, hookEvents, signingContext } from './hook-subscriptions.js';
-import { delays, day, retention } from './hook-policy.js';
+import { delays, day, retention, recovered } from './hook-policy.js';
 
 const encoder = new TextEncoder();
 
@@ -101,7 +101,34 @@ async function deliver(env,id) {
       AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(s.events) THEN s.events ELSE '[]' END)
         WHERE value=j.event AND type='text')`)
     .bind(id,lease,Date.now()+6000,row.revision,row.url,row.signing_key).first();
-  if (!active) return;
+  if (!active) {
+    // Nothing was sent. Do not burn the claim or strand the job in
+    // 'sending' until lease expiry (which can mislabel it 'unknown'):
+    // hand the claim back under the current revision, or cancel when
+    // the destination/subscription is gone or the event was removed.
+    const cur = await db.prepare(`SELECT j.state,s.revision,s.events,s.signing_key,w.url,
+        (${recovered.replaceAll('hook_jobs','j')}) AS was_recovered,
+        COALESCE(u.status,'') AS user_status FROM hook_jobs j
+      LEFT JOIN hook_subscriptions s ON s.hook_id=j.hook_id AND s.user_id=j.user_id
+      LEFT JOIN webhooks w ON w.id=j.hook_id AND w.user_id=j.user_id
+      LEFT JOIN users u ON u.id=j.user_id
+      WHERE j.id=? AND j.lease=?`).bind(id,lease).first();
+    if (!cur || cur.state!=='sending') return;
+    if (cur.user_status==='disabled') { await deferOrBlock(db,id,lease,job.occurred_at); return; }
+    let subscribed=false;
+    try { const v=JSON.parse(cur.events||'[]'); subscribed=Array.isArray(v)&&v.includes(job.event); } catch {}
+    // A manually recovered job must never migrate to a new revision,
+    // destination or key: configuration change cancels it instead.
+    const changed = cur.revision!==job.revision || cur.url!==row.url || cur.signing_key!==row.signing_key;
+    const migrate = cur.url && cur.revision && subscribed && !(cur.was_recovered && changed);
+    await db.prepare(migrate
+      ? `UPDATE hook_jobs SET state='queued',revision=?,due=?,claims=MAX(claims-1,0),lease=NULL,lease_until=NULL
+         WHERE id=? AND lease=? AND state='sending'`
+      : `UPDATE hook_jobs SET state='cancelled',lease=NULL,lease_until=NULL
+         WHERE id=? AND lease=? AND state='sending'`)
+      .bind(...(migrate ? [cur.revision,Date.now(),id,lease] : [id,lease])).run();
+    return;
+  }
   const started = new Date().toISOString();
   let status=null, outcome='network_error';
   const controller = new AbortController();

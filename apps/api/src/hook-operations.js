@@ -42,10 +42,15 @@ export async function queueSnapshot(env,owner,cursor='') {
     AND (?='' OR j.rowid<(SELECT rowid FROM hook_jobs WHERE id=? AND user_id=?))
     ORDER BY j.rowid DESC LIMIT 11`)
     .bind(...windowAt(now),owner,since,cursor,cursor,owner).all();
+  // The recovery cap counts every queued job, not only the 30-day
+  // window shown above; match requeue() so the button never promises
+  // a recovery the server will refuse for capacity.
+  const queued=await env.DB.prepare(
+    "SELECT count(*) AS total FROM hook_jobs WHERE user_id=? AND state='queued'").bind(owner).first();
   const issues=rows.results.slice(0,10).map(row=>({
     id:row.id,event:row.event,hook_id:row.hook_id,occurred_at:row.occurred_at,
     state:row.state,claims:row.claims,outcome:row.outcome,http_status:row.http_status,
-    recoverable:!!row.eligible && ready(env,row) && counts.pending+counts.retrying<queueLimit
+    recoverable:!!row.eligible && ready(env,row) && (queued?.total||0)<queueLimit
   }));
   return {...base,issues,next:rows.results.length>10?issues[9].id:null};
 }
@@ -54,7 +59,7 @@ export async function queueSnapshot(env,owner,cursor='') {
 // No direct fetch, new event, lease override, counter reset or recipient override.
 export async function requeue(env,owner,input) {
   const denied=()=>Response.json({error:'recovery_unavailable'},{status:409});
-  if (!owner || !validId(input.id) || input.confirmed!==true) return denied();
+  if (!owner || !validId(input?.id) || input.confirmed!==true) return denied();
   const db=env.DB;
   const row=await db.prepare(`SELECT j.event,j.revision,w.url,s.signing_key ${latest}
     WHERE j.id=? AND j.user_id=? AND ${eligible}`).bind(input.id,owner,...windowAt(Date.now())).first();

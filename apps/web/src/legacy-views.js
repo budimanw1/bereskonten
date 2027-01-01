@@ -28,8 +28,8 @@ aside,[role=alert],#msg{padding:1rem;background:var(--bk-page);border-radius:var
 #demo label{display:block;font-weight:600}
 #demo :is(input,textarea,select){font-weight:400}
 main :is(input,textarea,select,a,summary,button):focus-visible{outline:3px solid var(--bk-focus,currentColor);outline-offset:3px}
-main a,main summary,main button{min-height:max(44px,2.75rem);max-width:100%;overflow-wrap:anywhere}
-main a{display:inline-flex;align-items:center}
+main summary,main button,main a.btn{min-height:max(44px,2.75rem);max-width:100%;overflow-wrap:anywhere}
+main a.btn{display:inline-flex;align-items:center}
 main :is(ul,ol){padding-inline-start:1.25rem}
 pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .skip:not(:focus){position:absolute;clip-path:inset(100%)}
@@ -118,8 +118,9 @@ export function demoForm(origin) {
 </ol></details>
 <form method="post" action="/demo/publish" id="demo" aria-describedby="demo-warning">
 <label>Caption (maksimal 2.200 karakter)<textarea name="caption" rows="5" maxlength="2200">Tes BeresKonten: konten tayang, urusan beres.</textarea></label>
-<label>URL foto publik (HTTPS, wajib)<input type="url" required pattern="https://.+" title="Gunakan URL foto yang diawali https://" name="media_url" value="${esc(origin)}/bereskonten-og.png"></label>
-<label>Tujuan<select name="mode" aria-describedby="demo-mode"><option value="DIRECT_POST">Terbit langsung · cek privasi dahulu</option><option value="MEDIA_UPLOAD">Draf ke kotak masuk</option></select></label>
+<label>URL foto publik (HTTPS, wajib)<input type="url" required pattern="https://.+" aria-describedby="demo-photo-help" name="media_url" value="${esc(origin)}/bereskonten-og.png"></label>
+<p id="demo-photo-help">Gunakan URL foto publik yang diawali https:// dan boleh dibagikan.</p>
+<label>Tujuan<select name="mode" aria-describedby="demo-mode"><option value="MEDIA_UPLOAD" selected>Draf ke kotak masuk (bawaan aman)</option><option value="DIRECT_POST">Terbit langsung · cek privasi dahulu</option></select></label>
 <p id="demo-mode">Privasi terbit langsung mengikuti konfigurasi layanan dan dapat bersifat publik. Jika belum dipastikan, pilih draf atau hentikan demo.</p>
 <button type="submit">Kirim ke TikTok</button><p role="status" aria-atomic="true"></p></form>
 <script>(() => {
