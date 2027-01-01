@@ -24,6 +24,13 @@ function makeEnv() {
         async all() { return { results: db.prepare(sql).all(...this._binds.map((v) => v ?? null)) }; },
       };
     },
+    async batch(statements) {
+      const out = [];
+      db.exec('BEGIN');
+      try { for (const st of statements) out.push(await st.run()); db.exec('COMMIT'); }
+      catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
+      return out;
+    },
   };
   return { DB, _db: db, prepareCount: () => prepareCount };
 }

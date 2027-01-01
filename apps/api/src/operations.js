@@ -145,5 +145,5 @@ export async function evaluateOperations(env) {
   results.push(...await Promise.all(available.map(({kind,count,partial})=>notifyIncident(env,kind,
     {alert:count>0,count,partial,threshold:1,cooldown_minutes:policy.cooldown_minutes,
       webhook_configured:policy.webhook_configured},{now}))));
-  return {partial:results.some(r=>['evaluation_failed','state_failed','webhook_rejected','webhook_failed'].includes(r.skipped))};
+  return {partial:!beats || reports.some(r=>r.status==='rejected') || results.some(r=>['evaluation_failed','state_failed','webhook_rejected','webhook_failed'].includes(r.skipped))};
 }

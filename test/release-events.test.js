@@ -315,7 +315,12 @@ test('holds compare lease and attempt, require confirmation and fail closed with
     CREATE TABLE hook_jobs(id TEXT PRIMARY KEY,state,claims,lease_until,lease,due);
     INSERT INTO hook_jobs VALUES ('w','sending',1,1,'private-lease',NULL);
     CREATE TABLE automation_runs(id TEXT PRIMARY KEY,status,created_at,error);
-    INSERT INTO automation_runs VALUES ('a','processing','2027-01-01',NULL),('b','processing','2027-01-01T23:59:00.000Z',NULL);`);
+    INSERT INTO automation_runs VALUES ('a','processing','2027-01-01',NULL),('b','processing','2027-01-01T23:59:00.000Z',NULL);
+    ALTER TABLE deliveries ADD COLUMN destination_id TEXT DEFAULT 'dest';
+    ALTER TABLE hook_jobs ADD COLUMN user_id TEXT DEFAULT 'u1';
+    ALTER TABLE hook_jobs ADD COLUMN hook_id TEXT DEFAULT 'h1';
+    ALTER TABLE hook_jobs ADD COLUMN event TEXT DEFAULT 'post.published';
+    ALTER TABLE automation_runs ADD COLUMN automation_id TEXT DEFAULT 'rule1';`);
   const input=async kind=>{
     const q=await inspectQueue(DB,kind,now);
     assert.equal(q.total,1);
@@ -519,4 +524,25 @@ test('reconciliation count is independent of visible controls and missing source
   assert.equal(view.items.length,5);
   assert.doesNotMatch(JSON.stringify(view),/rule/);
   _db.close();
+});
+
+import { ensureAdminSchema } from '../apps/api/src/admin.js';
+import { evaluateOperations } from '../apps/api/src/operations.js';
+
+test('Bootstrap super admin menunggu pemilik Google terverifikasi', async () => {
+  const env = makeDb();
+  env._db.exec(`CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT, is_admin INTEGER DEFAULT 0);
+    INSERT INTO users VALUES ('u1','devnoca@gmail.com',0);`);
+  await ensureAdminSchema(env);
+  assert.equal(env._db.prepare('SELECT is_admin FROM users').get().is_admin, 0);
+  assert.equal(env._db.prepare("SELECT count(*) n FROM admin_migrations WHERE id LIKE '%bootstrap'").get().n, 0);
+  env._db.exec("UPDATE users SET email_verified_at='2027-01-02T00:00:00Z', google_sub='g1'");
+  await ensureAdminSchema(env);
+  assert.equal(env._db.prepare('SELECT is_admin FROM users').get().is_admin, 1);
+  assert.equal(env._db.prepare("SELECT count(*) n FROM admin_migrations WHERE id LIKE '%bootstrap'").get().n, 1);
+});
+
+test('Evaluasi operasi sumber tidak terbaca tercatat parsial', async () => {
+  const env = makeDb();
+  assert.equal((await evaluateOperations(env)).partial, true);
 });

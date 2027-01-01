@@ -9,13 +9,13 @@ const iso=n=>new Date(n).toISOString();
 // Recheck role and account state inside the same D1 transaction as the mutation.
 const authorized="EXISTS(SELECT 1 FROM users WHERE id=? AND is_admin=1 AND status='active')";
 const sources={
-  deliveries:{table:'deliveries',stamp:'claim_expires_at',attempts:'coalesce(attempts,0)',
+  deliveries:{table:'deliveries',identity:'json_array(post_id,destination_id)',stamp:'claim_expires_at',attempts:'coalesce(attempts,0)',
     predicate:"status='sending' AND claim_expires_at IS NOT NULL AND claim_expires_at<=?",
     cutoff:iso,hold:"status='unknown',claim_expires_at=NULL,claim_token=NULL,error='Periksa hasil di platform sebelum tindakan lain'"},
-  hooks:{table:'hook_jobs',stamp:'lease_until',attempts:'claims',
+  hooks:{table:'hook_jobs',identity:'json_array(user_id,hook_id,event)',stamp:'lease_until',attempts:'claims',
     predicate:"state='sending' AND lease_until IS NOT NULL AND lease_until<=?",
     cutoff:n=>n,hold:"state='unknown',lease=NULL,lease_until=NULL"},
-  automation:{table:'automation_runs',stamp:'created_at',attempts:'NULL',
+  automation:{table:'automation_runs',identity:'automation_id',stamp:'created_at',attempts:'NULL',
     predicate:"status='processing' AND created_at<=?",cutoff:n=>iso(n-automationAge),
     hold:"status='unknown',error='Periksa hasil di kotak masuk sebelum tindakan lain'"}
 };
@@ -28,7 +28,7 @@ async function reference(kind,row) {
 
 async function candidates(db,kind,now) {
   const s=sources[kind];
-  const rows=await db.prepare(`SELECT id,${s.stamp} AS stamp,${s.attempts} AS attempts
+  const rows=await db.prepare(`SELECT id,${s.identity} AS identity,${s.stamp} AS stamp,${s.attempts} AS attempts
     FROM ${s.table} WHERE ${s.predicate} ORDER BY ${s.stamp},id LIMIT 5`).bind(s.cutoff(now)).all();
   return Promise.all(rows.results.map(async row=>({...row,ref:await reference(kind,row)})));
 }
@@ -78,8 +78,8 @@ export async function quarantine(db,actor,input,now=Date.now()) {
   const kind=input.kind, s=sources[kind];
   const row=(await candidates(db,kind,now)).find(item=>item.ref===input.ref);
   if (!row) return false;
-  const condition=`id=? AND ${s.predicate} AND ${s.stamp}=? AND ${s.attempts} IS ?`;
-  const args=[row.id,s.cutoff(now),row.stamp,row.attempts];
+  const condition=`id=? AND ${s.predicate} AND ${s.stamp}=? AND ${s.attempts} IS ? AND ${s.identity} IS ?`;
+  const args=[row.id,s.cutoff(now),row.stamp,row.attempts,row.identity];
   const id=crypto.randomUUID();
   const writes=[
     db.prepare(`INSERT INTO admin_audit_logs(id,actor_user_id,action,auth_method,target_type,target_id,reason,created_at)

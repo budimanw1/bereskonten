@@ -82,6 +82,7 @@ export async function ensureAdminSchema(env) {
     // Tahap 2: status akun. 'active' bawaan; 'disabled' diisi aksi
     // super admin tahap 4, penegakannya (sesi/API key/cron) juga tahap 4.
     ['status', "TEXT NOT NULL DEFAULT 'active'"], ['disabled_at', 'TEXT'],
+    ['email_verified_at', 'TEXT'], ['google_sub', 'TEXT'],
   ]);
   // Tahap 2: audit log diperluas target + nilai sebelum/sesudah + alasan.
   // Baris lama tetap utuh, kolom baru kosong untuk aksi lama.
@@ -112,11 +113,17 @@ export async function ensureAdminSchema(env) {
   const applied=await env.DB.prepare('SELECT id FROM admin_migrations WHERE id=?').bind(bootstrapId).first();
   if (!applied) {
     await env.DB.batch([
+      // Only a Google-verified owner account may bootstrap; an unverified
+      // email registration must never be promoted (pre-hijacking guard),
+      // and the migration is recorded only once that account exists.
       env.DB.prepare(`UPDATE users SET is_admin=1 WHERE lower(email)=?
+        AND email_verified_at IS NOT NULL AND google_sub IS NOT NULL
         AND NOT EXISTS(SELECT 1 FROM admin_migrations WHERE id=?)`)
         .bind('devnoca@gmail.com',bootstrapId),
-      env.DB.prepare('INSERT OR IGNORE INTO admin_migrations(id,applied_at) VALUES(?,?)')
-        .bind(bootstrapId,new Date().toISOString())
+      env.DB.prepare(`INSERT OR IGNORE INTO admin_migrations(id,applied_at)
+        SELECT ?,? WHERE EXISTS(SELECT 1 FROM users WHERE lower(email)=?
+          AND email_verified_at IS NOT NULL AND google_sub IS NOT NULL)`)
+        .bind(bootstrapId,new Date().toISOString(),'devnoca@gmail.com')
     ]);
   }
 }
