@@ -11,7 +11,7 @@ export function permissionForRoute(method, path) {
   if (/^\/v1\/connect-links/.test(path) || path.includes('/connect-link')) {
     return write ? 'accounts:connect' : 'accounts:read';
   }
-  if (/^\/v1\/accounts/.test(path) || /^\/v1\/destinations/.test(path) || path === '/dashboard/accounts') {
+  if (/^\/v1\/accounts/.test(path) || /^\/v1\/destinations/.test(path) || path === '/dashboard/accounts' || path === '/dashboard/accounts/disconnect') {
     if (!write) return 'accounts:read';
     return m === 'DELETE' || path.includes('disconnect') ? 'accounts:disconnect' : 'accounts:connect';
   }
@@ -43,6 +43,7 @@ export function permissionForRoute(method, path) {
 }
 
 export const RESOURCE_TABLES = [
+  [/^\/dashboard\/accounts\/disconnect$/, 'destinations'],
   [/^\/v1\/posts\/([^/]+)/, 'posts'],
   [/^\/v1\/destinations\/([^/]+)/, 'destinations'],
   [/^\/v1\/accounts\/([^/]+)/, 'destinations'],

@@ -230,8 +230,12 @@ async function handleResetPassword(request, env) {
   // jadi email_verified_at diisi bila masih kosong.
   const nextHash = await hashPassword(password);
   const stamp = nowIso();
-  const [, res] = await env.DB.batch([
+  const [, , res] = await env.DB.batch([
     env.DB.prepare(`DELETE FROM sessions WHERE user_id = ? AND EXISTS (
+      SELECT 1 FROM users WHERE id = ? AND reset_token_hash = ? AND reset_token_expires_at > ?
+    )`).bind(user.id, user.id, hash, stamp),
+    // API key adalah kredensial bearer: reset kata sandi mencabut semuanya.
+    env.DB.prepare(`DELETE FROM api_keys WHERE user_id = ? AND EXISTS (
       SELECT 1 FROM users WHERE id = ? AND reset_token_hash = ? AND reset_token_expires_at > ?
     )`).bind(user.id, user.id, hash, stamp),
     env.DB.prepare(
@@ -241,7 +245,7 @@ async function handleResetPassword(request, env) {
   ).bind(nextHash, stamp, stamp, user.id, hash, stamp)
   ]);
   if (!res?.meta?.changes) return fail('Link reset tidak berlaku. Minta link baru dari halaman lupa kata sandi.');
-  const message = 'Kata sandi berhasil diganti dan semua sesi lama dicabut. Silakan masuk dengan kata sandi baru.';
+  const message = 'Kata sandi berhasil diganti, semua sesi lama dan kunci API dicabut. Silakan masuk dengan kata sandi baru.';
   if (wantsJson(request)) return json({ ok: true, message });
   return html(authCard({
     title: 'Kata sandi diganti', sub: message,

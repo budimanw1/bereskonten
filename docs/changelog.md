@@ -2,6 +2,21 @@
 
 ## 2 Januari 2027
 
+- Audit backend berikutnya: login Google tidak lagi mempertahankan kata
+  sandi akun email belum terverifikasi (pre-hijacking), ganti email
+  membatalkan token reset lama dan mengklaim trial email baru, reset kata
+  sandi mencabut kunci API, gerbang role workspace memakai workspace
+  resource dari database sehingga `workspace_id=main` tidak bisa
+  melewatinya dan disconnect akun dashboard terpetakan izinnya, post
+  cancelled/tayang/kedaluwarsa tidak bisa dijadwalkan lagi, cancel/hapus
+  saat pengiriman berjalan ditolak, throttling Meta berbentuk rate limit
+  masuk antrean ulang, satu delivery gagal tidak menghentikan batch,
+  webhook QRIS menolak tipe bukan pembayaran, event test-mode, status
+  invoice bukan paid, dan nominal aktual yang berbeda dari tagihan,
+  event menggantung bisa diproses ulang setelah basi, pembelian paket
+  lebih rendah tidak menurunkan paket aktif dan aktivasi bersamaan
+  memakai CAS, serta gerbang QR merchant berlaku juga di jalur sesi.
+  Harga tidak berubah, review tidak diajukan, tidak ada pembayaran.
 - Paket pemilik permanen: akun pemilik/super admin aktif (`users.is_admin`)
   kini selalu Agency permanen tanpa trial, tanpa tanggal berakhir, dan
   tanpa pembayaran. Baris lama ternormalisasi idempoten hanya untuk
