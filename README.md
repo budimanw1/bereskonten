@@ -40,6 +40,12 @@ Semua endpoint `/v1` wajib header `Authorization: Bearer <api_key>`.
 
 Konfigurasi kanonis Worker di repo adalah `worker/wrangler.toml` dengan entri `apps/api/src/index.js`. Perintah `npm start` di atas menjalankan server Node terpisah. Lihat [konfigurasi Workers Builds](docs/workers-builds.md): langkah build-nya berupa dry-run bundling, tetapi langkah deploy/preview terpisah di dashboard Cloudflare tetap harus diperiksa atau dinonaktifkan bila tujuannya hanya validasi.
 
+## Operasional dan kesiapan rilis
+
+- Panel Pages `/admin#operations` untuk sesi super admin. Gunakan Muat ulang untuk mengambil cuplikan baru.
+- [Verifikasi rilis dan pemulihan insiden](docs/release-verification.md)
+- [Bukti per platform](docs/review-evidence.md) dan [lembar bukti privat](docs/evidence-template.md)
+
 ## Dokumen
 
 - [Persiapan demo peninjauan platform](docs/platform-review.md)

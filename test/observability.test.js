@@ -1,3 +1,4 @@
+import { operationsSnapshot, monitorTask } from '../apps/api/src/operations.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -365,4 +366,55 @@ test('observabilityReadiness aman: tanpa nilai secret', () => {
   assert.equal(r.alert.threshold, 5);
   assert.ok(!JSON.stringify(r).includes('alert.invalid'));
   assert.deepEqual(alertConfig({}).threshold, 10);
+});
+
+test('operations distinguish unavailable modules, zero rows and overlapping due work', async()=>{
+  const env=makeEnv({ERROR_ALERT_THRESHOLD:'1', ERROR_ALERT_WEBHOOK_URL:'https://example.invalid/private'});
+  const now=Date.parse('2027-01-02T00:00:00Z');
+  const empty=await operationsSnapshot(env,now);
+  assert.equal(empty.database,true);
+  assert.equal(empty.deliveries,null);
+  assert.equal(empty.alerts.triggered,null);
+  env._db.exec(`CREATE TABLE deliveries(status,scheduled_at,next_attempt_at,claim_expires_at);
+    INSERT INTO deliveries VALUES ('scheduled','2027-01-01',NULL,NULL),('retry_wait',NULL,'2027-01-03',NULL),
+      ('sending',NULL,NULL,'2027-01-01'),('unknown',NULL,NULL,NULL);
+    CREATE TABLE hook_jobs(state,claims,due,lease_until,occurred_at);
+    INSERT INTO hook_jobs VALUES ('queued',1,0,NULL,'2027-01-01'),('blocked',0,0,NULL,'2026-01-01');
+    CREATE TABLE automation_runs(status,created_at);`);
+  await recordError(env,{now,status:503,message:'private-data',route:'/private'});
+  const snap=await operationsSnapshot(env,now);
+  assert.equal(snap.alerts.triggered,true);
+  assert.equal(snap.deliveries.due,1);
+  assert.equal(snap.deliveries.expired,1);
+  assert.equal(snap.deliveries.uncertain,1);
+  assert.equal(snap.automation.failed,0);
+  assert.equal(snap.hooks.retrying,1);
+  assert.equal(snap.hooks.blocked,0);
+  assert.doesNotMatch(JSON.stringify(snap),/private|example.invalid/);
+  env._db.close();
+});
+
+test('cron rejects raw messages and records partial outcomes separately from 5xx',async()=>{
+  const env=makeEnv(), sink=fakeSink();
+  await monitorTask('poll',async()=>({errors:[{error:'private-provider-data'}]}),env,{sink});
+  await monitorTask('hooks',async()=>{throw new Error('private-provider-data');},env,{sink});
+  const snap=await operationsSnapshot(env);
+  assert.equal(snap.cron.poll,1);
+  assert.equal(snap.cron.hooks,1);
+  assert.equal(snap.alerts.count,1);
+  const rows=env._db.prepare('SELECT * FROM error_logs').all();
+  assert.doesNotMatch(JSON.stringify([sink.lines,rows,snap]),/private-provider-data/);
+  env._db.close();
+});
+
+test('concurrent evaluations share a single alert slot and do not forward URL details',async()=>{
+  const env=makeEnv({ERROR_ALERT_THRESHOLD:'1',ERROR_ALERT_WEBHOOK_URL:'https://example.invalid/private'});
+  const now=Date.now(), calls=[];
+  await recordError(env,{now,status:500,message:'private',route:'/private',code:'private'});
+  const options={now,sink:fakeSink(),fetchImpl:async(_,init)=>{calls.push(init);return {ok:true};}};
+  await Promise.all([maybeSendErrorAlert(env,options),maybeSendErrorAlert(env,options)]);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].redirect,'manual');
+  assert.doesNotMatch(calls[0].body,/private/);
+  env._db.close();
 });

@@ -174,7 +174,10 @@ export async function dispatchHooks(env) {
       SELECT id,due,ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY due,id) AS rn
       FROM hook_jobs WHERE state='queued' AND due<=? AND occurred_at>=?
     ) ORDER BY rn,due,id LIMIT 18`).bind(now,cutoff).all();
+  let rejected=0;
   for (let i=0;i<jobs.results.length;i+=6) {
-    await Promise.allSettled(jobs.results.slice(i,i+6).map(job=>deliver(env,job.id)));
+    const outcomes=await Promise.allSettled(jobs.results.slice(i,i+6).map(job=>deliver(env,job.id)));
+    rejected+=outcomes.filter(result=>result.status==='rejected').length;
   }
+  return {rejected};
 }
