@@ -1,0 +1,35 @@
+# Persiapan demo peninjauan platform
+
+Panduan internal. Semua kotak sengaja kosong. Tidak ada persetujuan atau bukti yang diasumsikan. Buat salinan privat per platform. Jangan mengirim formulir atau memasukkan kredensial ke Git.
+
+## Gerbang sebelum demo
+
+- [ ] Catat platform, versi aplikasi atau commit, lingkungan terisolasi, tanggal, zona waktu dan penanggung jawab.
+- [ ] Siapkan akun BeresKonten terverifikasi dengan akses ke workspace demo dan akun platform milik tim yang diizinkan untuk lingkungan itu. Batasi hak sesuai alur. Jangan meminjam akun pelanggan.
+- [ ] Cocokkan origin dan callback yang benar dengan aplikasi platform. Gunakan persetujuan OAuth asli. Jika izin ditolak, tampilkan pemulihan dan hentikan langkah yang bergantung padanya.
+- [ ] Petakan setiap izin yang diminta ke langkah, tampilan persetujuan aktual dan bukti. Catat terpisah izin yang benar-benar diberikan. Periksa kebijakan platform terkini sebelum pengajuan terpisah.
+- [ ] Siapkan media HTTPS publik berizin, caption tanpa data pribadi dan jadwal yang aman. Pastikan konteks draf, privasi dan risiko publikasi diketahui. Tentukan cara membersihkan data demo.
+- [ ] Periksa tautan kebijakan privasi, ketentuan layanan, dukungan, pencabutan akses dan penghapusan akun yang benar-benar tersedia. Jangan menjanjikan alur yang tidak dapat diperlihatkan.
+
+## Alur akun dan konten
+
+1. Masuk, buka `/dashboard/accounts`, pilih platform. Rekam tujuan akses dan pilihan pengguna tanpa merekam URL callback. Kembali dan periksa akun yang tersambung. Jangan lanjut jika identitas meragukan.
+2. Untuk TikTok, kode `/auth/tiktok/start` meminta `user.info.basic`, `user.info.profile` dan `user.info.stats` untuk profil, `video.list` untuk daftar video, `video.upload` untuk draf dan `video.publish` untuk publikasi. Callback `/auth/tiktok/callback`. Ini daftar permintaan kode, bukan bukti izin aktif. Untuk platform lain, lampirkan daftar dari handler dan layar persetujuan masing-masing.
+3. `/demo` khusus koneksi TikTok. Tunjukkan profil jika tersedia. Gunakan foto, bukan video. Pilih draf dan perlihatkan konfirmasi sebelum mengirim. Terbit langsung adalah tindakan nyata. Periksa nilai efektif `TIKTOK_PRIVACY_LEVEL` dengan pengelola. Default kode `SELF_ONLY` dapat ditimpa konfigurasi. Jangan mengeksekusi tanpa izin eksplisit. Cocokkan status dengan aplikasi platform. Hasil belum pasti tidak boleh langsung diulang.
+4. Untuk alur scheduler, gunakan `/dashboard/compose` dan `/dashboard/queue`. Periksa akun, zona waktu dan jadwal. Hindari terbit publik tanpa izin. Demo TikTok langsung tidak membuktikan adanya transisi status post scheduler.
+5. Tunjukkan pembatalan OAuth atau penolakan izin, jalur mencoba lagi dan cara memutus akun demo. Bedakan putus koneksi lokal dari pencabutan akses di platform.
+
+## Webhook keluar dan pemulihan
+
+- [ ] Gunakan penerima pengujian khusus yang telah disetujui operator, kunci terenkripsi dan deduplikasi atomik, di lingkungan terisolasi. Ikuti [kontrak dan batas pemulihan](events-referrals-merchant-qr.md). Webhook keluar BeresKonten terpisah dari callback dan webhook masuk penyedia. Satu origin pada `WEBHOOK_ALLOWED_ORIGINS` mengizinkan seluruh path di origin itu: bila terpaksa memakai produksi, catat pemilik dan masa berlaku allowlist, lalu setelah demo cabut allowlist dan tujuan demo serta verifikasi pencabutannya.
+- [ ] Di Integrasi, pilih hanya `post.scheduled` untuk tujuan demo. Tunjukkan host tersamar. Hentikan bila konfigurasi belum siap. Jangan merekam URL, query, kunci atau tanda tangan.
+- [ ] Jadwalkan post demo sah jauh sebelum waktu tayang, muat ulang antrean dan cocokkan ID, waktu, verifikasi HMAC dan respons 2xx di penerima. Batalkan jadwal sebelum tayang bila tidak ada izin terbit.
+- [ ] Untuk skenario gagal, gunakan penerima terkontrol yang menolak satu pengiriman baru dengan 403 sebelum efek samping. Jangan mengubah akses produksi. Perlihatkan penolakan asli dan cocokkan ID.
+- [ ] Pulihkan penerima tanpa mengganti konfigurasi tujuan, dalam waktu kurang dari 24 jam sejak peristiwa. Pastikan ID belum diproses. Konfirmasi satu pemulihan dan tunggu cron. Tunjukkan ID sama, nomor upaya bertambah, hasil sebenarnya dan satu efek samping. Bila tidak tersedia, catat kendala. Jangan merekayasa riwayat.
+- [ ] Perlihatkan bahwa hasil sukses tidak dapat dipulihkan. Jika hasil ambigu atau kuota klaim habis, gunakan rekonsiliasi penerima. Bersihkan jadwal, tujuan dan akses khusus demo.
+
+## Bukti privat per langkah
+
+- [ ] Simpan tujuan, izin, tindakan, hasil aktual, waktu dan referensi bukti yang sudah disamarkan. Tandai belum diperlihatkan jika ada hambatan.
+- [ ] Siapkan rekaman berteks, narasi keyboard, kontras dua tema, tampilan sempit dan pembesaran teks bila diminta. Periksa urutan fokus dan pengumuman status sebelum menyatakan hasil.
+- [ ] Potong alamat lengkap, identitas pribadi, token, header, payload dan notifikasi lain. Bagikan akses peninjau hanya lewat kanal aman yang disetujui. Jangan unggah bukti sensitif ke repositori.

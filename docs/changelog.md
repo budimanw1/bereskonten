@@ -1,5 +1,32 @@
 # Changelog BeresKonten
 
+## 2 Januari 2027
+
+- Operasi webhook, kesiapan demo platform, dan panduan Workers
+  Builds (PR #43): panel Integrasi menampilkan ringkasan antrean
+  webhook 30 hari (menunggu, antre ulang, diproses, gagal,
+  diblokir, belum pasti; berhasil dan dibatalkan tidak dihitung),
+  jadwal terawal, kendala berpaginasi dengan ID peristiwa lengkap
+  tanpa membuka URL, kunci, atau isi pesan, dan pemulihan manual
+  satu kali hanya untuk penolakan HTTP 400/401/403/404/405/415/422
+  pada klaim pertama berusia kurang dari 24 jam, dengan ID dan
+  batas tiga klaim yang sama, tanpa pengiriman langsung dari
+  dashboard, dan deduplikasi penerima tetap wajib. Perubahan
+  konfigurasi membatalkan pemulihan manual yang belum terkirim.
+  Batas kirim yang basi (konfigurasi berubah saat penandatanganan)
+  mengembalikan klaim alih-alih membakarnya atau meninggalkan job
+  menggantung. Demo TikTok kini bawaan draf ke kotak masuk dan
+  memperingatkan terbit langsung dapat bersifat publik. Ditambah
+  checklist demo peninjauan platform (tanpa mengajukan review) dan
+  panduan Workers Builds yang jujur: langkah build berupa dry-run
+  bundling Wrangler terpin, langkah deploy/preview terpisah dan
+  belum diverifikasi dari dashboard. Harga, nominal, perhitungan,
+  dan hak paket tidak berubah. Batas jujur:
+  `WEBHOOK_ALLOWED_ORIGINS` dan QR merchant produksi belum
+  dipasang, aturan komisi belum ada, review platform belum
+  diajukan, dan verifikasi WCAG/responsif browser nyata belum
+  selesai.
+
 ## 1 Januari 2027
 
 - Webhook peristiwa, catatan undangan, dan QR merchant (PR #42):

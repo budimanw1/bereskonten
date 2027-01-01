@@ -24,6 +24,13 @@ button:disabled{opacity:.7;cursor:progress}
 input,select,textarea{display:block;width:100%;min-height:3rem;margin:.25rem 0 1rem;padding:.625rem;background:var(--bk-page);border:1px solid var(--bk-control);border-radius:var(--bk-field);color:inherit}
 aside,[role=alert],#msg{padding:1rem;background:var(--bk-page);border-radius:var(--bk-field);margin-block:1rem}
 [role=alert]{border-inline-start:4px solid var(--bk-danger)}
+#demo :is(input,textarea,select,button){font:inherit;min-width:0;max-width:100%;white-space:normal}
+#demo label{display:block;font-weight:600}
+#demo :is(input,textarea,select){font-weight:400}
+main :is(input,textarea,select,a,summary,button):focus-visible{outline:3px solid var(--bk-focus,currentColor);outline-offset:3px}
+main summary,main button,main a.btn{min-height:max(44px,2.75rem);max-width:100%;overflow-wrap:anywhere}
+main a.btn{display:inline-flex;align-items:center}
+main :is(ul,ol){padding-inline-start:1.25rem}
 pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .skip:not(:focus){position:absolute;clip-path:inset(100%)}
 @media(max-width:32rem){.primary,button{width:100%;justify-content:center}}
@@ -103,13 +110,19 @@ export function demoVideos(videos) {
   return `<details><summary>Video publik terakhir</summary><ul>${videos.map(v => `<li>${esc(v.title || v.id || 'Tanpa judul')}</li>`).join('')}</ul></details>`;
 }
 export function demoForm(origin) {
-  return `<p>Demo ini mengirim konten sungguhan ke TikTok. Periksa akun dan foto sebelum mengirim.</p>
-<form method="post" action="/demo/publish" id="demo">
+  return `<p id="demo-warning"><strong>Demo ini mengirim konten sungguhan ke TikTok.</strong> Gunakan akun yang diizinkan dan foto yang boleh dibagikan.</p>
+<details><summary>Periksa sebelum mengirim</summary><ol>
+<li>Pastikan akun TikTok yang tersambung benar. Jika identitas belum jelas, hentikan demo.</li>
+<li>Periksa caption dan foto. Hindari tautan pribadi atau bertoken.</li>
+<li>Pilih draf atau terbit langsung. Periksa status di TikTok sebelum mencoba lagi.</li>
+</ol></details>
+<form method="post" action="/demo/publish" id="demo" aria-describedby="demo-warning">
 <label>Caption (maksimal 2.200 karakter)<textarea name="caption" rows="5" maxlength="2200">Tes BeresKonten: konten tayang, urusan beres.</textarea></label>
-<label>URL foto publik (HTTPS)<input type="url" name="media_url" value="${esc(origin)}/bereskonten-og.png"></label>
-<label>Tujuan<select name="mode"><option value="DIRECT_POST">Terbit langsung · Hanya saya</option><option value="MEDIA_UPLOAD">Draf ke kotak masuk</option></select></label>
-<p>Privasi untuk terbit langsung terkunci pada “Hanya saya” selama audit TikTok.</p>
-<button type="submit">Kirim ke TikTok</button><p role="status"></p></form>
+<label>URL foto publik (HTTPS, wajib)<input type="url" required pattern="https://.+" aria-describedby="demo-photo-help" name="media_url" value="${esc(origin)}/bereskonten-og.png"></label>
+<p id="demo-photo-help">Gunakan URL foto publik yang diawali https:// dan boleh dibagikan.</p>
+<label>Tujuan<select name="mode" aria-describedby="demo-mode"><option value="MEDIA_UPLOAD" selected>Draf ke kotak masuk (bawaan aman)</option><option value="DIRECT_POST">Terbit langsung · cek privasi dahulu</option></select></label>
+<p id="demo-mode">Privasi terbit langsung mengikuti konfigurasi layanan dan dapat bersifat publik. Jika belum dipastikan, pilih draf atau hentikan demo.</p>
+<button type="submit">Kirim ke TikTok</button><p role="status" aria-atomic="true"></p></form>
 <script>(() => {
   const form = document.getElementById('demo'), button = form.querySelector('button'), note = form.querySelector('[role=status]');
   let dirty = false;
@@ -119,7 +132,7 @@ export function demoForm(origin) {
   form.onsubmit = e => {
     if (button.disabled) return e.preventDefault();
     if (!navigator.onLine) { note.textContent = 'Kamu offline. Sambungkan internet dan kirim lagi.'; return e.preventDefault(); }
-    if (!confirm('Kirim ke TikTok sekarang? ' + form.elements.mode.selectedOptions[0].text)) return e.preventDefault();
+    if (!confirm(form.elements.mode.value==='DIRECT_POST'?'Terbitkan sekarang? Konten bisa terlihat publik. Lanjutkan hanya jika privasi sudah dipastikan.':'Kirim draf ke kotak masuk TikTok?')) return e.preventDefault();
     button.disabled = true;
     note.textContent = 'Mengirim ke TikTok…';
   };

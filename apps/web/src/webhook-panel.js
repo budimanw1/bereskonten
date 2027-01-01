@@ -14,6 +14,17 @@ export const webhookPanel = `
   <a hidden href="/login" id="hook-login">Masuk lagi</a>
   <div class="bk-row"><h3>Tujuan terdaftar</h3><button id="hook-refresh" type="button" class="bk-button" disabled>Muat ulang</button></div>
   <ul class="bk-stack" id="hook-list"></ul>
+  <section id="hook-ops" aria-labelledby="hook-heading" hidden>
+    <h3 tabindex="-1" id="hook-heading">Antrean webhook</h3>
+    <p id="hook-asof"></p>
+    <p>Angka ini hanya menghitung kiriman menunggu, antre ulang, diproses, gagal, diblokir, dan belum pasti; kiriman berhasil dan dibatalkan tidak dihitung.</p>
+    <dl id="hook-counts"></dl>
+    <p id="hook-due"></p>
+    <h4>Perlu perhatian</h4>
+    <p>Periksa ID peristiwa di penerima sebelum memulihkan. Hanya penolakan tertentu pada upaya pertama dalam 24 jam yang bisa diantrekan kembali satu kali. Batas tiga klaim tetap berlaku.</p>
+    <ul id="hook-issues"></ul>
+    <button type="button" class="bk-button" id="hook-more" hidden>Tampilkan kendala lainnya</button>
+  </section>
   <h3>Upaya pengiriman</h3>
   <p>50 upaya terbaru. Waktu mengikuti perangkat ini. Hasil HTTP menunjukkan respons penerima, bukan penyelesaian proses di sana.</p>
   <ul id="hook-attempts" aria-label="Riwayat pengiriman webhook"></ul>
@@ -42,6 +53,13 @@ export const webhookPanel = `
 #hook-panel .hook-check{display:flex;gap:.75rem;align-items:center}
 #hook-panel input[type=checkbox]{width:1.25rem;height:1.25rem;min-height:0;flex:none}
 #hook-panel :focus-visible{outline:3px solid var(--color-bk-focus,currentColor);outline-offset:3px}
+#hook-counts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));gap:.75rem}
+#hook-counts div{border:1px solid var(--color-bk-line);border-radius:.5rem;padding:.75rem}
+#hook-counts dd{margin:0;font-size:1.25rem;font-weight:600;font-variant-numeric:tabular-nums}
+#hook-issues p{margin:.35rem 0}
+#hook-ops :is(li,button,h3){scroll-margin-block:6rem}
+#hook-panel :is(button,summary,a,.hook-check){height:auto;min-height:max(44px,2.75rem);overflow-wrap:anywhere}
+#hook-panel :is(.bk-row,section,fieldset,legend,form){min-width:0;max-width:100%}
 #hook-panel [hidden]{display:none!important}
 </style>
 <script>
@@ -57,6 +75,8 @@ export const webhookPanel = `
     list.replaceChildren();
     history.replaceChildren();
     get("attempts").replaceChildren();
+    get('ops').hidden=true;
+    get('issues').replaceChildren();
     filter.disabled=true;
   }
   function renderEvents() {
@@ -85,10 +105,10 @@ export const webhookPanel = `
       group.append(option);
     }
     const note=document.createElement('p');
-    note.textContent=row.ready?'Gunakan 64 karakter heksadesimal acak (0–9, a–f) yang sama di penerima. Kosongkan semua pilihan untuk berhenti dan menghapus kunci.':'Pengiriman diblokir. Minta pengelola memeriksa izin origin HTTPS dan konfigurasi enkripsi.';
+    note.textContent=row.ready?'Gunakan 64 karakter heksadesimal acak (0–9, a–f) yang sama di penerima. Kosongkan pilihan untuk menjeda. Kunci terenkripsi tetap tersimpan hingga tujuan dicabut.':'Pengiriman diblokir. Minta pengelola memeriksa izin origin HTTPS dan konfigurasi enkripsi.';
     const label=document.createElement('label'), key=document.createElement('input');
     label.className='bk-field';
-    label.textContent=row.events.length?'Kunci tanda tangan baru (kosongkan untuk mempertahankan)':'Kunci tanda tangan (wajib saat mengaktifkan)';
+    label.textContent=row.hasKey?'Kunci tanda tangan baru (kosongkan untuk mempertahankan)':'Kunci tanda tangan (wajib saat mengaktifkan)';
     key.type='password';
     key.autocomplete='off';
     key.className='bk-input';
@@ -110,10 +130,10 @@ export const webhookPanel = `
       e.preventDefault();
       if (pending) return;
       const selected=row.ready?Array.from(group.querySelectorAll('input:checked'),c=>c.value):[];
-      if (selected.length && !key.value && !row.events.length) {
+      if (selected.length && !key.value && !row.hasKey) {
         key.required=true; key.reportValidity(); return;
       }
-      if (!confirm('Simpan pilihan untuk '+row.host+' (ID '+row.id.slice(0,8)+')? Pengiriman yang masih menunggu akan dibatalkan.')) return;
+      if (!confirm('Simpan pilihan untuk '+row.host+' (ID '+row.id.slice(0,8)+')? Antrean untuk pilihan yang dihapus dan pemulihan manual akan dibatalkan.')) return;
       const secret=key.value;
       key.value='';
       run({action:'events',id:row.id,revision:row.revision,events:selected,secret});
@@ -122,14 +142,73 @@ export const webhookPanel = `
     details.append(summary,editor);
     return details;
   }
+  function explain(job,limit) {
+    if (job.state==='unknown') return 'Hasil belum pasti. Cocokkan ID di penerima. Jangan kirim ulang.';
+    if (job.state==='blocked') return 'Diblokir sebelum pengiriman. Periksa izin tujuan, akun, jenis peristiwa dan kunci bersama pengelola.';
+    const http=job.http_status;
+    const reason=http ? 'HTTP '+http+' · '+(
+      [401,403].includes(http)?'Periksa akses dan verifikasi tanda tangan.':
+      [404,405].includes(http)?'Periksa jalur penerima dan dukungan POST.':
+      http===429?'Penerima membatasi permintaan.':
+      http>=500?'Layanan penerima bermasalah.':
+      http>=300 && http<400?'Pengalihan tidak diikuti.':'Periksa kontrak penerima.') :
+      job.outcome==='timeout'?'Waktu tunggu habis.':job.outcome==='network_error'?'Koneksi gagal.':'Hasil tidak tercatat.';
+    return 'Gagal · '+reason+(job.claims>=limit?' Batas klaim tercapai.':
+      job.recoverable?'':' Pemulihan otomatis berhenti. Periksa usia, izin, kapasitas dan riwayat sebelum menghubungi pengelola.');
+  }
+  function renderOps(op,choices,append=false) {
+    const counts=get('counts'), issues=get('issues'), more=get('more');
+    if (!append) counts.replaceChildren();
+    const labels={pending:'Menunggu',retrying:'Antre ulang',sending:'Diproses',failed:'Gagal',blocked:'Diblokir',unknown:'Belum pasti'};
+    if (!append) {
+      for (const [key,label] of Object.entries(labels)) {
+        const box=document.createElement('div'), dt=document.createElement('dt'), dd=document.createElement('dd');
+        dt.textContent=label; dd.textContent=String(op.counts[key]);
+        box.append(dt,dd); counts.append(box);
+      }
+      get('asof').textContent='Peristiwa 30 hari terakhir · Ringkasan diperbarui '+date(new Date(op.asOf).toISOString())+'. Daftar kendala di bawah dapat berasal dari cuplikan yang sama; muat ulang untuk menyegarkan keduanya.';
+      get('due').textContent=op.earliest==null?'Tidak ada kiriman yang menunggu.':
+        (op.counts.pending+op.counts.retrying)+' dalam antrean · Jadwal terawal '+date(new Date(op.earliest).toISOString())+
+          (op.earliest<=op.asOf?' · Menunggu giliran pemrosesan.':'');
+    }
+    if (!append) issues.replaceChildren();
+    let first;
+    for (const job of op.issues) {
+      const li=item((choices[job.event] || 'Peristiwa tidak dikenal')+' · '+date(job.occurred_at)+' · Tujuan '+job.hook_id.slice(0,8));
+      const ref=document.createElement('p'), detail=document.createElement('p');
+      ref.textContent='ID '+job.id+' · '+job.claims+' dari '+op.claimLimit+' klaim';
+      detail.textContent=explain(job,op.claimLimit);
+      li.append(ref,detail);
+      if (job.recoverable) {
+        const b=document.createElement('button');
+        b.type='button'; b.className='bk-button'; b.textContent='Antrekan kembali';
+        b.setAttribute('aria-label','Antrekan kembali '+(choices[job.event] || 'peristiwa')+' '+date(job.occurred_at)+' ID '+job.id);
+        b.onclick=()=>{
+          if (!pending && confirm('Peristiwa '+job.id+' akan memakai ID yang sama. Sudah memastikan penerima belum memproses ID ini, mendukung deduplikasi, dan penyebab penolakan telah diperbaiki?')) {
+            run({action:'requeue',id:job.id,confirmed:true});
+          }
+        };
+        li.append(b);
+      }
+      li.tabIndex=-1;
+      if (!first) first=li;
+      issues.append(li);
+    }
+    if (!issues.children.length) issues.append(item('Tidak ada kendala yang tercatat.'));
+    more.hidden=!op.next;
+    more.onclick=()=>run(null,true,op.next,choices);
+    get('ops').hidden=false;
+    return first;
+  }
   function render(data) {
     clear();
+    renderOps(data.operations,data.choices);
     const outcomes={delivered:'Diterima',network_error:'Koneksi gagal',timeout:'Waktu habis',http_error:'Respons gagal'};
     const attempts=get('attempts');
     for (const a of data.attempts) {
       const result=(outcomes[a.outcome] || 'Tidak diketahui')+(a.http_status?' · HTTP '+a.http_status:'');
       const retry=a.state==='queued' && a.claims===a.attempt?' · Dijadwalkan ulang '+date(new Date(a.due).toISOString()):'';
-      attempts.append(item((data.choices[a.event] || a.event)+' · Tujuan '+a.hook_id.slice(0,8)+' · Event '+a.job_id.slice(0,8)+' · Upaya '+a.attempt+' · '+result+' · '+date(a.started_at)+' – '+date(a.finished_at)+retry));
+      attempts.append(item((data.choices[a.event] || a.event)+' · Tujuan '+a.hook_id.slice(0,8)+' · ID '+a.job_id+' · Upaya '+a.attempt+' · '+result+' · '+date(a.started_at)+' – '+date(a.finished_at)+retry));
     }
     if (!data.attempts.length) attempts.append(item('Belum ada upaya pengiriman yang tercatat.'));
     events=data.history;
@@ -153,8 +232,8 @@ export const webhookPanel = `
       list.append(li);
     }
   }
-  async function request(body) {
-    const res=await fetch('/dashboard/integrations/webhooks',{
+  async function request(body,cursor) {
+    const res=await fetch('/dashboard/integrations/webhooks'+(cursor?'?before='+encodeURIComponent(cursor):''),{
       method:body?'POST':'GET',credentials:'same-origin',mode:'same-origin',redirect:'error',
       signal:controller.signal,cache:'no-store',
       headers:body?{'content-type':'application/json','x-bk-action':'webhook'}:{},
@@ -163,40 +242,45 @@ export const webhookPanel = `
     if (!res.ok) throw {status:res.status,code:(await res.json().catch(()=>({}))).error};
     return res.json();
   }
-  async function run(body,manual=false) {
+  async function run(body,manual=false,cursor=null,choices=null) {
     if (pending) return;
     pending=true;
     controller=new AbortController();
     const timer=setTimeout(()=>controller.abort(),20000);
-    const controls=[field,form.querySelector('button'),get('refresh')];
+    const controls=[field,form.querySelector('button'),get('refresh'),filter];
     controls.forEach(el=>el.disabled=true);
     list.inert=true;
+    get('ops').inert=true;
+    let focusTarget=status;
     login.hidden=true;
     status.textContent=body?'Menyimpan perubahan…':'Memuat tujuan dan riwayat…';
     let result='';
     try {
       if (body) {
         const saved=await request(body);
-        if (body.action==='events' && saved.ok) result='Pilihan disimpan. ';
+        if (body.action==='requeue' && saved.ok) result='Masuk antrean. Muat ulang nanti untuk melihat hasil. ';
+        else if (body.action==='events' && saved.ok) result='Pilihan disimpan. ';
         else if (body.action==='add' && saved.id) result='URL terdaftar. ';
         else if (typeof saved.removed==='boolean') result=saved.removed?'Tujuan dicabut. ':'Tujuan tidak ditemukan. ';
         else throw new Error();
       }
-      const data=await request();
-      render(data);
-      status.textContent=result+'Daftar diperbarui.';
+      const data=await request(null,cursor);
+      if (cursor) focusTarget=renderOps(data.operations,choices,true) || get('heading');
+      else render(data);
+      status.textContent=result+(cursor?'Kendala berikutnya dimuat; ringkasan tetap cuplikan sebelumnya.':'Daftar diperbarui.');
     } catch (err) {
-      if (result || err.status===401 || err.status===403) clear();
+      if (result || body?.action==='requeue' || err.status===401 || err.status===403) clear();
       login.hidden=err.status!==401;
       const message={400:'Periksa format URL HTTPS publik.',401:'Sesi berakhir. Masuk kembali.',403:'Permintaan ditolak. Muat ulang halaman.',409:'Alamat sudah terdaftar. Muat ulang daftar.',429:'Terlalu banyak permintaan. Tunggu sebentar.'};
-      const reason={stale:'Pilihan sudah berubah. Muat ulang daftar.',target_not_approved:'Origin atau enkripsi belum disetujui.',invalid_signing_key:'Periksa format kunci tanda tangan.',signing_key_required:'Kunci tanda tangan wajib diisi.',webhook_limit_reached:'Batas tujuan tercapai.'};
+      const reason={invalid_cursor:'Daftar sudah berubah. Muat ulang antrean.',signing_key_unavailable:'Kunci tanda tangan belum tersedia. Minta pengelola memeriksa konfigurasi enkripsi.',recovery_unavailable:'Pemulihan tidak tersedia. Muat ulang dan periksa status terakhir.',stale:'Pilihan sudah berubah. Muat ulang daftar.',target_not_approved:'Origin atau enkripsi belum disetujui.',invalid_signing_key:'Periksa format kunci tanda tangan.',signing_key_required:'Kunci tanda tangan wajib diisi.',webhook_limit_reached:'Batas tujuan tercapai.'};
       status.textContent=result+(reason[err.code] || message[err.status] || (body && !result?'Hasil belum pasti. Muat ulang daftar sebelum mengulangi.':'Daftar gagal dimuat. Periksa koneksi lalu muat ulang.'));
     } finally {
       clearTimeout(timer);
       list.inert=false;
-      controls.forEach(el=>el.disabled=false);
+      get('ops').inert=false;
+      controls.forEach(el=>el.disabled=el===filter && !events);
       pending=false;
-      if (body || manual) status.focus();
+      if (body || manual) focusTarget.focus();
     }
   }
   form.onsubmit=e=>{

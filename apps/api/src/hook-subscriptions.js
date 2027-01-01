@@ -1,3 +1,4 @@
+import { queueLimit, recovered } from './hook-policy.js';
 import { encryptTokenValue, isEncryptedToken } from '../../../packages/shared/src/security.js';
 import { validatePublicHttpsUrl } from './http-security.js';
 import { ensurePostSchema } from './calendar.js';
@@ -41,6 +42,7 @@ export async function ensureOutbox(db) {
       event TEXT NOT NULL, post_id TEXT NOT NULL, occurred_at TEXT NOT NULL,
       state TEXT NOT NULL DEFAULT 'queued', due INTEGER NOT NULL, claims INTEGER NOT NULL DEFAULT 0,
       lease TEXT, lease_until INTEGER)`),
+    db.prepare('CREATE INDEX IF NOT EXISTS hook_operations ON hook_jobs(user_id,state,occurred_at)'),
     db.prepare('CREATE INDEX IF NOT EXISTS hook_due ON hook_jobs(state,due)'),
     db.prepare('CREATE INDEX IF NOT EXISTS hook_endpoint ON hook_jobs(hook_id,state)'),
     db.prepare('CREATE INDEX IF NOT EXISTS hook_post_owner ON hook_jobs(user_id,post_id)'),
@@ -104,7 +106,7 @@ export async function saveEvents(env, owner, input) {
          WHERE s.user_id=NEW.user_id AND s.signing_key!=''
            AND json_valid(s.events) AND json_type(s.events)='array'
            AND EXISTS (SELECT 1 FROM json_each(s.events) WHERE value='post.'||NEW.status)
-           AND (SELECT COUNT(*) FROM hook_jobs q WHERE q.user_id=s.user_id AND q.state='queued')<1000;
+           AND (SELECT COUNT(*) FROM hook_jobs q WHERE q.user_id=s.user_id AND q.state='queued')<${queueLimit};
       END`);
     await db.batch([
       db.prepare('DROP TRIGGER IF EXISTS hook_post_transition'),
@@ -130,6 +132,10 @@ export async function saveEvents(env, owner, input) {
         revision=excluded.revision,updated_at=excluded.updated_at
       WHERE hook_subscriptions.user_id=excluded.user_id AND hook_subscriptions.revision=?`)
       .bind(JSON.stringify(events),key,revision,new Date().toISOString(),input.id,owner,row.url,input.revision),
+    db.prepare(`UPDATE hook_jobs SET state='cancelled',lease=NULL,lease_until=NULL
+      WHERE hook_id=? AND user_id=? AND state IN ('queued','sending') AND ${recovered}
+        AND EXISTS (SELECT 1 FROM hook_subscriptions s WHERE s.hook_id=? AND s.revision=?)`)
+      .bind(input.id,owner,input.id,revision),
     db.prepare(`UPDATE hook_jobs SET revision=?
       WHERE hook_id=? AND user_id=? AND state='queued' ${events.length?`AND event IN (${marks})`:'AND 0'}
         AND EXISTS (SELECT 1 FROM hook_subscriptions s WHERE s.hook_id=? AND s.revision=?)`)
