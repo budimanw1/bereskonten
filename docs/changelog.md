@@ -2,6 +2,22 @@
 
 ## 2 Januari 2027
 
+- Audit backend lanjutan (PR #50): verifikasi email kini menetapkan kata
+  sandi baru oleh pemilik mailbox sehingga kata sandi pendaftar pertama
+  tidak pernah aktif, kirim ulang verifikasi tidak merotasi token yang
+  masih baru, ganti kata sandi mencabut kunci API, respons platform
+  408/5xx yang ambigu tidak lagi diulang otomatis agar publish tidak
+  dobel, edit/batal/hapus post memakai penjaga atomik terhadap
+  pengiriman berjalan, paket lebih rendah tidak dijual saat paket lebih
+  tinggi aktif dan invoice lama dikonversi proporsional, aktivasi QRIS
+  yang terputus bisa dipulihkan, merchant QRIS wajib cocok bila
+  dikonfigurasi, connection_id tidak lagi diekspos, demo TikTok wajib
+  sesi pemilik, member workspace tidak bisa membaca/mengirim inbox,
+  API/MCP paket Gratis ditolak sesuai batas paket, destination dibatasi
+  dan didedupe, tes destination memakai kuota post, otomasi generic
+  wajib workspace yang sama, hapus otomasi mempertahankan claim
+  anti-duplikat, dan CSV didedupe destination-nya. Harga tidak berubah,
+  review tidak diajukan, tidak ada pembayaran.
 - Audit backend berikutnya: login Google tidak lagi mempertahankan kata
   sandi akun email belum terverifikasi (pre-hijacking), ganti email
   membatalkan token reset lama dan mengklaim trial email baru, reset kata

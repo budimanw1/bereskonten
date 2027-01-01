@@ -140,7 +140,7 @@ export async function pinterestConnection(env, connectionId, ownerUserId) {
     : ownerUserId
       ? await env.DB.prepare("SELECT * FROM connections WHERE platform = 'pinterest' AND user_id = ? ORDER BY created_at DESC LIMIT 1").bind(ownerUserId).first().catch(() => null)
       : null; // tanpa pemilik tidak ada fallback koneksi global
-  if (row && ownerUserId && row.user_id && row.user_id !== ownerUserId) throw err('Koneksi Pinterest ini milik user lain', 'needs_reauth', 403);
+  if (row && ownerUserId && row.user_id !== ownerUserId) throw err('Koneksi Pinterest ini belum terikat akunmu. Hubungkan ulang.', 'needs_reauth', 403);
   if (!row?.access_token && !row?.refresh_token) throw err('Pinterest belum terhubung. Buka /auth/pinterest/start dulu.', 'needs_reauth', 401);
   return {
     ...row,

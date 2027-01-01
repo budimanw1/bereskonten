@@ -15,6 +15,8 @@ export function permissionForRoute(method, path) {
     if (!write) return 'accounts:read';
     return m === 'DELETE' || path.includes('disconnect') ? 'accounts:disconnect' : 'accounts:connect';
   }
+  if (path === '/v1/inbox' || path === '/v1/comments') return 'inbox:read';
+  if (path === '/v1/inbox/send' || path === '/v1/comments/reply') return 'inbox:send';
   if (/^\/v1\/automations/.test(path) || path === '/dashboard/inbox') {
     return write ? 'automations:manage' : 'workspace:read';
   }
@@ -52,4 +54,5 @@ export const RESOURCE_TABLES = [
   [/^\/v1\/automations\/([^/]+)/, 'automations'],
   [/^\/v1\/media\/([^/]+)/, 'media_assets'],
   [/^\/v1\/shopee\/products\/([^/]+)/, 'affiliate_products'],
+  [/^\/v1\/(?:inbox|comments|automations)(?:\/|$)/, 'destinations'],
 ];
