@@ -1,3 +1,4 @@
+import { dispatchHooks } from './hook-dispatch.js';
 import { safeKeyName } from '../../../packages/shared/src/key-metadata.js';
 import { dashboardHooks, ensureHookSchema, maskedHost, MAX_WEBHOOKS_PER_USER } from './dashboard-webhooks.js';
 import { privateByDefault } from '../../../packages/shared/src/response-policy.js';
@@ -3114,6 +3115,7 @@ const observed = withObservability(handleRequest, { recordMode: 'throw' });
 export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(runDueDeliveries(env));
+    ctx.waitUntil(dispatchHooks(env));
     if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() === 0) ctx.waitUntil(pruneExpiredIdempotency(env).catch(() => null)); ctx.waitUntil(expireBillingInvoices(env).catch(() => null)); ctx.waitUntil(migratePlaintextTokens(env).catch(() => null)); ctx.waitUntil(pruneErrorLogs(env).catch(() => null));
     if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() % 5 === 0) {
       ctx.waitUntil(pollAutomations(env).catch(() => null)); ctx.waitUntil(maybeSendErrorAlert(env).catch(() => null));
