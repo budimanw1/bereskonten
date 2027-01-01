@@ -1,3 +1,4 @@
+import { callbackCleanup } from '../../../packages/ui/src/callback-cleanup.js';
 // Backend Connect with a link: pemilik workspace membuat tautan sambung,
 // klien menyambungkan akun platformnya tanpa login BeresKonten, dan akun itu
 // tersimpan sebagai destination milik pemilik/workspace pembuat tautan.
@@ -190,6 +191,7 @@ export async function resolveConnectToken(env, token) {
   if (!row) return { error: 'Tautan sambung tidak ditemukan. Minta tautan baru ke pengelola akunmu.' };
   if (row.status === 'revoked') return { error: 'Tautan sambung ini sudah dicabut oleh pengelola akun. Minta tautan baru.' };
   if (row.status === 'used') return { error: 'Tautan sambung ini sudah dipakai. Minta tautan baru ke pengelola akunmu.' };
+  if (row.status === 'completing') return { error: 'Tautan ini sedang menyelesaikan penyambungan akun. Tunggu sebentar.' };
   if (Date.parse(row.expires_at) <= Date.now()) {
     await env.DB.prepare("UPDATE connect_links SET status = 'expired' WHERE id = ? AND status = 'pending'").bind(row.id).run().catch(() => {});
     return { error: 'Tautan sambung ini sudah kedaluwarsa. Minta tautan baru ke pengelola akunmu.' };
@@ -234,20 +236,22 @@ export async function startConnectAttempt(env, token) {
 }
 
 // Konteks connect-link untuk callback OAuth, dari state bkcl_<attemptId>
-// atau cookie bk_connect. Null bila ini alur sambung biasa dari dashboard.
+// Cookie saja tidak boleh mengalihkan koneksi dasbor ke workspace lain.
 export async function connectContext(env, request, url, platform) {
   const state = url.searchParams.get('state') || '';
-  const cookie = (request.headers.get('cookie') || '').match(/bk_connect=([0-9a-f-]{36})/)?.[1];
-  const attemptId = state.startsWith('bkcl_') ? state.slice(5) : cookie;
-  if (!attemptId) return null;
+  if (!state.startsWith('bkcl_')) return null;
+  const cookie = (request.headers.get('cookie') || '').match(/(?:^|;\s*)bk_connect=([0-9a-f-]{36})(?:;|$)/)?.[1];
+  const attemptId = state.slice(5);
+  if (!cookie || cookie !== attemptId) return { invalid: true };
   await ensureConnectLinkSchema(env);
   const row = await env.DB.prepare(
     `SELECT a.id AS attempt_id, a.status AS attempt_status, a.expires_at AS attempt_expires_at,
-            c.id, c.workspace_id, c.owner_user_id, c.platform, c.single_use, c.status, c.expires_at
+            c.id, c.workspace_id, c.owner_user_id, c.platform, c.single_use, c.status, c.expires_at, c.active_attempt_id
        FROM connect_link_attempts a JOIN connect_links c ON c.id = a.connect_link_id
       WHERE a.id = ?`
   ).bind(attemptId).first().catch(() => null);
   if (!row || row.platform !== platform) return { invalid: true };
+  if (row.single_use && row.active_attempt_id !== attemptId) return { invalid: true };
   if (row.attempt_status !== 'started' || Date.parse(row.attempt_expires_at) <= Date.now()) return { invalid: true };
   if (row.status !== 'pending' || Date.parse(row.expires_at) <= Date.now()) return { invalid: true };
   return {
@@ -256,35 +260,53 @@ export async function connectContext(env, request, url, platform) {
   };
 }
 
+export async function claimConnectAttempt(env, ctx) {
+  if (!ctx || ctx.invalid) return false;
+  await ensureConnectLinkSchema(env);
+  const stamp = nowIso();
+  const [link, attempt] = await env.DB.batch([
+    env.DB.prepare(`UPDATE connect_links SET status = 'completing'
+      WHERE id = ? AND status = 'pending' AND expires_at > ? AND platform = ?
+        AND (single_use = 0 OR active_attempt_id = ?)
+        AND EXISTS (SELECT 1 FROM connect_link_attempts
+          WHERE id = ? AND connect_link_id = connect_links.id
+            AND status = 'started' AND expires_at > ?)`)
+      .bind(ctx.linkId, stamp, ctx.platform, ctx.attemptId, ctx.attemptId, stamp),
+    env.DB.prepare(`UPDATE connect_link_attempts SET status = 'completing'
+      WHERE id = ? AND status = 'started' AND expires_at > ?
+        AND EXISTS (SELECT 1 FROM connect_links
+          WHERE id = connect_link_attempts.connect_link_id AND status = 'completing')`)
+      .bind(ctx.attemptId, stamp),
+  ]);
+  return link?.meta?.changes === 1 && attempt?.meta?.changes === 1;
+}
 export async function completeConnectAttempt(env, ctx) {
   if (!ctx || ctx.invalid) return false;
-  const done = await env.DB.prepare(
-    "UPDATE connect_link_attempts SET status = 'completed', completed_at = ? WHERE id = ? AND status = 'started'"
-  ).bind(nowIso(), ctx.attemptId).run().catch(() => null);
-  if ((done?.meta?.changes ?? 0) !== 1) return false;
-  if (ctx.singleUse) {
-    const used = await env.DB.prepare(
-      `UPDATE connect_links SET status = 'used', use_count = use_count + 1, used_at = ?,
-         active_attempt_id = NULL, active_attempt_expires_at = NULL
-        WHERE id = ? AND status = 'pending' AND active_attempt_id = ?`
-    ).bind(nowIso(), ctx.linkId, ctx.attemptId).run().catch(() => null);
-    return (used?.meta?.changes ?? 0) === 1;
-  }
-  const counted = await env.DB.prepare(
-    "UPDATE connect_links SET use_count = use_count + 1, used_at = ? WHERE id = ? AND status = 'pending'"
-  ).bind(nowIso(), ctx.linkId).run().catch(() => null);
-  return (counted?.meta?.changes ?? 0) === 1;
+  const stamp = nowIso();
+  const [attempt, link] = await env.DB.batch([
+    env.DB.prepare(`UPDATE connect_link_attempts SET status = 'completed', completed_at = ?
+      WHERE id = ? AND status = 'completing'
+        AND EXISTS (SELECT 1 FROM connect_links
+          WHERE id = connect_link_attempts.connect_link_id AND status = 'completing')`).bind(stamp, ctx.attemptId),
+    ctx.singleUse
+      ? env.DB.prepare(`UPDATE connect_links SET status = 'used', use_count = use_count + 1, used_at = ?,
+           active_attempt_id = NULL, active_attempt_expires_at = NULL
+          WHERE id = ? AND status = 'completing' AND active_attempt_id = ?`).bind(stamp, ctx.linkId, ctx.attemptId)
+      : env.DB.prepare(`UPDATE connect_links SET status = 'pending', use_count = use_count + 1, used_at = ?
+          WHERE id = ? AND status = 'completing'`).bind(stamp, ctx.linkId),
+  ]).catch(() => [null, null]);
+  return attempt?.meta?.changes === 1 && link?.meta?.changes === 1;
 }
 
 export async function failConnectAttempt(env, ctx) {
   if (!ctx || ctx.invalid) return;
-  await env.DB.prepare("UPDATE connect_link_attempts SET status = 'failed', completed_at = ? WHERE id = ? AND status = 'started'")
-    .bind(nowIso(), ctx.attemptId).run().catch(() => {});
-  // Kegagalan OAuth tidak menghanguskan tautan sekali pakai: klaim aktif
-  // dilepas hanya bila masih milik attempt ini.
-  await env.DB.prepare(
-    'UPDATE connect_links SET active_attempt_id = NULL, active_attempt_expires_at = NULL WHERE id = ? AND active_attempt_id = ?'
-  ).bind(ctx.linkId, ctx.attemptId).run().catch(() => {});
+  await env.DB.batch([
+    env.DB.prepare("UPDATE connect_link_attempts SET status = 'failed', completed_at = ? WHERE id = ? AND status IN ('started','completing')").bind(nowIso(), ctx.attemptId),
+    env.DB.prepare(`UPDATE connect_links SET status = 'pending',
+        active_attempt_id = NULL, active_attempt_expires_at = NULL
+      WHERE id = ? AND status IN ('pending','completing')
+        AND (single_use = 0 OR active_attempt_id = ?)`).bind(ctx.linkId, ctx.attemptId),
+  ]).catch(() => {});
 }
 
 export const CONNECT_COOKIE_CLEAR = 'bk_connect=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax';
@@ -308,7 +330,7 @@ export function connectPage({ link, token, error, done, destinations = [] } = {}
       <p class="muted">Tautan ini ${link.single_use ? 'hanya bisa dipakai sekali dan ' : ''}berlaku sampai ${escapeUI(new Date(link.expires_at).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }))} WIB. Akses bisa dicabut kapan saja dari pengaturan ${escapeUI(platformLabel)}.</p>`;
   }
   return `<!DOCTYPE html>
-<html lang="id"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="id"><head>${callbackCleanup}<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer">
 <title>Sambungkan akun | BeresKonten</title>
 <style>${tokens}${accessibility}${wordmarkStyles}

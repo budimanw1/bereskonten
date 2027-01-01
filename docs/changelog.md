@@ -2,6 +2,30 @@
 
 ## 1 Januari 2027
 
+- Keamanan respons privat dan webhook (PR #41): respons sensitif,
+  redirect, callback OAuth, dan error 5xx memakai `private, no-store`;
+  aset publik hanya boleh di-cache bila handler menyatakan `public`
+  eksplisit. State callback tujuh provider divalidasi sebelum tukar
+  kode, query callback dibersihkan, dan error mentah tidak dipantulkan.
+  Connect-link diklaim atomik `pending -> completing` sebelum token
+  disimpan; revoke sebelum klaim menang, kegagalan sync membuang token
+  callback dan mengembalikan tautan, dan state kedaluwarsa melepas
+  attempt hanya untuk browser pemilik cookie connect. API key hanya
+  tampil sekali, daftar menampilkan ID tersamar dan izin, dashboard
+  bisa mencabut kunci, maksimal 20 kunci aktif, kedaluwarsa harus di
+  masa depan, dan membuat/mencabut kunci lewat API key lain kini
+  butuh scope admin. Webhook dashboard memakai sesi + CSRF, URL
+  tersamar, riwayat perubahan konfigurasi, maksimal 20 per pengguna;
+  REST/MCP juga hanya menampilkan host tersamar dan menolak fragmen
+  atau API key di URL. Error 4xx mempertahankan code dan pesan
+  pengguna teredaksi, token connect terenkode tidak masuk log, dan
+  pesan settings tampil dalam Bahasa Indonesia, bukan kode mentah.
+  Total 211 tes lulus. Batas jujur: pilihan event dan riwayat
+  pengiriman webhook belum ada, URL webhook pihak ketiga masih
+  tersimpan apa adanya di database, Workers Builds masih gagal dari
+  konfigurasi Cloudflare lama, dan ini audit kode internal, bukan
+  penetration test produksi oleh pihak luar.
+
 - UX dan layanan pstack (PR #40): halaman undangan, demo TikTok,
   arsip docs lama, callback platform, dan dokumen auth memakai
   komponen bersama bertema. Undangan tidak lagi menyimpan token ke

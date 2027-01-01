@@ -58,6 +58,7 @@ export function redactString(value) {
     .replace(/([?&](?:token|code|secret|password|api[_-]?key|access_token|refresh_token|signature|auth)=)[^&\s"']+/gi, '$1[redacted]')
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]')
     .replace(/\b(password|token|secret|api[_-]?key)\s*[:=]\s*[^\s&"']+/gi, '$1=[redacted]')
+    .replace(/\bbk_[a-f0-9]{32,}\b/gi, '[redacted]')
     .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[jwt-redacted]')
     .replace(/\b[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/g, '***@$1')
     .slice(0, 1000);
@@ -111,8 +112,12 @@ export function normalizeRoute(input) {
   let path = String(input ?? '/');
   // Label non-HTTP (mis. 'cron:runDueDeliveries') dipertahankan apa adanya.
   if (/^[a-z][a-z0-9_-]*:[A-Za-z0-9._-]+$/i.test(path)) return redactString(path).slice(0, 120);
+  let rawDecoded = path;
+  try { rawDecoded = decodeURIComponent(path); } catch { /* biarkan */ }
+  if (/^\/+connect\//i.test(rawDecoded)) return '/connect/:token';
   try { path = new URL(path, 'https://observability.invalid').pathname; } catch { /* pakai apa adanya */ }
   path = path.split('?')[0] || '/';
+  if (path.startsWith('/connect/')) return '/connect/:token';
   const segments = path.split('/').map((seg) => {
     if (!seg) return seg;
     let decoded = seg;
@@ -402,9 +407,14 @@ export function withObservability(handler, {
       }
       return withRequestIdHeader(response, requestId);
     } catch (err) {
-      const classified = classifyError(err);
+      const sensitive = /^\/(?:auth|account|connect|dashboard|invite|login|register|verify-email|check-email|reset-password|forgot-password|welcome|demo|media|l|v1|mcp|webhooks|admin)(?:\/|$)/.test(route);
+      const rawStatus = Number(err?.status ?? err?.statusCode);
+      const safeError = sensitive && !(rawStatus >= 400 && rawStatus < 500)
+        ? Object.assign(new Error('Permintaan gagal diproses'), {status:rawStatus})
+        : err;
+      const classified = classifyError(safeError);
       const pending = recordObservedError(env, {
-        error: err,
+        error: safeError,
         request, requestId, route,
         status: classified.status,
         durationMs: now() - started,

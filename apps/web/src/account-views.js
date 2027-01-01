@@ -1,3 +1,4 @@
+import { maskedKeyId, safeKeyName } from '../../../packages/shared/src/key-metadata.js';
 import { webhookPanel } from './webhook-panel.js';
 import { displayAccount } from '../../../packages/ui/src/account-label.js';
 // Presentation only. Keep action, method, input names and option values aligned with the existing forms.
@@ -21,22 +22,76 @@ export { settingsView } from './profile-settings.js';
 export function keyListView(keys) {
   return `<div class="split">
     ${block('gear','Buat API key',`<p>Gunakan nama yang menjelaskan tujuan integrasi. Simpan key setelah dibuat.</p>
-      <form method="post"><label>Nama kunci<input name="name" value="Muse" autocomplete="off"></label>
-      <div class="actions"><button class="primary" type="submit">Buat API key</button></div></form>`)}
+      <form id="key-create" method="post" action="/dashboard/api-key"><label>Nama kunci<input name="name" required maxlength="80" placeholder="Misalnya Integrasi toko" autocomplete="off"></label>
+      <div class="actions"><button class="primary" type="submit">Buat API key</button></div></form>
+      <p role="status" id="key-progress"></p>${newKeyView()}`)}
     ${block('link','Panduan koneksi',`<p>Gunakan API key untuk menghubungkan aplikasi dengan BeresKonten.</p>
       <div class="options-stack"><a href="/docs/api-reference">Referensi REST API</a><a href="/dashboard/mcp">Hubungkan klien MCP</a><a href="/dashboard/integrations">Integrasi webhook dan OAuth</a></div>`)}
   </div>
   ${block('list','API key yang ada',keys.length ? `<ul class="account-list">${keys.map(r =>
-    `<li><strong>${esc(r.name)}</strong><time>${esc(r.created_at)}</time></li>`).join('')}</ul>` : '<p>Belum ada API key. Buat key pertama lewat formulir di atas.</p>')}`;
+    `<li><div><strong>${esc(safeKeyName(r.name))}</strong>
+      <p>ID ${maskedKeyId(r.id)} · Izin ${esc(r.scopes || 'read,write')} · ${r.revoked_at?'Dicabut':Date.parse(r.expires_at)<=Date.now()?'Kedaluwarsa':'Aktif'}</p>
+      <small>Dibuat ${esc(r.created_at)} · Terakhir dipakai ${esc(r.last_used_at || 'belum tercatat')} · Berakhir ${esc(r.expires_at || 'tidak ditentukan')}</small>
+      ${r.revoked_at ? '' : `<form method="post" action="/dashboard/api-key/revoke"><input type="hidden" name="id" value="${esc(String(r.id).slice(0,8))}"><button type="submit">Cabut kunci</button></form>`}
+    </div></li>`).join('')}</ul>` : '<p>Belum ada API key. Buat key pertama lewat formulir di atas.</p>')}
+  <script>(() => {
+    const form=document.getElementById('key-create');
+    const submit=form.querySelector('button');
+    const panel=document.getElementById('one-time-key');
+    const output=document.getElementById('created-key');
+    const message=document.getElementById('key-progress');
+    let left=false;
+    window.addEventListener('pagehide',()=>{left=true;});
+    window.addEventListener('pageshow',e=>{if(e.persisted) location.replace('/dashboard/api-key');});
+    form.onsubmit=async e=>{
+      e.preventDefault();
+      if (submit.disabled) return;
+      submit.disabled=true;
+      message.textContent='Membuat kunci…';
+      const controller=new AbortController();
+      const timer=setTimeout(()=>controller.abort(),20000);
+      try {
+        const res=await fetch(form.action,{
+          method:'POST',body:new FormData(form),headers:{accept:'application/json'},
+          signal:controller.signal,mode:'same-origin',cache:'no-store',redirect:'error'
+        });
+        if (!res.ok) throw new Error();
+        const data=await res.json();
+        if (left) return;
+        if (!data.api_key || !data.id) throw new Error();
+        output.textContent=data.api_key;
+        document.getElementById('created-ref').textContent=data.id.slice(0,8)+'••••';
+        message.textContent='Kunci dibuat. Salin sekarang.';
+        panel.hidden=false;
+        form.hidden=true;
+        output.focus();
+      } catch {
+        message.textContent='Hasil belum terkonfirmasi. Muat ulang daftar sebelum membuat kunci lain.';
+        submit.disabled=false;
+      } finally { clearTimeout(timer); }
+    };
+  })();</script>`;
 }
 
-export function newKeyView(key) {
-  return block('check','API key berhasil dibuat',`
+export function newKeyView(key='',id='') {
+  return `<div id="one-time-key" ${key?'':'hidden'}>${block('check','API key berhasil dibuat',`
     ${note('Simpan sekarang. Key hanya ditampilkan sekali. Jangan bagikan kepada orang lain.')}
+    <p>ID <span id="created-ref">${maskedKeyId(id)}</span></p>
     <code class="key" id="created-key" tabindex="0">${esc(key)}</code>
     <div class="lineup">${copy('created-key','Salin API key')}<a href="/dashboard/api-key">Kembali ke daftar key</a></div>
     ${feedback('created-key')}
-    <p>Gunakan header <code>Authorization: Bearer &lt;API_KEY&gt;</code> untuk REST API atau MCP di <code>/mcp</code>.</p>`);
+    <p>Gunakan header <code>Authorization: Bearer &lt;API_KEY&gt;</code> untuk REST API atau MCP di <code>/mcp</code>.</p>`)}</div>
+    <script>
+      (() => {
+        const clear=()=>{
+          document.getElementById('created-key').textContent='';
+          document.getElementById('one-time-key').hidden=true;
+        };
+        addEventListener('pagehide',clear);
+        addEventListener('storage',e=>{if (!e.key || e.key==='bk.choices.v1.clear') clear();});
+        document.addEventListener('bk-account-removed',clear);
+      })();
+    </script>`;
 }
 
 export { billingView } from './billing-view.js';

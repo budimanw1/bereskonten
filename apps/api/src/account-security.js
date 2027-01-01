@@ -125,16 +125,22 @@ export function resetPasswordPage() {
     title: 'Buat kata sandi baru',
     sub: `Link reset berlaku ${RESET_MINUTES} menit dan hanya bisa dipakai sekali.`,
     inner: `<p class="banner" id="msg" role="status" aria-live="polite" hidden></p>
-    <form class="auth-form" id="reset-form">
+    <form class="auth-form" id="reset-form" method="post" action="/reset-password" autocomplete="off">
       <div class="field"><label for="f-password">Kata sandi baru<small>Min. 8 karakter</small></label><input id="f-password" name="password" type="password" required minlength="8" autocomplete="new-password"></div>
       <button class="btn" type="submit">Simpan kata sandi baru</button>
     </form>
     <p class="trial switch">Link kedaluwarsa? <a href="/forgot-password">Minta link baru</a></p>
     <script>
     const msg = document.getElementById('msg');
-    const token = new URLSearchParams(location.hash.slice(1)).get('token')
+    (() => {
+    let token = new URLSearchParams(location.hash.slice(1)).get('token')
       || new URLSearchParams(location.search).get('token') || '';
     history.replaceState(null, '', '/reset-password');
+    addEventListener('pagehide', () => {
+      token = '';
+      document.getElementById('reset-form').reset();
+    });
+    addEventListener('pageshow', e => { if (e.persisted) location.replace('/forgot-password'); });
     if (!token) { document.getElementById('reset-form').hidden = true; msg.hidden = false; msg.textContent = 'Tautan reset tidak memuat token. Minta link baru dari halaman lupa kata sandi.'; }
     document.getElementById('reset-form').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -146,13 +152,14 @@ export function resetPasswordPage() {
       msg.textContent = 'Menyimpan kata sandi…';
       const password = document.getElementById('f-password').value;
       try {
-        const res = await fetch('/reset-password', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token, password }) });
+        const res = await fetch('/reset-password', { redirect:'error', mode:'same-origin', method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token, password }) });
         const data = await res.json().catch(() => ({}));
         msg.hidden = false;
-        if (res.ok && data.ok) { msg.textContent = 'Kata sandi diganti dan semua sesi lama dicabut. Mengantar kamu ke halaman masuk…'; location.href = '/login'; }
+        if (res.ok && data.ok) { msg.textContent = 'Kata sandi diganti dan semua sesi lama dicabut. Mengantar kamu ke halaman masuk…'; location.replace('/login'); }
         else { save.disabled = false; msg.textContent = data.message || 'Tautan tidak berlaku atau kedaluwarsa. Minta tautan baru.'; }
-      } catch { save.disabled = false; msg.hidden = false; msg.textContent = 'Gagal menyimpan kata sandi baru. Coba lagi, ya.'; }
+      } catch { save.disabled = false; msg.hidden = false; msg.textContent = 'Hasil belum terkonfirmasi. Coba masuk dengan kata sandi baru atau minta tautan baru.'; }
     });
+    })();
     </script>`,
   });
 }
@@ -173,13 +180,13 @@ async function handleForgotPassword(request, env, url) {
   // Google tanpa kata sandi, atau permintaan yang kena throttle.
   // Yang jujur disampaikan hanya status pengiriman email secara umum.
   const message = active
-    ? 'Kalau email itu terdaftar dengan kata sandi, link reset sudah kami kirim ke inbox-nya. Link berlaku 1 jam; cek juga folder spam/promosi.'
+    ? 'Jika akun memakai kata sandi dan permintaan bisa diproses, tautan akan dikirim ke email tersebut. Tautan berlaku 1 jam. Periksa juga folder spam.'
     : 'Kalau email itu terdaftar dengan kata sandi, permintaan resetmu sudah dicatat. Tapi pengiriman email BeresKonten belum aktif, jadi link reset belum bisa terkirim ke inbox kamu. Coba lagi setelah pengiriman email aktif, ya.';
   if (validEmail(email)) {
     await ensureAccountSecuritySchema(env);
     const user = await env.DB.prepare(
       'SELECT id, name, password_hash, reset_token_issued_at FROM users WHERE email = ?'
-    ).bind(email).first().catch(() => null);
+    ).bind(email).first();
     const throttled = user?.reset_token_issued_at &&
       Date.now() - new Date(user.reset_token_issued_at).getTime() < RESET_THROTTLE_SECONDS * 1000;
     if (user?.password_hash && !throttled) {
@@ -189,7 +196,7 @@ async function handleForgotPassword(request, env, url) {
       await env.DB.prepare(
         'UPDATE users SET reset_token_hash = ?, reset_token_expires_at = ?, reset_token_issued_at = ?, updated_at = ? WHERE id = ?'
       ).bind(await tokenHash(token), expires, nowIso(), nowIso(), user.id).run();
-      await sendResetEmail(env, request, url, email, user.name, token);
+      await sendResetEmail(env, request, url, email, user.name, token).catch(() => false);
     }
   }
   if (wantsJson(request)) return json({ ok: true, email_delivery_active: active, message });
@@ -212,7 +219,7 @@ async function handleResetPassword(request, env) {
   const hash = await tokenHash(token);
   const user = await env.DB.prepare(
     'SELECT id, reset_token_expires_at FROM users WHERE reset_token_hash = ?'
-  ).bind(hash).first().catch(() => null);
+  ).bind(hash).first();
   if (!user) return fail('Link reset tidak berlaku. Minta link baru dari halaman lupa kata sandi.');
   if (!user.reset_token_expires_at || new Date(user.reset_token_expires_at).getTime() <= Date.now()) {
     return fail('Link reset sudah kedaluwarsa (berlaku 1 jam). Minta link baru dari halaman lupa kata sandi.');
@@ -221,15 +228,19 @@ async function handleResetPassword(request, env) {
   // terpakai/terganti di antara SELECT dan UPDATE, changes = 0 dan gagal.
   // Token yang sampai lewat email juga membuktikan kepemilikan email,
   // jadi email_verified_at diisi bila masih kosong.
-  const res = await env.DB.prepare(
+  const nextHash = await hashPassword(password);
+  const stamp = nowIso();
+  const [, res] = await env.DB.batch([
+    env.DB.prepare(`DELETE FROM sessions WHERE user_id = ? AND EXISTS (
+      SELECT 1 FROM users WHERE id = ? AND reset_token_hash = ? AND reset_token_expires_at > ?
+    )`).bind(user.id, user.id, hash, stamp),
+    env.DB.prepare(
     `UPDATE users SET password_hash = ?, reset_token_hash = NULL, reset_token_expires_at = NULL,
        reset_token_issued_at = NULL, email_verified_at = COALESCE(email_verified_at, ?), updated_at = ?
      WHERE id = ? AND reset_token_hash = ? AND reset_token_expires_at > ?`
-  ).bind(await hashPassword(password), nowIso(), nowIso(), user.id, hash, nowIso()).run();
+  ).bind(nextHash, stamp, stamp, user.id, hash, stamp)
+  ]);
   if (!res?.meta?.changes) return fail('Link reset tidak berlaku. Minta link baru dari halaman lupa kata sandi.');
-  // Cabut semua sesi lama: siapa pun yang sedang masuk harus masuk ulang
-  // dengan kata sandi baru. Tidak ada auto-login setelah reset.
-  await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id).run().catch(() => {});
   const message = 'Kata sandi berhasil diganti dan semua sesi lama dicabut. Silakan masuk dengan kata sandi baru.';
   if (wantsJson(request)) return json({ ok: true, message });
   return html(authCard({
@@ -354,7 +365,7 @@ async function deleteAccountData(env, userId) {
   // Tabel milik user tanpa workspace: kredensial, invoice, redemption,
   // webhook, idempotency, kuota, lock, event pembayaran, error log.
   for (const table of ['shopee_affiliate_credentials', 'qris_invoices',
-    'billing_voucher_redemptions', 'webhooks', 'idempotency_keys',
+    'billing_voucher_redemptions', 'webhooks', 'webhook_activity', 'idempotency_keys',
     'quota_usage', 'account_quota_locks', 'qris_payment_events']) {
     if ((await colsOf(table)).has('user_id')) push(table, 'user_id = ?', 1);
   }
@@ -447,8 +458,9 @@ async function handleDeleteAccount(request, env) {
     return fail("Konfirmasi tidak cocok. Ketik persis 'hapus' untuk menghapus akun secara permanen.", 400, 'confirmation_mismatch');
   }
   await ensureAccountSecuritySchema(env);
-  const row = await env.DB.prepare('SELECT password_hash FROM users WHERE id = ?').bind(user.id).first().catch(() => null);
-  if (row?.password_hash) {
+  const row = await env.DB.prepare('SELECT password_hash FROM users WHERE id = ?').bind(user.id).first();
+  if (!row) return fail('Sesi tidak berlaku. Masuk lagi.', 401, 'unauthorized');
+  if (row.password_hash) {
     const password = String(input.password || '');
     if (!password || !(await verifyPassword(password, row.password_hash))) {
       return fail('Kata sandi salah. Akun belum dihapus.', 403, 'wrong_password');
@@ -456,7 +468,9 @@ async function handleDeleteAccount(request, env) {
   }
   let deleted;
   try { deleted = await deleteAccountData(env, user.id); }
-  catch (e) { return fail(e.message || 'Hapus akun gagal, coba lagi.', e.status || 500, e.code || 'delete_failed'); }
+  catch (e) {
+    if (e.code === 'media_storage_unavailable') return fail('Penyimpanan media belum tersedia. Ulangi penghapusan nanti.',503,e.code);
+    return fail('Penghapusan belum terkonfirmasi. Periksa akun sebelum mencoba lagi.', 500, 'delete_failed'); }
   const clearCookie = 'bk_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax';
   if (wantsJson(request)) {
     return json({ ok: true, message: 'Akun dan data terkait sudah dihapus permanen.', deleted }, 200, { 'set-cookie': clearCookie });

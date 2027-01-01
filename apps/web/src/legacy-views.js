@@ -1,3 +1,4 @@
+import { callbackCleanup } from '../../../packages/ui/src/callback-cleanup.js';
 import { tokens, accessibility, wordmarkStyles, publicBrand, escapeUI as esc } from '../../../packages/ui/src/ui-system.js';
 import { navyTokens } from '../../../packages/ui/src/settings-theme.js';
 import { publicBoot } from '../../../packages/ui/src/public-theme.js';
@@ -30,7 +31,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 
 export function legacyDocument(title, content) {
   const archive = /^(Dokumentasi|Changelog|API Reference|Checklist)/.test(title);
-  return `<!doctype html><html lang="id"><head><meta charset="utf-8">
+  return `<!doctype html><html lang="id"><head>${callbackCleanup}<meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title.replace(/ BeresKonten$/, ''))} | BeresKonten</title>
 <link rel="icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/bereskonten-app.png">
 <meta property="og:image" content="https://bereskonten.pages.dev/bereskonten-og.png">

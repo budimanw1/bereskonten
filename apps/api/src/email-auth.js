@@ -121,7 +121,7 @@ function verifyPage() {
     title: 'Mengaktifkan akunmu…',
     sub: 'Sebentar, link konfirmasimu sedang diperiksa.',
     inner: `<p class="banner" id="msg" role="status" aria-live="polite">Memeriksa link…</p>
-    <p class="links"><a href="/login">Ke halaman masuk</a></p>
+    <p class="links"><a href="/login">Ke halaman masuk</a> · <a href="/check-email">Periksa konfirmasi email</a></p>
     <script>
     (async () => {
       const msg = document.getElementById('msg');
@@ -131,9 +131,9 @@ function verifyPage() {
       history.replaceState(null, '', '/verify-email');
       if (!token) { msg.textContent = 'Link konfirmasi tidak memuat token. Minta link baru dari halaman konfirmasi email.'; return; }
       try {
-        const res = await fetch('/verify-email', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }) });
+        const res = await fetch('/verify-email', { mode:'same-origin', redirect:'error', method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }) });
         const data = await res.json().catch(() => ({}));
-        if (res.ok && data.ok) { msg.textContent = 'Email terkonfirmasi. Mengantar kamu ke dashboard…'; location.href = '/welcome'; }
+        if (res.ok && data.ok) { msg.textContent = 'Email terkonfirmasi. Mengantar kamu ke dashboard…'; location.replace('/welcome'); }
         else msg.textContent = data.message || 'Link konfirmasi tidak berlaku atau sudah kedaluwarsa. Minta link baru dari halaman konfirmasi email.';
       } catch { msg.textContent = 'Gagal memeriksa link. Coba buka lagi link dari email kamu.'; }
     })();
@@ -264,8 +264,10 @@ export async function handleEmailAuth(request, env, url, path) {
       return fail('Link konfirmasi sudah kedaluwarsa (berlaku 48 jam). Minta link baru dari halaman konfirmasi email.');
     }
     const nowIso = new Date().toISOString();
-    await env.DB.prepare('UPDATE users SET email_verified_at = ?, verify_token_hash = NULL, verify_token_expires_at = NULL, updated_at = ? WHERE id = ?')
-      .bind(nowIso, nowIso, user.id).run();
+    const verified = await env.DB.prepare(`UPDATE users SET email_verified_at = ?, verify_token_hash = NULL,
+      verify_token_expires_at = NULL, updated_at = ? WHERE id = ? AND verify_token_hash = ? AND verify_token_expires_at > ?`)
+      .bind(nowIso, nowIso, user.id, await tokenHash(token), nowIso).run();
+    if (verified.meta?.changes !== 1) return fail('Tautan telah digunakan atau kedaluwarsa. Masuk atau minta tautan baru.');
     let sessionId;
     try { sessionId = await createSession(env, user.id); }
     catch (err) {

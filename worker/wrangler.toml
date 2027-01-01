@@ -1,5 +1,9 @@
 name = "bereskonten-api"
+# Workers Builds root: worker/ (npm --prefix .. run build:worker).
+# Wrangler follows the Worker entry and its shared workspace imports.
+# Do not use [build].command to invoke Wrangler recursively.
 main = "../apps/api/src/index.js"
+no_bundle = false
 compatibility_date = "2026-12-29"
 workers_dev = true
 

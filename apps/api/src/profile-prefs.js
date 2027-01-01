@@ -1,3 +1,4 @@
+import { ensureAccountSecuritySchema } from './account-security.js';
 // Backend Profil dan preferensi BeresKonten.
 // Mode Creator & Business vs Developer tersimpan per user; posting times
 // tersimpan per workspace dan dipakai quick-pick jadwal + antrean (queue);
@@ -341,11 +342,18 @@ export async function changePassword(env, userId, { current_password, new_passwo
   if (!(await verifyPassword(String(current_password || ''), row.password_hash))) {
     throw fail(401, 'wrong_current_password', 'Kata sandi saat ini salah');
   }
-  await env.DB.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?')
-    .bind(await hashPassword(next), nowIso(), userId).run();
-  const del = keepSessionId
-    ? await env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND id != ?').bind(userId, keepSessionId).run()
-    : await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(userId).run();
+  await ensureAccountSecuritySchema(env);
+  const nextHash = await hashPassword(next);
+  const revoke = env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?
+    AND (? IS NULL OR id != ?) AND EXISTS (SELECT 1 FROM users WHERE id = ? AND password_hash = ?)`)
+    .bind(userId, keepSessionId, keepSessionId, userId, row.password_hash);
+  const [del, changed] = await env.DB.batch([
+    revoke,
+    env.DB.prepare(`UPDATE users SET password_hash = ?, updated_at = ?, reset_token_hash = NULL,
+      reset_token_expires_at = NULL, reset_token_issued_at = NULL WHERE id = ? AND password_hash = ?`)
+      .bind(nextHash, nowIso(), userId, row.password_hash)
+  ]);
+  if (changed.meta?.changes !== 1) throw fail(409, 'password_conflict', 'Kata sandi berubah. Masuk kembali.');
   return { ok: true, other_sessions_revoked: del.meta?.changes || 0 };
 }
 
