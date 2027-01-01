@@ -56,6 +56,13 @@ export async function overdueQueues(db,now) {
   return {publishing,webhooks};
 }
 
+// requireSuperAdmin handles the account, role and CSRF guard before this check.
+export function holdRequestAllowed(request,authMethod,origin) {
+  return authMethod==='session' && request.method==='POST' && !!origin && origin!=='null' &&
+    request.headers.get('origin')===origin && request.headers.get('x-bk-action')==='quarantine' &&
+    /^application\/json(?:;|$)/i.test(request.headers.get('content-type')||'');
+}
+
 export function validHold(input) {
   return input?.confirm==='quarantine' && typeof input.kind==='string' && Object.hasOwn(sources,input.kind) && typeof input.ref==='string' && /^[a-f0-9]{64}$/.test(input.ref);
 }

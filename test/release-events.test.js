@@ -366,3 +366,18 @@ test('one alert and one resolved edge, no repeated or older samples',async()=>{
   assert.deepEqual(calls,['hooks_alert','hooks_resolved']);
   env._db.close();
 });
+
+import { holdRequestAllowed } from '../apps/api/src/incident-recovery.js';
+test('quarantine requires a session and explicit same-origin JSON intent after the role and CSRF gate',()=>{
+  const origin='https://admin.example.org';
+  const make=(values={},method='POST')=>new Request(origin,{method,headers:{
+    origin,'content-type':'application/json; charset=UTF-8','x-bk-action':'quarantine',...values
+  }});
+  assert.equal(holdRequestAllowed(make(),'session',origin),true);
+  assert.equal(holdRequestAllowed(make(),'api_key',origin),false);
+  assert.equal(holdRequestAllowed(make({},'GET'),'session',origin),false);
+  for (const change of [{origin:''},{origin:'null'},{origin:'https://other.example.org'},
+    {'content-type':'text/plain'},{'x-bk-action':''}]) {
+    assert.equal(holdRequestAllowed(make(change),'session',origin),false);
+  }
+});

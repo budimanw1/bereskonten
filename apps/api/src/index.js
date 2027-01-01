@@ -1,5 +1,5 @@
 import { guardPublishing, grantList, reconnectMessage, expiryMs } from './platform-permissions.js';
-import { quarantine, validHold, deliveryLimit } from './incident-recovery.js';
+import { quarantine, holdRequestAllowed, validHold, deliveryLimit } from './incident-recovery.js';
 import { dueTasks } from './heartbeat.js';
 import { monitorTask, evaluateOperations } from './operations.js';
 import { merchantConfig, merchantQr } from './merchant-qr.js';
@@ -241,9 +241,10 @@ function platformError(message, status, headers, errorCode) {
   const err = new Error(message);
   err.status=status>=400 && status<600?status:502;
   const backoff = quotaBackoff({ status, headers, errorCode });
-  err.code = status===401 || status===403 || [10,190,200].includes(Number(errorCode))
+  err.code = status===401 || status===403 || [10,190,200].includes(Number(errorCode)) ||
+    ['access_token_invalid','scope_not_authorized','invalid_grant'].includes(errorCode)
     ? 'needs_reauth' : backoff.retryable ? 'rate_limited' : 'failed';
-  if (err.code==='needs_reauth') err.message='Izin tidak tersedia. Periksa akses platform dan hubungkan ulang akun sosial.';
+  if (err.code==='needs_reauth') { err.message=reconnectMessage; err.status=status===401?401:403; }
   err.retryAfter = backoff.retryable ? Math.ceil(backoff.delay_ms / 1000) : null;
   err.quotaUsagePercent = backoff.usage_percent;
   return err;
@@ -761,7 +762,7 @@ export async function attemptDelivery(env, delivery) {
     else if (err.status===429 && attempts < MAX_RETRIES) {
       const delay = err.retryAfter ? err.retryAfter * 1000 : RETRY_DELAYS_MS[attempts - 1] || 600_000;
       await update({ status: 'retry_wait', error: 'HTTP 429', next_attempt_at: new Date(Date.now() + delay).toISOString() });
-    } else if (err.status>=400 && err.status<500 && err.status!==408) {
+    } else if (err.status>=400 && err.status<500 && ![408,425].includes(err.status)) {
       await update({status:'failed',error:'Permintaan ditolak. Periksa konten dan izin platform.'});
     } else await update({status:'unknown',error:'Hasil belum pasti. Periksa platform sebelum tindakan lain.'});
   }
@@ -848,7 +849,7 @@ export async function schedulePost(env, post, scheduledAt) {
          error = NULL, next_attempt_at = NULL, claim_token = NULL,
          claim_expires_at = NULL, updated_at = ?
         WHERE post_id = ? AND destination_id = ?
-          AND status IN ('action_required', 'failed', 'needs_reauth', 'scheduled', 'retry_wait')`
+          AND (status IN ('action_required', 'failed', 'needs_reauth', 'scheduled') OR (status='retry_wait' AND error='HTTP 429'))`
     ).bind(scheduledAt, now(), post.id, destinationId).run();
     if ((revived?.meta?.changes ?? 0) >= 1) continue;
     await env.DB.prepare(
@@ -2220,11 +2221,8 @@ async function handleRequestInner(request, env) {
           });
           if (!gate.ok) return gate.response;
           if (path==='/v1/admin/operations/quarantine') {
-            if (method!=='POST' || authMethod!=='session' || !user?.id ||
-                request.headers.get('origin')!==trustedOrigin(request,url) ||
-                request.headers.get('x-bk-action')!=='quarantine' ||
-                !/^application\/json(?:;|$)/i.test(request.headers.get('content-type')||'') ||
-                !(await csrfGuard(env,request,url))) return fail(403,'forbidden','Akses ditolak.');
+            if (!holdRequestAllowed(request,authMethod,trustedOrigin(request,url)))
+              return fail(403,'forbidden','Akses ditolak.');
             if (!validHold(adminBody)) return fail(400,'invalid_hold','Konfirmasi diperlukan.');
             try {
               const limit=await enforceRateLimit(env,request,{limit:5,windowSeconds:60,

@@ -58,7 +58,7 @@ function operationsView(data) {
   const stampOf=t=>Number.isFinite(t)?date(new Date(t).toISOString()):'—';
   const pulses=(data.heartbeats||[]).map(p=>{
     if (p.state==='never') gaps.push(names[p.name]+' belum pernah tercatat.');
-    if (p.lastFailed || ['failure','partial','stuck','overdue'].includes(p.state)) signals.push(names[p.name]+' · '+(p.lastFailed && p.state==='running'?'Kegagalan terakhir belum disusul keberhasilan':states[p.state]));
+    if (p.lastFailed || ['failure','partial','stuck','overdue'].includes(p.state)) signals.push(names[p.name]+' · '+(p.lastFailed && ['success','running'].includes(p.state)?'Kegagalan terakhir belum disusul keberhasilan':states[p.state]));
     return el('section','inset stack',el('h3','bk-heading',names[p.name]),el('strong','',states[p.state]),
       help('Setiap '+p.minutes+' menit · Durasi terakhir tercatat '+(p.duration==null?'—':amount(p.duration)+' ms')),
       el('p','','Mulai · '+stampOf(p.started)),el('p','','Sukses terakhir · '+stampOf(p.success)),
@@ -80,6 +80,8 @@ function operationsView(data) {
     stats([['Publikasi tertahan',data.overdue?.publishing],['Webhook tertahan',data.overdue?.webhooks]]),
     help('Antrean tertahan sudah jatuh tempo 30 menit atau mencapai batas upaya. Akun nonaktif juga dapat menahan pekerjaan.'),
     holds.children.length?holds:help('Tidak ada kandidat yang dapat ditampilkan dari sumber yang terbaca.'));
+  if (data.overdue?.publishing==null) gaps.push('Umur antrean publikasi tidak tersedia.');
+  if (data.overdue?.webhooks==null) gaps.push('Umur antrean webhook tidak tersedia.');
   flag(data.overdue?.publishing,'Publikasi tertahan');
   flag(data.overdue?.webhooks,'Webhook tertahan');
   flag(r?.uncertain,'DM dengan hasil belum pasti');
@@ -111,7 +113,7 @@ function operationsView(data) {
   const hooks=queue('Webhook · peristiwa 30 hari terakhir',h,[['Diblokir',h?.blocked]],
     'Minta pemilik memeriksa Integrasi, izin tujuan dan catatan penerima. Jangan mengulang hasil yang belum pasti.');
   const runs=box('Otomasi komentar',...(r?[
-    stats([['Diproses · semua',r.processing],['Terkirim · 24 jam',r.sent],['Gagal · 24 jam',r.failed]]),
+    stats([['Diproses · semua',r.processing],['Belum pasti · semua',r.uncertain],['Terkirim · 24 jam',r.sent],['Gagal · 24 jam',r.failed]]),
     help('Awal proses terbaru · '+date(r.latest_at)+'. Periode dihitung dari waktu mulai pada catatan yang masih tersimpan.'),
     el('p','','Periksa izin akun dan riwayat Kotak masuk sebelum menindaklanjuti. Jangan mengirim DM kedua tanpa memeriksa hasil pertama.')]:[missing()]));
   const jobs=box('Tugas terjadwal · 24 jam',...(c?[
