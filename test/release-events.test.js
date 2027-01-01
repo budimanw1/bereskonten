@@ -17,10 +17,10 @@ test('Outbound origin approval is explicit, exact and HTTPS-only',()=>{
 });
 
 test('Only transient outcomes receive a bounded delay',()=>{
-  for (const status of [null,408,425,429,500,503]) {
+  for (const status of [429]) {
     assert.deepEqual([1,2,3].map(n=>nextAttempt(n,status)),[60000,300000,null]);
   }
-  for (const status of [200,204,301,307,400,401,403,404]) assert.equal(nextAttempt(1,status),null);
+  for (const status of [null,408,425,500,503,200,204,301,307,400,401,403,404]) assert.equal(nextAttempt(1,status),null);
 });
 
 test('Receipt metadata and partial configuration never produce an image',()=>{
@@ -268,4 +268,101 @@ test('Recovered job is cancelled, never migrated, when config changes mid-sign',
   assert.equal(job.state,'cancelled');
   assert.notEqual(job.revision,'rev-baru');
   db.close();
+});
+
+import { dueTasks, beginPulse, endPulse, pulseState, pulses, minute } from '../apps/api/src/heartbeat.js';
+import { inspectQueue, quarantine, validHold, overdueQueues } from '../apps/api/src/incident-recovery.js';
+import { publishingAccess, grantList } from '../apps/api/src/platform-permissions.js';
+import { pinterestScopes } from '../apps/api/src/pinterest.js';
+import { linkedinScopes } from '../apps/api/src/linkedin.js';
+import { notifyIncident } from '../apps/api/src/observability.js';
+
+test('UTC cadence, empty history, real zero duration, overlapping and late runs',async()=>{
+  const {DB,_db}=makeDb();
+  const t=Date.UTC(2027,0,2);
+  assert.equal(dueTasks(t).length,8);
+  assert.equal(dueTasks(t+minute).length,5);
+  assert.equal(dueTasks(t+5*minute).length,7);
+  assert.equal(await pulses(DB,t),null);
+  assert.equal(pulseState('poll',null,t).state,'never');
+  const first=await beginPulse(DB,'poll',t);
+  const latest=await beginPulse(DB,'poll',t+minute);
+  await endPulse(DB,latest,'success',t+minute);
+  const pulse=async now=>(await pulses(DB,now)).find(p=>p.name==='poll');
+  assert.equal((await pulse(t+minute)).duration,0);
+  assert.equal((await pulse(t+minute)).state,'success');
+  assert.equal((await pulse(t+11*minute)).overdue,true);
+  assert.equal((await pulse(t+16*minute)).stuck,true);
+  await endPulse(DB,first,'partial',t+16*minute);
+  const after=await pulse(t+16*minute);
+  assert.equal(after.duration,0);
+  assert.equal(after.failure,t+16*minute);
+  assert.equal(after.success,t+minute);
+  assert.equal(after.stuck,false);
+  _db.close();
+});
+
+test('holds compare lease and attempt, require confirmation and fail closed without audit',async()=>{
+  const {DB,_db:db}=makeDb();
+  const now=Date.UTC(2027,0,2);
+  db.exec(`CREATE TABLE deliveries(id TEXT PRIMARY KEY,status,attempts,claim_expires_at,claim_token,error,scheduled_at,next_attempt_at);
+    INSERT INTO deliveries VALUES ('p','sending',1,'2027-01-01','private-lease',NULL,NULL,NULL);
+    CREATE TABLE hook_jobs(id TEXT PRIMARY KEY,state,claims,lease_until,lease,due);
+    INSERT INTO hook_jobs VALUES ('w','sending',1,1,'private-lease',NULL);
+    CREATE TABLE automation_runs(id TEXT PRIMARY KEY,status,created_at,error);
+    INSERT INTO automation_runs VALUES ('a','processing','2027-01-01',NULL),('b','processing','2027-01-01T23:59:00.000Z',NULL);`);
+  const input=async kind=>{
+    const q=await inspectQueue(DB,kind,now);
+    assert.equal(q.total,1);
+    assert.doesNotMatch(JSON.stringify(q),/private-lease/);
+    return {kind,ref:q.items[0].ref,confirm:'quarantine'};
+  };
+  const stale=await input('deliveries');
+  assert.equal(validHold({...stale,confirm:false}),false);
+  assert.equal(await quarantine(DB,null,stale,now),false);
+  await assert.rejects(quarantine(DB,'actor',stale,now));
+  assert.equal(db.prepare('SELECT status FROM deliveries').get().status,'sending');
+  db.exec(`CREATE TABLE admin_audit_logs(id TEXT PRIMARY KEY,actor_user_id,action,auth_method,target_type,target_id,reason,created_at);
+    UPDATE deliveries SET attempts=2;`);
+  assert.equal(await quarantine(DB,'actor',stale,now),false);
+  for (const kind of ['deliveries','hooks','automation']) {
+    const action=await input(kind);
+    assert.equal(await quarantine(DB,'actor',action,now),true);
+    assert.equal(await quarantine(DB,'actor',action,now),false);
+  }
+  assert.equal(db.prepare('SELECT count(*) n FROM admin_audit_logs').get().n,3);
+  assert.equal(db.prepare('SELECT state FROM hook_jobs').get().state,'unknown');
+  assert.equal(db.prepare('SELECT status FROM deliveries').get().status,'unknown');
+  db.exec("UPDATE deliveries SET status='scheduled',scheduled_at='2027-01-01'; UPDATE hook_jobs SET state='queued',claims=3");
+  assert.deepEqual(await overdueQueues(DB,now),{publishing:1,webhooks:1});
+  db.close();
+});
+
+test('new scope requests are bounded, legacy unknowns do not imply permission',()=>{
+  assert.equal(pinterestScopes({PINTEREST_SCOPES:'boards:write,boards:read'}),'boards:read');
+  assert.doesNotMatch(linkedinScopes({}),/email|organization/);
+  assert.match(linkedinScopes({LINKEDIN_ENABLE_ORG:'1'}),/w_organization_social/);
+  assert.deepEqual(grantList('a,b b'),['a','b']);
+  const dest={platform:'tiktok',connection_id:'fixture'};
+  assert.equal(publishingAccess(dest,null),'reconnect');
+  assert.equal(publishingAccess(dest,{scope:null}),'unknown');
+  assert.equal(publishingAccess(dest,{scope:'video.upload'}),'reconnect');
+  assert.equal(publishingAccess(dest,{scope:'video.publish',expires_at:1},2000),'reconnect');
+  assert.equal(publishingAccess(dest,{scope:'video.publish'}),'check');
+  assert.equal(publishingAccess({platform:'discord'},null),'manual');
+});
+
+test('one alert and one resolved edge, no repeated or older samples',async()=>{
+  const env=makeDb(), calls=[];
+  const send=(now,alert)=>notifyIncident(env,'hooks',{alert,count:alert?1:0,threshold:1,
+    cooldown_minutes:60,webhook_configured:true},{now,sink:{log(){},error(){},warn(){}},
+      fetchImpl:async(_,init)=>{calls.push(JSON.parse(init.body).event);return {ok:true};}});
+  await send(1000,false);
+  await send(2000,true);
+  await send(3000,true);
+  await send(4000,false);
+  await send(5000,false);
+  await send(3500,true);
+  assert.deepEqual(calls,['hooks_alert','hooks_resolved']);
+  env._db.close();
 });

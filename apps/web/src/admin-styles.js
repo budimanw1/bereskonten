@@ -139,6 +139,12 @@ body.bk-ui :is(.scroll,.bk-table td):focus-visible{outline-offset:-3px!important
 progress::-webkit-progress-bar{background:var(--bk-line)}
 @media(pointer:coarse),(max-width:48rem){body.bk-ui .bk-input{font-size:1rem;min-height:2.75rem}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+.ops-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:1rem}
+.ops-grid .stack,.ops-list.stack{gap:.5rem;min-width:0}
+.ops-list.stack{list-style:none;padding:0}
+.ops-list.stack li{padding-block:.75rem;border-block-start:1px solid var(--bk-line);overflow-wrap:anywhere}
+.ops-list.stack button{justify-self:start;white-space:normal;max-width:100%}
+.ops-list [tabindex]{scroll-margin-block:6rem}
 .ops-list{margin:0;padding-inline-start:1.4rem;display:grid;gap:.5rem}
 #output,#notice,#title,#sidebar .bk-nav{overflow-wrap:anywhere}
 #sidebar .bk-nav,#content .bk-button{min-width:44px;min-height:max(44px,2.75rem);height:auto;white-space:normal}

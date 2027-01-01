@@ -35,3 +35,9 @@ Gunakan [paket bukti per platform](review-evidence.md) untuk menentukan akun, iz
 - [ ] Simpan tujuan, izin, tindakan, hasil aktual, waktu dan referensi bukti yang sudah disamarkan. Tandai belum diperlihatkan jika ada hambatan.
 - [ ] Siapkan rekaman berteks, narasi keyboard, kontras dua tema, tampilan sempit dan pembesaran teks bila diminta. Periksa urutan fokus dan pengumuman status sebelum menyatakan hasil.
 - [ ] Potong alamat lengkap, identitas pribadi, token, header, payload dan notifikasi lain. Bagikan akses peninjau hanya lewat kanal aman yang disetujui. Jangan unggah bukti sensitif ke repositori.
+
+## Pemeriksaan tambahan sebelum rekaman
+
+- [ ] Bandingkan layar persetujuan baru dengan [pemetaan izin](review-evidence.md). Hentikan bila muncul izin di luar cakupan. Periksa koneksi baru secara terpisah dari grant lama.
+- [ ] Rekam keadaan izin kurang, akses dicabut atau kedaluwarsa dengan akun uji resmi. Tunjukkan jalur Akun sosial untuk menyambung ulang lalu bukti akses efektif. Jangan menyimpulkan keberhasilan dari label koneksi.
+- [ ] Jika webhook atau publikasi melewati batas proses, hentikan demo dan cocokkan hasil eksternal. Karantina super admin merupakan tindakan internal. Jangan merekam data operasional atau mengulang hasil yang belum pasti.

@@ -1,3 +1,4 @@
+import { grantList, requestedScopes } from './platform-permissions.js';
 // Backend Pinterest API v5: OAuth 2.0, sync akun + board jadi destination
 // (satu destination per board, chat_id = board_id), posting Pin gambar lewat
 // antrean jadwal yang sama, daftar Pin, dan analytics akun/Pin.
@@ -13,9 +14,9 @@
 import { decryptToken, encryptTokenValue } from '../../../packages/shared/src/security.js';
 import { validateShopeeAffiliateUrl, addAffiliateDisclosure, assertNoFalseClaims } from './pinterest-affiliate.js';
 
-export const PINTEREST_SCOPES = 'boards:read,boards:write,pins:read,pins:write,user_accounts:read';
+export const PINTEREST_SCOPES = 'boards:read,pins:read,pins:write,user_accounts:read';
 
-export function pinterestScopes(env) { return env.PINTEREST_SCOPES || PINTEREST_SCOPES; }
+export function pinterestScopes(env) { return requestedScopes(env.PINTEREST_SCOPES,PINTEREST_SCOPES,','); }
 export function pinterestConfigured(env) {
   return Boolean(env.PINTEREST_CLIENT_ID && env.PINTEREST_CLIENT_SECRET);
 }
@@ -46,8 +47,7 @@ async function tokenRequest(env, body) {
   });
   const data = await res.json().catch(() => ({}));
   if (!data.access_token) {
-    throw err('Pinterest menolak permintaan token: ' + (data.message || data.error_description || data.error || ('HTTP ' + res.status)) +
-      '. Pastikan redirect URI terdaftar persis di app Pinterest Developer dan app sudah punya akses Trial/Standard.', 'needs_reauth', 401);
+    throw err('Periksa izin aplikasi dan hubungkan ulang Pinterest.', 'needs_reauth',401);
   }
   return data;
 }
@@ -65,8 +65,7 @@ async function pinterestFetch(env, token, path, init = {}) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const msg = data.message || data.error_description || data.error || ('Pinterest API HTTP ' + res.status);
-    throw err(msg, res.status === 401 || res.status === 403 ? 'needs_reauth' : 'failed', res.status);
+    throw err('Pinterest menolak permintaan. Periksa akses board dan izin akun.', res.status === 401 || res.status === 403 ? 'needs_reauth' : 'failed', res.status);
   }
   return data;
 }
@@ -156,11 +155,11 @@ export async function pinterestToken(env, connectionId, ownerUserId) {
   if (!row.refresh_token) throw err('Token Pinterest kedaluwarsa dan tidak ada refresh token, hubungkan ulang di /auth/pinterest/start', 'needs_reauth', 401);
   if (!pinterestConfigured(env)) throw err('PINTEREST_CLIENT_ID/PINTEREST_CLIENT_SECRET belum dikonfigurasi di Worker', 'needs_reauth', 401);
   const data = await tokenRequest(env, { grant_type: 'refresh_token', refresh_token: row.refresh_token });
-  await env.DB.prepare('UPDATE connections SET access_token = ?, refresh_token = ?, expires_at = ?, updated_at = ? WHERE id = ?')
+  await env.DB.prepare('UPDATE connections SET access_token = ?, refresh_token = ?, scope=coalesce(?,scope), expires_at = ?, updated_at = ? WHERE id = ?')
     .bind(
       await encryptTokenValue(env, data.access_token),
       data.refresh_token ? await encryptTokenValue(env, data.refresh_token) : await encryptTokenValue(env, row.refresh_token),
-      Date.now() + (data.expires_in || 2592000) * 1000,
+      grantList(data.scope).join(' ')||null, Date.now() + (data.expires_in || 2592000) * 1000,
       new Date().toISOString(), row.id,
     ).run().catch(() => {});
   return data.access_token;

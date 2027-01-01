@@ -50,13 +50,13 @@ README 2 Januari 2027 mencatat peninjauan publik Meta, TikTok dan Google belum s
 
 ## LinkedIn
 
-- [ ] Pisahkan profil anggota dari organisasi yang dikelola. Cocokkan `/auth/linkedin/start` dan `/auth/linkedin/callback` dengan consent. Default anggota meminta `openid profile email w_member_social`. Perlihatkan identitas dan publikasi anggota yang disetujui.
+- [ ] Pisahkan profil anggota dari organisasi yang dikelola. Cocokkan `/auth/linkedin/start` dan `/auth/linkedin/callback` dengan consent. Default anggota meminta `openid profile w_member_social`. Perlihatkan identitas dan publikasi anggota yang disetujui.
 - [ ] Untuk organisasi cek dahulu akses pengelola dan pilihan tujuan. Petakan `r_organization_admin` untuk pemilihan organisasi, `r_organization_social` untuk pembacaan dan `w_organization_social` untuk publikasi hanya jika diminta. Konfigurasi scope dapat berbeda. Jangan menyimpulkan akses organisasi dari sukses profil pribadi.
 
 ## Pinterest
 
 - [ ] Akun resmi dengan board yang bisa dipilih. Cocokkan `/auth/pinterest/start` dan `/auth/pinterest/callback`. Rekam profil (`user_accounts:read`), daftar board (`boards:read`), pembuatan Pin gambar (`pins:write`) dan bukti baca Pin (`pins:read`) bila tersedia.
-- [ ] Konfirmasi scope aktual. Default juga meminta `boards:write`. Memilih board tidak membuktikan perlunya akses tulis board. Bila tak ada alur nyata, tandai terblokir dan evaluasi pengurangan izin sebelum pengajuan.
+- [ ] Rekam scope aktual. `boards:write` telah dihapus dari permintaan baru termasuk override. Pemilihan board hanya memerlukan jalur baca dalam aplikasi. Periksa izin terdahulu secara terpisah.
 
 ## Jalur lain
 
@@ -65,6 +65,14 @@ README 2 Januari 2027 mencatat peninjauan publik Meta, TikTok dan Google belum s
 - [ ] **Discord** — periksa ketersediaan tujuan. Seperti X, tidak termasuk daftar pengiriman otomatis. Jangan meminta URL webhook atau menjanjikan publikasi otomatis. Tandai tidak tersedia bila jalur UI tidak ada.
 - [ ] **Shopee Affiliate** — hanya dengan akun mitra yang berizin. Pisahkan status kredensial, pembacaan penawaran, tautan dan draf konten. Jangan tampilkan secret, identitas pembeli, nominal atau klaim penghasilan. Bukti ini tidak membuktikan komisi referral BeresKonten.
 - [ ] **REST dan MCP** — jika diminta, gunakan akses baca terbatas pada akun demo. Tunjukkan satu operasi baca yang sah dan hasil setelah akses dicabut. Rahasiakan kunci, header dan isi percakapan. Pisahkan bukti dari otorisasi platform.
+
+## Keputusan audit izin
+
+- LinkedIn tidak lagi meminta email untuk mengisi username. Izin organisasi dibatasi pada alur organisasi yang diaktifkan operator atau scope organisasi yang disebut eksplisit di konfigurasi. Jangan janjikan akses baca post anggota berdasarkan izin tulis. Periksa persetujuan produk dan akses baca anggota secara terpisah.
+- Google tetap memakai email untuk akun BeresKonten. YouTube, Threads dan TikTok meminta rangkaian fitur yang dirinci di atas saat penyambungan. Rekam bukti tiap fitur. Jika tujuan review hanya penerbitan, tinjau pemisahan persetujuan statistik, komentar dan demo pada rilis berikutnya.
+- Facebook dan Instagram menggunakan konfigurasi Meta eksternal. Akses Halaman, akun profesional, penerbitan, insight dan pesan perlu bukti terpisah dari portal serta hasil API. Jangan menyimpulkan izin dari keberhasilan login. Untuk Telegram cek izin bot di tujuan. X dan Discord tetap manual. Shopee memerlukan akses mitra. REST dan MCP memakai hak kunci aplikasi.
+- Saat provider tidak mengirim grant, catatan baru tidak menyalin daftar permintaan ke kolom grant. Data historis bisa berisi daftar permintaan. Daftar itu tidak menjamin token masih sah. Refresh credential dan callback baru tidak mencabut izin lama secara otomatis.
+- Rekam penolakan, token kedaluwarsa dan penyambungan ulang akun yang sama. Jangan memperluas izin hanya agar demo berhasil. Periksa kembali setelah grant berkurang, pencabutan dan pergantian workspace. Pisahkan draf TikTok dari izin terbit.
 
 ## Rujukan untuk pemeriksa internal
 

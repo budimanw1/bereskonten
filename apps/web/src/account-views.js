@@ -130,7 +130,8 @@ export function accountsView(data = {}, notice = '', connect = {}) {
     if (!value || isNaN(d.getTime())) return '—';
     return d.getUTCDate() + ' ' + 'Jan Feb Mar Apr Mei Jun Jul Agu Sep Okt Nov Des'.split(' ')[d.getUTCMonth()] + ' ' + d.getUTCFullYear();
   };
-  const reconnect = accounts.filter(a=>a.platform==='threads' && a.status==='needs_reauth');
+  const reconnect = accounts.filter(a=>a.status==='needs_reauth' || a.publishing_access==='reconnect');
+  const reconnectOptions=platforms.filter(([key])=>reconnect.some(a=>a.platform===key));
   const rows = accounts.map(a => {
     const platformName = platforms.find(p => p[0] === a.platform)?.[1] || a.platform || 'Platform tidak tersedia';
     const label = a.name || a.username || platformName;
@@ -139,7 +140,7 @@ export function accountsView(data = {}, notice = '', connect = {}) {
     <span class="social-avatar">${a.picture_url ? `<img src="${esc(a.picture_url)}" alt="" loading="lazy">` : `<span aria-hidden="true">${initial}</span>`}<span class="social-platform" title="${esc(platformName)}">${socialMark(a.platform)}</span></span>
     <span class="social-main"><strong>${esc(label)}</strong>${a.username && a.username !== label ? `<small>${esc(a.username)}</small>` : ''}
       </span><span class="social-network">${esc(platformName)}</span><span class="social-date"><span class="date-prefix">Tersambung </span>${dateLabel(a.connected_since)}</span>
-    <span class="state${a.status === 'active' ? ' active' : ''}">${esc(a.status_label || a.status || 'Status belum tersedia')}</span>
+    <span class="state">${reconnect.includes(a)?'Periksa izin':a.publishing_access==='manual'?'Manual':a.publishing_access==='unknown'?'Izin belum pasti':esc(a.status_label || 'Tersambung')}</span>
     <form class="disconnect" method="post" action="/dashboard/accounts/disconnect" data-confirm="Putuskan koneksi ${esc(label)} dari BeresKonten?">
       <input type="hidden" name="id" value="${esc(a.id)}">
       <button type="submit" aria-label="Putuskan ${esc(label)}">Putuskan</button>
@@ -155,10 +156,11 @@ export function accountsView(data = {}, notice = '', connect = {}) {
   return `<div class="bk-ui social-content"><p class="plan bk-help" data-billing-plan="${esc(s.plan_label || '')}" data-billing-usage="${esc(s.active_accounts)}" data-billing-limit="${esc(s.account_limit)}">${ready ? `<span>${esc(s.active_accounts)}${s.account_limit != null ? ' dari ' + esc(s.account_limit) : ''} akun aktif${s.plan_label ? ' · Paket ' + esc(s.plan_label) : ''}.</span>` : ''}
     <a href="/dashboard/billing">Ganti paket</a></p>
     ${notice ? `<p class="feedback" role="${success ? 'status' : 'alert'}">${esc(notice)}</p>` : ''}
-    ${ready && reconnect.length ? `<section class="bk-card bk-stack" role="status" aria-labelledby="threads-reconnect">
-      <h2 id="threads-reconnect" class="bk-heading">Hubungkan ulang Threads</h2>
-      <p>Koneksi perlu diperbarui untuk ${reconnect.map(a=>esc(a.name || a.username || 'akun Threads')).join(', ')}. Hubungkan kembali akun yang sama sebelum menjadwalkan post.</p>
-      <div class="bk-row"><a class="bk-button bk-button--primary" href="/auth/threads/start">Hubungkan ulang Threads</a></div>
+    <p class="bk-help">Status koneksi tidak menjamin izin terbit. Periksa akses platform sebelum menjadwalkan.</p>
+    ${ready && reconnect.length ? `<section class="bk-card bk-stack" role="status" aria-labelledby="account-reconnect">
+      <h2 id="account-reconnect" class="bk-heading">Periksa izin akun sosial</h2>
+      <p>Hubungkan ulang akun yang sama jika akses ditolak atau kedaluwarsa. Untuk bot, periksa izin di platform.</p>
+      <div class="bk-row" style="flex-wrap:wrap">${reconnectOptions.map(([,name,,route])=>`<a class="bk-button" style="min-height:max(44px,2.75rem);height:auto;white-space:normal" href="/auth/${route}/start">Hubungkan ulang ${esc(name)}</a>`).join('')}</div>
     </section>` : ''}
     <p id="social-busy" role="status" hidden>Memuat…</p>
     <section class="bk-card social-panel"><h2 id="linked" class="bk-heading">Akun terhubung</h2>

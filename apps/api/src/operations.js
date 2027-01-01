@@ -1,12 +1,13 @@
+import { inspectQueue, overdueQueues, sourcesList } from './incident-recovery.js';
+import { taskNames as tasks, beginPulse, endPulse, pulses } from './heartbeat.js';
 import { mediaStorageStatus } from './media-storage.js';
 import { emailProviderStatus } from './email-provider.js';
 import { hasTokenEncryptionKey } from '../../../packages/shared/src/security.js';
-import { alertWindow, alertConfig, observabilityStatus, observeScheduled, logEvent } from './observability.js';
+import { maybeSendErrorAlert, notifyIncident, alertWindow, alertConfig, observabilityStatus, observeScheduled, logEvent } from './observability.js';
 import { day, retention } from './hook-policy.js';
 import { recordError } from '../../../packages/shared/src/backend-hardening.js';
 
 // Never forward rejected values, provider responses, task return values or user input.
-const tasks = ['deliveries','hooks','poll','invoices','tokens','idempotency','logs','alerts'];
 // A persistent cron fault runs every minute; record at most one D1 row per
 // task+code per 5 minutes so error_logs cannot flood (console log still
 // fires every run, and 12 rows/hour can still cross the default alert
@@ -24,12 +25,16 @@ async function recordCronOnce(env, entry) {
 export function monitorTask(name,work,env,{rethrow=false,sink=console}={}) {
   if (!tasks.includes(name)) throw new Error('Unknown task');
   return observeScheduled(name,async()=>{
+    const token=await beginPulse(env.DB,name).catch(()=>null);
     let result;
     try { result=await work(); }
-    catch { throw Object.assign(new Error('Tugas terjadwal gagal'),{code:'scheduled_failure'}); }
-    const partial = (name==='poll' && result?.errors?.length>0) ||
+    catch {
+      await endPulse(env.DB,token,'failure').catch(()=>{});
+      throw Object.assign(new Error('Tugas terjadwal gagal'),{code:'scheduled_failure'}); }
+    const partial = result?.partial===true || (name==='poll' && result?.errors?.length>0) ||
       (name==='hooks' && result?.rejected>0) ||
       (name==='alerts' && ['evaluation_failed','state_failed','webhook_rejected','webhook_failed'].includes(result?.skipped));
+    await endPulse(env.DB,token,partial?'partial':'success').catch(()=>{});
     if (partial) {
       const route='cron:'+name;
       logEvent(env,{route,level:'warn',event:'scheduled_partial'},{sink});
@@ -82,6 +87,7 @@ export async function operationsSnapshot(env,now=Date.now()) {
       count(*) FILTER (WHERE state='unknown') AS uncertain
       FROM hook_jobs WHERE occurred_at>=? AND state IN ('queued','sending','failed','blocked','unknown')`,now,now,iso(now-retention)),
     read(db,`SELECT count(*) FILTER (WHERE status='processing') AS processing,
+      count(*) FILTER (WHERE status='unknown') AS uncertain,
       count(*) FILTER (WHERE status='failed' AND created_at>=?) AS failed,
       count(*) FILTER (WHERE status='sent' AND created_at>=?) AS sent,
       max(created_at) AS latest_at FROM automation_runs`,since,since),
@@ -96,8 +102,32 @@ export async function operationsSnapshot(env,now=Date.now()) {
     encryption:!!hasTokenEncryptionKey(env),
     meta:!!env.META_WEBHOOK_VERIFY_TOKEN
   };
-  return {generated_at:at,configured,database:database?.ok===1,deliveries,hooks,automation,cron,
+  const queues=await Promise.all(sourcesList.map(kind=>inspectQueue(db,kind,now).catch(()=>({kind,total:null,items:[]}))));
+  return {queues,overdue:await overdueQueues(db,now),generated_at:at,heartbeats:await pulses(db,now),configured,database:database?.ok===1,deliveries,hooks,automation,cron,
     alerts:{...policy,recording:observabilityStatus(env).d1_error_recording,
       count:errors?.count??null,latest_at:errors?.latest_at??null,last_slot_at:slot?.last_alert_at??null,
       triggered:errors?.alert??null}};
+}
+
+export async function evaluateOperations(env) {
+  const now=Date.now();
+  const results=[await maybeSendErrorAlert(env,{now})];
+  const policy=alertConfig(env);
+  const beats=await pulses(env.DB,now);
+  const checks=sourcesList.map(async kind=>{
+    const queue=await inspectQueue(env.DB,kind,now);
+    return {kind,count:queue.total};
+  });
+  if (beats) {
+    const failed=beats.filter(b=>b.lastFailed || ['stuck','overdue','failure','partial'].includes(b.state));
+    if (failed.length || beats.every(b=>b.success!=null && b.state!=='never')) {
+      checks.push(Promise.resolve({kind:'cron',count:failed.length}));
+    }
+  }
+  const reports=await Promise.allSettled(checks);
+  const available=reports.filter(r=>r.status==='fulfilled').map(r=>r.value);
+  results.push(...await Promise.all(available.map(({kind,count})=>notifyIncident(env,kind,
+    {alert:count>0,count,threshold:1,cooldown_minutes:policy.cooldown_minutes,
+      webhook_configured:policy.webhook_configured},{now}))));
+  return {partial:results.some(r=>['evaluation_failed','state_failed','webhook_rejected','webhook_failed'].includes(r.skipped))};
 }

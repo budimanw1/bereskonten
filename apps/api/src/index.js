@@ -1,4 +1,7 @@
-import { monitorTask } from './operations.js';
+import { guardPublishing, grantList, reconnectMessage, expiryMs } from './platform-permissions.js';
+import { quarantine, validHold, deliveryLimit } from './incident-recovery.js';
+import { dueTasks } from './heartbeat.js';
+import { monitorTask, evaluateOperations } from './operations.js';
 import { merchantConfig, merchantQr } from './merchant-qr.js';
 import { referralPage } from './referral-ledger.js';
 import { dispatchHooks } from './hook-dispatch.js';
@@ -39,7 +42,7 @@ import { hasTokenEncryptionKey } from '../../../packages/shared/src/security.js'
 import { enforceRateLimit, encryptTokenValue, decryptToken, isEncryptedToken, verifyCsrf } from '../../../packages/shared/src/security.js';
 import { handleAccountSecurity } from './account-security.js';
 import { handleQrisListenerWebhook, handleQrisBillingRequest, isQrisBillingPath, qrisListenerConfigured } from './qris-payments.js';
-import { withObservability, observabilityReadiness, errorSummary, pruneErrorLogs, maybeSendErrorAlert, normalizeRoute } from './observability.js';
+import { withObservability, observabilityReadiness, errorSummary, pruneErrorLogs, normalizeRoute } from './observability.js';
 import { handleBillingVoucherRequest, isBillingVoucherPath, createVoucher, listVouchers, deactivateVoucher, expireBillingInvoices } from './billing-vouchers.js';
 import { handleAdmin, handleAdminRequest, requireSuperAdmin, ensureAdminSchema, isUserDisabled, postOwnerDisabled, isSuperAdmin } from './admin.js';
 import { getProfile, updateProfile, listPostingTimes, replacePostingTimes, addPostingTime, deletePostingTime, updateWorkspaceTimezone, nextQueueSlot, changePassword } from './profile-prefs.js';
@@ -58,7 +61,7 @@ import { permissionForRoute, RESOURCE_TABLES } from './route-permissions.js';
 import { canWorkspaceRole } from '../../../packages/shared/src/backend-hardening.js';
 import { CONNECT_PLATFORMS, createConnectLink, listConnectLinks, revokeConnectLink, resolveConnectToken, startConnectAttempt, connectContext, claimConnectAttempt, completeConnectAttempt, failConnectAttempt, connectPage, CONNECT_COOKIE_CLEAR, ensureConnectLinkSchema } from './connect-links.js';
 const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'facebook', 'x', 'pinterest', 'linkedin', 'discord'];
-const MAX_RETRIES = 3;
+const MAX_RETRIES = deliveryLimit;
 const RETRY_DELAYS_MS = [30_000, 120_000, 600_000];
 const ENDPOINTS = [
   'GET /v1/referrals/events', 'GET /v1/webhooks', 'POST /v1/webhooks', 'DELETE /v1/webhooks/{id}',
@@ -219,14 +222,15 @@ async function telegramCall(env, method, payload) {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
     });
   } catch (e) {
-    const err = new Error(`Telegram tidak terjangkau: ${e.message}`);
+    const err = new Error('Telegram tidak terjangkau');
     err.code = 'unknown';
     throw err;
   }
   const body = await res.json().catch(() => ({}));
   if (!res.ok || body.ok === false) {
-    const err = new Error(body.description || `Telegram HTTP ${res.status}`);
+    const err = new Error('Telegram menolak pengiriman. Periksa akses bot.');
     err.code = res.status === 401 || res.status === 403 ? 'needs_reauth' : 'failed';
+    err.status=res.status;
     err.retryAfter = body.parameters?.retry_after || null;
     throw err;
   }
@@ -235,8 +239,11 @@ async function telegramCall(env, method, payload) {
 
 function platformError(message, status, headers, errorCode) {
   const err = new Error(message);
+  err.status=status>=400 && status<600?status:502;
   const backoff = quotaBackoff({ status, headers, errorCode });
-  err.code = backoff.retryable ? 'rate_limited' : (status === 401 || status === 403 ? 'needs_reauth' : 'failed');
+  err.code = status===401 || status===403 || [10,190,200].includes(Number(errorCode))
+    ? 'needs_reauth' : backoff.retryable ? 'rate_limited' : 'failed';
+  if (err.code==='needs_reauth') err.message='Izin tidak tersedia. Periksa akses platform dan hubungkan ulang akun sosial.';
   err.retryAfter = backoff.retryable ? Math.ceil(backoff.delay_ms / 1000) : null;
   err.quotaUsagePercent = backoff.usage_percent;
   return err;
@@ -250,7 +257,7 @@ async function graphCall(url, token, payload) {
       body: JSON.stringify(payload),
     });
   } catch (e) {
-    const err = new Error(`Platform tidak terjangkau: ${e.message}`);
+    const err = new Error('Platform tidak terjangkau');
     err.code = 'unknown';
     throw err;
   }
@@ -261,7 +268,7 @@ async function graphCall(url, token, payload) {
 async function graphGet(url, token) {
   let res;
   try { res = await fetch(url, { headers: { authorization: `Bearer ${token}` } }); }
-  catch (e) { const err = new Error(`Platform tidak terjangkau: ${e.message}`); err.code = 'unknown'; throw err; }
+  catch (e) { const err = new Error('Platform tidak terjangkau'); err.code = 'unknown'; throw err; }
   const body = await res.json().catch(() => ({}));
   if (!res.ok || body.error) throw platformError(`${body.error?.code || ''} ${body.error?.message || `HTTP ${res.status}`}`.trim(), res.status, res.headers, body.error?.code);
   return body;
@@ -324,6 +331,8 @@ async function ownedConnection(env, platform, { connectionId = null, ownerUserId
 }
 async function connectionToken(env, platform, opts = {}) {
   const row = await ownedConnection(env, platform, opts);
+  const expiry=expiryMs(row?.expires_at);
+  if (expiry!==null && expiry<=Date.now()) throw needsReauth(reconnectMessage);
   return row?.access_token ? decryptToken(env, row.access_token) : null;
 }
 async function metaConnectionToken(env, connectionId, ownerUserId = null, destination = null) {
@@ -437,9 +446,11 @@ async function youtubeToken(env, connectionId, ownerUserId) {
   if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) throw Object.assign(new Error('GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET belum dikonfigurasi di Worker'), { code: 'needs_reauth' });
   const res = await fetch('https://oauth2.googleapis.com/token', { redirect:'error', method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, refresh_token: row.refresh_token, grant_type: 'refresh_token' }) });
   const data = await res.json().catch(() => ({}));
-  if (!data.access_token) throw Object.assign(new Error('Refresh token YouTube ditolak Google: ' + (data.error_description || data.error || res.status)), { code: 'needs_reauth' });
-  await env.DB.prepare('UPDATE connections SET access_token = ?, expires_at = ?, updated_at = ? WHERE id = ?').bind(data.access_token, Date.now() + (data.expires_in || 3600) * 1000, now(), row.id).run().catch(() => {});
-  if (data.refresh_token) await env.DB.prepare('UPDATE connections SET refresh_token = ? WHERE id = ?').bind(data.refresh_token, row.id).run().catch(() => {});
+  if (!data.access_token) throw Object.assign(new Error(reconnectMessage), { code: 'needs_reauth' });
+  await env.DB.prepare(`UPDATE connections SET access_token=?,refresh_token=coalesce(?,refresh_token),
+    scope=coalesce(?,scope),expires_at=?,updated_at=? WHERE id=?`)
+    .bind(await encryptTokenValue(env,data.access_token),data.refresh_token?await encryptTokenValue(env,data.refresh_token):null,
+      grantList(data.scope).join(' ')||null,Date.now()+(data.expires_in||3600)*1000,now(),row.id).run();
   return data.access_token;
 }
 async function ytGet(path, token) {
@@ -655,7 +666,8 @@ async function sendToPlatform(env, destination, post, text) {
       media_type: 'PHOTO',
     });
     if (result.error?.code && result.error.code !== 'ok') throw platformError(result.error.message || 'TikTok menolak posting', 400);
-    return { provider_message_id: String(result.data?.publish_id || '') };
+    if (!result.data?.publish_id) throw Object.assign(new Error('Status TikTok belum pasti.'),{code:'unknown'});
+    return { provider_message_id: String(result.data.publish_id) };
   }
   if (destination.platform === 'youtube') return youtubeUpload(env, post, text, destination);
   if (destination.platform === 'linkedin') return linkedinPost(env, destination, post, text);
@@ -687,10 +699,10 @@ export async function attemptDelivery(env, delivery) {
   const destination = await env.DB.prepare('SELECT * FROM destinations WHERE id = ?').bind(delivery.destination_id).first();
   // Akun nonaktif: post terjadwal ditahan (status delivery tidak diubah),
   // bukan diterbitkan dan bukan digagalkan. Aktif lagi = cron meneruskan.
-  if (post && await postOwnerDisabled(env, post).catch(() => false)) return false;
+  if (post && await postOwnerDisabled(env, post).catch(() => true)) return false;
   // Klaim atomik: hanya satu proses (cron/publish-now/retry bersamaan)
-  // yang menang. Lease 30 menit; delivery 'sending' yang lease-nya lewat
-  // (proses mati) boleh diklaim ulang. Semua transisi akhir wajib token
+  // yang menang. Lease kedaluwarsa memerlukan rekonsiliasi, bukan klaim ulang.
+  // Semua transisi akhir wajib token
   // klaim yang sama, jadi worker basi tidak menimpa status yang lebih baru.
   const claimToken = crypto.randomUUID();
   const ts = now();
@@ -698,10 +710,10 @@ export async function attemptDelivery(env, delivery) {
     `UPDATE deliveries SET status = 'sending', claim_token = ?,
        claim_expires_at = ?, updated_at = ?
       WHERE id = ? AND ((status = 'scheduled' AND scheduled_at <= ?)
-        OR (status = 'retry_wait' AND next_attempt_at <= ?)
-        OR (status = 'sending' AND claim_expires_at IS NOT NULL AND claim_expires_at <= ?))`
+        OR (status = 'retry_wait' AND error='HTTP 429' AND next_attempt_at <= ?)
+       ) AND COALESCE(attempts,0)<? AND COALESCE(attempts,0)=?`
   ).bind(claimToken, new Date(Date.now() + 30 * 60 * 1000).toISOString(), ts,
-    delivery.id, ts, ts, ts).run();
+    delivery.id, ts, ts, MAX_RETRIES, delivery.attempts || 0).run();
   if ((claim?.meta?.changes ?? 0) !== 1) return false;
   const update = (fields) => {
     const keys = Object.keys(fields);
@@ -727,22 +739,31 @@ export async function attemptDelivery(env, delivery) {
     return true;
   }
   const attempts = (delivery.attempts || 0) + 1;
-  await env.DB.prepare(
-    `UPDATE deliveries SET attempts = attempts + 1, updated_at = ?
-      WHERE id = ? AND status = 'sending' AND claim_token = ?`
-  ).bind(now(), delivery.id, claimToken).run();
+  const reserved = await env.DB.prepare(
+    `UPDATE deliveries SET attempts = coalesce(attempts,0) + 1, updated_at = ?
+      WHERE id = ? AND status = 'sending' AND claim_token = ? AND claim_expires_at>? AND coalesce(attempts,0)=?`
+  ).bind(now(), delivery.id, claimToken, now(),attempts-1).run();
+  if (reserved.meta?.changes!==1) return false;
+  let confirmed=false;
   try {
     const variants = JSON.parse(post.caption_variants || '{}');
     const text = variants[destination.id] || post.text;
+    await guardPublishing(env.DB,destination);
+    const active=await env.DB.prepare("SELECT 1 FROM deliveries WHERE id=? AND status='sending' AND claim_token=? AND claim_expires_at>?").bind(delivery.id,claimToken,now()).first();
+    if (!active) return false;
     const result = await sendToPlatform(env, destination, post, text);
+    if (!result?.provider_message_id || ['undefined','null'].includes(result.provider_message_id)) throw new Error('Konfirmasi belum tersedia');
+    confirmed=true;
     await update({ status: 'published', error: null, provider_message_id: result.provider_message_id, published_at: now() });
   } catch (err) {
-    if (err.code === 'unknown') await update({ status: 'unknown', error: err.message });
-    else if (err.code === 'needs_reauth') await update({ status: 'needs_reauth', error: err.message });
-    else if (attempts < MAX_RETRIES) {
+    if (confirmed) throw new Error('Konfirmasi tayang belum tercatat. Periksa platform.');
+    if (err.code === 'needs_reauth') await update({ status:'needs_reauth',error:'Periksa izin dan hubungkan ulang akun sosial.' });
+    else if (err.status===429 && attempts < MAX_RETRIES) {
       const delay = err.retryAfter ? err.retryAfter * 1000 : RETRY_DELAYS_MS[attempts - 1] || 600_000;
-      await update({ status: 'retry_wait', error: err.message, next_attempt_at: new Date(Date.now() + delay).toISOString() });
-    } else await update({ status: 'failed', error: err.message });
+      await update({ status: 'retry_wait', error: 'HTTP 429', next_attempt_at: new Date(Date.now() + delay).toISOString() });
+    } else if (err.status>=400 && err.status<500 && err.status!==408) {
+      await update({status:'failed',error:'Permintaan ditolak. Periksa konten dan izin platform.'});
+    } else await update({status:'unknown',error:'Hasil belum pasti. Periksa platform sebelum tindakan lain.'});
   }
   await refreshPostStatus(env, post.id);
   return true;
@@ -796,19 +817,20 @@ export async function runDueDeliveries(env) {
   await ensureAdminSchema(env).catch(() => {});
   await ensurePostSchema(env).catch(() => {});
   // Delivery milik akun nonaktif dilewati cron (ditahan), termasuk post
-  // lama tanpa user_id yang pemilik workspace-nya nonaktif. 'sending'
-  // dengan lease kedaluwarsa ikut diambil untuk pemulihan proses mati.
+  // lama tanpa user_id yang pemilik workspace-nya nonaktif.
+  // Retry lama tanpa bukti penolakan eksplisit harus diperiksa manual.
+  await env.DB.prepare("UPDATE deliveries SET status='unknown',error='Periksa hasil di platform',updated_at=? WHERE status='retry_wait' AND coalesce(error,'')!='HTTP 429' AND next_attempt_at<=?").bind(ts,ts).run();
   const { results } = await env.DB.prepare(
     `SELECT d.* FROM deliveries d
      JOIN posts p ON p.id = d.post_id
      LEFT JOIN users u ON u.id = COALESCE(NULLIF(p.user_id, ''),
        (SELECT w.user_id FROM workspaces w WHERE w.id = p.workspace_id))
      WHERE ((d.status = 'scheduled' AND d.scheduled_at <= ?)
-        OR (d.status = 'retry_wait' AND d.next_attempt_at <= ?)
-        OR (d.status = 'sending' AND d.claim_expires_at IS NOT NULL AND d.claim_expires_at <= ?))
+        OR (d.status = 'retry_wait' AND d.error='HTTP 429' AND d.next_attempt_at <= ?)
+       ) AND COALESCE(d.attempts,0)<?
        AND COALESCE(u.status, 'active') != 'disabled'
      LIMIT 50`,
-  ).bind(ts, ts, ts).all();
+  ).bind(ts, ts, MAX_RETRIES).all();
   let attempted = 0;
   for (const delivery of results) if (await attemptDelivery(env, delivery)) attempted++;
   return attempted;
@@ -985,7 +1007,7 @@ async function saveCallbackConnection(env, ctx, user, id, platform, access, refr
     (id,platform,access_token,refresh_token,${identifier},scope,expires_at,created_at,updated_at,user_id,workspace_id,connect_link_id)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
     .bind(id,platform,await encryptTokenValue(env,access),refresh ? await encryptTokenValue(env,refresh) : null,
-      external,scope,expiry,stamp,stamp,owner,ctx?.workspaceId || null,ctx?.linkId || null).run();
+      external,grantList(scope).join(' ') || null,expiry,stamp,stamp,owner,ctx?.workspaceId || null,ctx?.linkId || null).run();
 }
 
 async function rollbackCallbackConnection(env, id) {
@@ -1319,7 +1341,7 @@ async function handleRequestInner(request, env) {
       if (path === '/demo' || path === '/demo/publish' || path === '/demo/status' || path === '/dashboard' || path === '/dashboard/schedule') {
         const cookie = request.headers.get('cookie') || '';
         const sess = (cookie.match(/bk_tiktok_conn=([0-9a-f-]{36})/) || cookie.match(/bk_session=([0-9a-f-]{36})/) || [])[1];
-        const conn = sess ? await env.DB.prepare("SELECT id, user_id FROM connections WHERE id = ? AND platform = 'tiktok'").bind(sess).first().catch(() => null) : null;
+        const conn = sess ? await env.DB.prepare("SELECT id, user_id, scope, expires_at FROM connections WHERE id = ? AND platform = 'tiktok'").bind(sess).first().catch(() => null) : null;
         const googleUser = request.__bkUser || await currentUser(env, request);
         // /dashboard* sudah lolos gerbang sesi utama di atas. Koneksi TikTok
         // hanya syarat untuk /demo, bukan pengganti login dashboard.
@@ -1327,6 +1349,8 @@ async function handleRequestInner(request, env) {
           return page('Sambungkan TikTok dulu', '<p><a href="/auth/tiktok/start">Hubungkan akun TikTok</a> untuk membuat konten.</p>');
         }
 
+        if (path.startsWith('/demo') && (expiryMs(conn.expires_at)??Infinity)<=Date.now())
+          return page('Akses TikTok kedaluwarsa','<p role="alert">Hubungkan ulang akun untuk melanjutkan.</p><a href="/auth/tiktok/start">Hubungkan ulang TikTok</a>');
         if (path === '/dashboard/schedule' && method === 'POST') {
           const form = await request.formData();
           const caption = String(form.get('caption') || '').slice(0, 2200);
@@ -1409,10 +1433,14 @@ async function handleRequestInner(request, env) {
           const caption = String(form.get('caption') || '').slice(0, 2200);
           const mediaUrl = String(form.get('media_url') || ''); const mode = form.get('mode') === 'MEDIA_UPLOAD' ? 'MEDIA_UPLOAD' : 'DIRECT_POST';
           try {
+            const granted=grantList(conn.scope);
+            if (granted.length && !granted.includes(mode==='MEDIA_UPLOAD'?'video.upload':'video.publish'))
+              throw needsReauth(reconnectMessage);
             // Demo terikat koneksi cookie demo ini saja, bukan fallback global.
             const result = await sendToPlatform(env, { platform: 'tiktok', chat_id: null, connection_id: conn.id, user_id: conn.user_id || null }, { media_url: mediaUrl, caption_variants: '{}', post_mode: mode }, caption);
             return page('Hasil terbit', '<p>Terkirim ke TikTok. Periksa pemrosesan sebelum mengirim ulang.</p>' + demoStatus(null, result.provider_message_id));
           } catch (err) {
+            if (err.code==='needs_reauth') return page('Periksa izin TikTok','<p role="alert">Periksa izin draf atau publikasi untuk akun ini.</p><a href="/auth/tiktok/start">Hubungkan ulang TikTok</a>');
             return page('Hasil terbit', '<p role="alert">Pengiriman belum dapat dikonfirmasi. Periksa TikTok sebelum mencoba lagi.</p><a href="/demo">Kembali ke demo</a>');
           }
         }
@@ -1836,7 +1864,6 @@ async function handleRequestInner(request, env) {
       const metaState = connectState || crypto.randomUUID();
       const appId = env.META_APP_ID || '1602644126258566';
       const redirect = trustedOrigin(request, url) + '/auth/meta/callback';
-      const scope = 'public_profile';
       return new Response(null, { status: 302, headers: { location: 'https://www.facebook.com/v21.0/dialog/oauth?client_id=' + appId + '&redirect_uri=' + encodeURIComponent(redirect) + '&config_id=1535979755109242&response_type=code&state=' + encodeURIComponent(metaState), 'set-cookie': oauthStateCookie('bk_meta_state', metaState) } });
     }
     if (path === '/auth/meta/callback') {
@@ -1858,12 +1885,12 @@ async function handleRequestInner(request, env) {
         })
       });
       const data = await res.json().catch(()=>({}));
-      if (!res.ok || !data.access_token) { await failConnectAttempt(env, connectCtx); return new Response(metaCallbackPage({ ok: false, error: data }), { headers: { 'content-type': 'text/html; charset=utf-8' } }); }
+      if (!res.ok || !data.access_token) { await failConnectAttempt(env, connectCtx); return new Response(metaCallbackPage({ ok: false, error: reconnectMessage }), { headers: { 'content-type': 'text/html; charset=utf-8' } }); }
       await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT, open_id TEXT, access_token TEXT, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT)').run();
       try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN open_id TEXT').run(); } catch(e) {} try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN scope TEXT').run(); } catch(e) {} try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch(e) {}
       const metaConnId = crypto.randomUUID();
       await saveCallbackConnection(env, connectCtx, metaUser, metaConnId, 'meta',
-        data.access_token, null, '', '', Date.now() + 5184000000);
+        data.access_token, null, '', data.scope, Date.now() + 5184000000);
       let synced = [];
       try { synced = await syncMetaDestinations(env, { accessToken: data.access_token, connectionId: metaConnId, ownerUserId: connectCtx?.ownerUserId || metaUser?.id || null, workspaceId: connectCtx?.workspaceId || null }); } catch (e) {}
       if (!synced?.length) return incompleteSync(env, connectCtx, metaConnId);
@@ -1896,7 +1923,7 @@ async function handleRequestInner(request, env) {
       }
       const threadsFail = async (error) => { await failConnectAttempt(env, connectCtx); return new Response(metaCallbackPage({ ok: false, platform: 'Threads', error }), { headers: { 'content-type': 'text/html; charset=utf-8' } }); };
       const oauthError = url.searchParams.get('error_message') || url.searchParams.get('error_description') || url.searchParams.get('error');
-      if (oauthError) return await threadsFail({ error_message: oauthError, error_type: url.searchParams.get('error_type') || '' });
+      if (oauthError) return await threadsFail(reconnectMessage);
       const code = url.searchParams.get('code');
       if (!code) return await threadsFail('Kode Threads tidak ada. Coba hubungkan lagi.');
       if (!env.THREADS_APP_SECRET) return await threadsFail('Secret aplikasi Threads belum terpasang di server BeresKonten.');
@@ -1904,7 +1931,7 @@ async function handleRequestInner(request, env) {
       const form = new URLSearchParams({ client_id: env.THREADS_APP_ID || '1014777031485905', client_secret: env.THREADS_APP_SECRET, grant_type: 'authorization_code', redirect_uri: redirect, code });
       const res = await fetch('https://graph.threads.net/oauth/access_token', { redirect:'error', method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: form });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.access_token) return await threadsFail({ error_message: data.error_message || data.error?.message || 'Threads menolak penukaran kode login.', error_type: data.error_type || data.error?.type || '' });
+      if (!res.ok || !data.access_token) return await threadsFail(reconnectMessage);
       let token = data.access_token, expires = Date.now() + 3600000;
       try {
         const long = await (await fetch('https://graph.threads.net/access_token?grant_type=th_exchange_token&client_secret=' + encodeURIComponent(env.THREADS_APP_SECRET || '') + '&access_token=' + encodeURIComponent(token), {redirect:'error', cache:'no-store'})).json();
@@ -1915,7 +1942,7 @@ async function handleRequestInner(request, env) {
       try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch(e) {}
       const threadsConnId = crypto.randomUUID();
       await saveCallbackConnection(env, connectCtx, threadsUser, threadsConnId, 'threads',
-        token, null, String(data.user_id || ''), 'threads_basic,threads_content_publish', expires);
+        token, null, String(data.user_id || ''), data.scope || data.permissions, expires);
       let synced = [];
       try { synced = await syncThreadsDestination(env, { accessToken: token, connectionId: threadsConnId, ownerUserId: connectCtx?.ownerUserId || threadsUser?.id || null, workspaceId: connectCtx?.workspaceId || null }); } catch (e) {}
       if (!synced?.length) return incompleteSync(env, connectCtx, threadsConnId);
@@ -1942,7 +1969,7 @@ async function handleRequestInner(request, env) {
       if (connectCtx?.invalid) return connectInvalidPage();
       const ytFail = async (msg) => { await failConnectAttempt(env, connectCtx); return new Response(metaCallbackPage({ ok: false, platform: 'YouTube', error: { error_message: msg } }), { headers: { 'content-type': 'text/html; charset=utf-8' } }); };
       const cookieState = (request.headers.get('cookie') || '').match(/bk_yt_state=([^;]+)/)?.[1];
-      if (!url.searchParams.get('code')) return await ytFail('Google tidak memberi kode otorisasi: ' + (url.searchParams.get('error') || 'dibatalkan'));
+      if (!url.searchParams.get('code')) return await ytFail('Otorisasi dibatalkan atau belum diberikan. Coba hubungkan ulang.');
       if (!cookieState || cookieState !== url.searchParams.get('state')) return await ytFail('State OAuth tidak cocok, coba hubungkan ulang dari dashboard.');
       const ytUser = connectCtx ? null : await currentUser(env, request).catch(() => null);
       if (!connectCtx && !ytUser) return await ytFail('Sesi utama berakhir sebelum akun tersambung. Masuk lagi lalu ulangi dari dashboard.');
@@ -1950,15 +1977,15 @@ async function handleRequestInner(request, env) {
       const redirect = trustedOrigin(request, url) + '/auth/youtube/callback';
       const res = await fetch('https://oauth2.googleapis.com/token', { redirect:'error', method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ code: url.searchParams.get('code'), client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: redirect, grant_type: 'authorization_code' }) });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.access_token) return await ytFail('Penukaran kode ditolak Google: ' + (data.error_description || data.error || res.status) + '. Pastikan redirect URI ' + redirect + ' terdaftar dan YouTube Data API v3 aktif.');
-      if (!data.refresh_token) return await ytFail('Google tidak memberi refresh token, jadi koneksi akan mati dalam 1 jam. Cabut akses BeresKonten di myaccount.google.com/permissions lalu hubungkan ulang.');
+      if (!res.ok || !data.access_token) return await ytFail(reconnectMessage);
+      if (!data.refresh_token) return await ytFail('Akses berkelanjutan belum diberikan. Periksa persetujuan Google dan hubungkan ulang.');
       try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch (e) {}
       const connId = crypto.randomUUID();
       await saveCallbackConnection(env, connectCtx, ytUser, connId, 'youtube',
-        data.access_token, data.refresh_token, '', data.scope || YT_SCOPES, Date.now() + (data.expires_in || 3600) * 1000);
+        data.access_token, data.refresh_token, '', data.scope, Date.now() + (data.expires_in || 3600) * 1000);
       let synced = []; let syncError = null;
       try { synced = await syncYoutubeDestination(env, { accessToken: data.access_token, connectionId: connId, ownerUserId: connectCtx?.ownerUserId || ytUser?.id || null, workspaceId: connectCtx?.workspaceId || null }); } catch (e) { syncError = e.message; }
-      if (syncError) { await env.DB.prepare('DELETE FROM connections WHERE id = ?').bind(connId).run().catch(() => {}); return await ytFail('Sinkron channel gagal, koneksi tidak disimpan: ' + syncError); }
+      if (syncError) { await env.DB.prepare('DELETE FROM connections WHERE id = ?').bind(connId).run().catch(() => {}); return await ytFail('Sinkronisasi channel gagal. Pastikan akun memiliki channel dan izin baca.'); }
       // Hubungkan ulang channel yang sama: buang koneksi lama milik user ini
       // yang tidak lagi dipakai destination mana pun.
       await env.DB.prepare(`DELETE FROM connections WHERE platform = 'youtube' AND id != ? AND open_id != ''
@@ -1991,7 +2018,7 @@ async function handleRequestInner(request, env) {
       if (connectCtx?.invalid) return connectInvalidPage();
       const liFail = async (msg) => { await failConnectAttempt(env, connectCtx); return new Response(metaCallbackPage({ ok: false, platform: 'LinkedIn', error: { error_message: msg } }), { headers: { 'content-type': 'text/html; charset=utf-8' } }); };
       const cookieState = (request.headers.get('cookie') || '').match(/bk_li_state=([^;]+)/)?.[1];
-      if (!url.searchParams.get('code')) return await liFail('LinkedIn tidak memberi kode otorisasi: ' + (url.searchParams.get('error_description') || url.searchParams.get('error') || 'dibatalkan'));
+      if (!url.searchParams.get('code')) return await liFail('Otorisasi dibatalkan atau belum diberikan. Coba hubungkan ulang.');
       if (!cookieState || cookieState !== url.searchParams.get('state')) return await liFail('State OAuth tidak cocok, coba hubungkan ulang dari dashboard.');
       const liUser = connectCtx ? null : await currentUser(env, request).catch(() => null);
       if (!connectCtx && !liUser) return await liFail('Sesi utama berakhir sebelum akun tersambung. Masuk lagi lalu ulangi dari dashboard.');
@@ -1999,13 +2026,13 @@ async function handleRequestInner(request, env) {
       const redirect = trustedOrigin(request, url) + '/auth/linkedin/callback';
       let data;
       try { data = await linkedinExchangeCode(env, url.searchParams.get('code'), redirect); }
-      catch (e) { return await liFail(e.message); }
+      catch (e) { return await liFail(reconnectMessage); }
       await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT, open_id TEXT, access_token TEXT, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT)').run();
       try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN updated_at TEXT').run(); } catch(e) {}
       try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch(e) {}
       const connId = crypto.randomUUID();
       await saveCallbackConnection(env, connectCtx, liUser, connId, 'linkedin',
-        data.access_token, data.refresh_token, '', data.scope || linkedinScopes(env), Date.now() + (data.expires_in || 5184000) * 1000);
+        data.access_token, data.refresh_token, '', data.scope, Date.now() + (data.expires_in || 5184000) * 1000);
       let synced = []; let syncError = null;
       try {
         const out = await syncLinkedinDestinations(env, upsertDestination, { accessToken: data.access_token, connectionId: connId, scope: data.scope || linkedinScopes(env), ownerUserId: connectCtx?.ownerUserId || liUser?.id || null, workspaceId: connectCtx?.workspaceId || null });
@@ -2040,7 +2067,7 @@ async function handleRequestInner(request, env) {
       if (connectCtx?.invalid) return connectInvalidPage();
       const pinFail = async (msg) => { await failConnectAttempt(env, connectCtx); return new Response(metaCallbackPage({ ok: false, platform: 'Pinterest', error: { error_message: msg } }), { headers: { 'content-type': 'text/html; charset=utf-8' } }); };
       const cookieState = (request.headers.get('cookie') || '').match(/bk_pin_state=([^;]+)/)?.[1];
-      if (!url.searchParams.get('code')) return await pinFail('Pinterest tidak memberi kode otorisasi: ' + (url.searchParams.get('error_description') || url.searchParams.get('error') || 'dibatalkan'));
+      if (!url.searchParams.get('code')) return await pinFail('Otorisasi dibatalkan atau belum diberikan. Coba hubungkan ulang.');
       if (!cookieState || cookieState !== url.searchParams.get('state')) return await pinFail('State OAuth tidak cocok, coba hubungkan ulang dari dashboard.');
       const pinUser = connectCtx ? null : await currentUser(env, request).catch(() => null);
       if (!connectCtx && !pinUser) return await pinFail('Sesi utama berakhir sebelum akun tersambung. Masuk lagi lalu ulangi dari dashboard.');
@@ -2048,13 +2075,13 @@ async function handleRequestInner(request, env) {
       const redirect = trustedOrigin(request, url) + '/auth/pinterest/callback';
       let data;
       try { data = await pinterestExchangeCode(env, url.searchParams.get('code'), redirect); }
-      catch (e) { return await pinFail(e.message); }
+      catch (e) { return await pinFail(reconnectMessage); }
       await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT, open_id TEXT, access_token TEXT, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT)').run();
       try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN updated_at TEXT').run(); } catch(e) {}
       try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch(e) {}
       const connId = crypto.randomUUID();
       await saveCallbackConnection(env, connectCtx, pinUser, connId, 'pinterest',
-        data.access_token, data.refresh_token, '', data.scope || pinterestScopes(env), Date.now() + (data.expires_in || 2592000) * 1000);
+        data.access_token, data.refresh_token, '', data.scope, Date.now() + (data.expires_in || 2592000) * 1000);
       let synced = []; let syncError = null; let boardNote = null;
       try {
         const out = await syncPinterestDestinations(env, upsertDestination, { accessToken: data.access_token, connectionId: connId, ownerUserId: connectCtx?.ownerUserId || pinUser?.id || null, workspaceId: connectCtx?.workspaceId || null });
@@ -2192,6 +2219,22 @@ async function handleRequestInner(request, env) {
             csrfGuard: () => csrfGuard(env, request, url),
           });
           if (!gate.ok) return gate.response;
+          if (path==='/v1/admin/operations/quarantine') {
+            if (method!=='POST' || authMethod!=='session' || !user?.id ||
+                request.headers.get('origin')!==trustedOrigin(request,url) ||
+                request.headers.get('x-bk-action')!=='quarantine' ||
+                !/^application\/json(?:;|$)/i.test(request.headers.get('content-type')||'') ||
+                !(await csrfGuard(env,request,url))) return fail(403,'forbidden','Akses ditolak.');
+            if (!validHold(adminBody)) return fail(400,'invalid_hold','Konfirmasi diperlukan.');
+            try {
+              const limit=await enforceRateLimit(env,request,{limit:5,windowSeconds:60,
+                route:'admin.operations.quarantine',apiKeyId:user.id,failClosed:true});
+              if (limit) return limit;
+              await ensureAdminSchema(env);
+              return await quarantine(env.DB,user.id,adminBody) ? json({ok:true}) :
+                fail(409,'state_changed','Status telah berubah. Muat ulang panel.');
+            } catch { return fail(503,'hold_unavailable','Periksa audit sebelum mencoba lagi.'); }
+          }
           return handleAdminRequest(env, {
             user, authMethod, method, path, body: adminBody,
             csrfGuard: () => csrfGuard(env, request, url),
@@ -2856,10 +2899,12 @@ async function handleRequestInner(request, env) {
         if (destMatch[2] === '/test' && method === 'POST') {
           if (!AUTOMATIC_PLATFORMS.includes(destination.platform)) return fail(400, 'manual_platform', 'Platform ini masih manual, belum bisa tes otomatis');
           try {
+            await guardPublishing(env.DB,destination);
             const result = await sendToPlatform(env, destination, { media_url: null, caption_variants: '{}' }, 'BeresKonten tersambung. Konten tayang, urusan beres.');
             return json({ ok: true, provider_message_id: result.provider_message_id });
           } catch (err) {
-            return fail(502, err.code || 'failed', err.message);
+            return err.code==='needs_reauth' ? fail(403,'needs_reauth',reconnectMessage)
+              : fail(502,'failed','Periksa hasil di platform sebelum mengirim lagi.');
           }
         }
         if (method === 'GET') return json(publicDestination(destination));
@@ -3141,17 +3186,11 @@ const observed = withObservability(handleRequest, { recordMode: 'throw' });
 
 export default {
   async scheduled(event, env, ctx) {
-    const minute=new Date(event.scheduledTime || Date.now()).getUTCMinutes();
-    const run=(name,fn,rethrow=false)=>ctx.waitUntil(monitorTask(name,()=>fn(env),env,{rethrow}));
-    run('deliveries',runDueDeliveries,true);
-    run('hooks',dispatchHooks);
-    if (minute===0) run('idempotency',pruneExpiredIdempotency);
-    run('invoices',expireBillingInvoices);
-    run('tokens',migratePlaintextTokens);
-    run('logs',pruneErrorLogs);
-    if (minute%5===0) {
-      run('poll',pollAutomations);
-      run('alerts',maybeSendErrorAlert);
+    const jobs={deliveries:runDueDeliveries,hooks:dispatchHooks,idempotency:pruneExpiredIdempotency,
+      invoices:expireBillingInvoices,tokens:migratePlaintextTokens,logs:pruneErrorLogs,
+      poll:pollAutomations,alerts:evaluateOperations};
+    for (const name of dueTasks(event.scheduledTime ?? Date.now())) {
+      ctx.waitUntil(monitorTask(name,()=>jobs[name](env),env,{rethrow:name==='deliveries'}));
     }
   },
   async fetch(request, env, ctx) {

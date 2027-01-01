@@ -29,3 +29,11 @@ Status awal **belum dikumpulkan**. Salin ke ruang privat dengan akses terbatas. 
 - [ ] Tautkan bukti ke izin terkecil yang diperlukan. Bedakan hasil aplikasi dari konfirmasi platform. Tahan paket bila izin berlebih, cakupan belum jelas atau bukti belum ada.
 - [ ] Tentukan masa akses dan penghapusan bukti sesuai kebijakan pemilik. Cabut akses sementara dan bersihkan konten demo dengan izin.
 - [ ] Catat keputusan pemeriksa internal. Pengajuan resmi memerlukan otorisasi terpisah.
+
+## Pemetaan tambahan per izin
+
+- Sumber permintaan (default kode, fitur opsional, konfigurasi operator) —
+- Lingkungan dan bukti persetujuan baru dibandingkan izin lama —
+- Izin tidak dikembalikan provider atau akses yang belum dapat dibuktikan —
+- Keadaan sesudah token kedaluwarsa, dicabut, ditolak dan disambungkan ulang —
+- Tindakan yang ditahan, bukti tidak terjadi pengiriman kedua, dan pemeriksa —
