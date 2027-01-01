@@ -55,10 +55,17 @@ test('QRIS beli paket lebih rendah tidak menurunkan paket aktif', async () => {
   const env = makeEnv({QRIS_LISTENER_WEBHOOK_SECRET:'whsec_'+Buffer.from('kunci-uji-audit-next-0123456789').toString('base64')});
   env._db.exec(`CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT, plan TEXT, plan_expires_at TEXT, trial_ends_at TEXT, is_admin INTEGER DEFAULT 0, status TEXT DEFAULT 'active', created_at TEXT, updated_at TEXT);`);
   env._db.prepare("INSERT INTO users VALUES ('u1','u@example.test','agency',?,NULL,0,'active',?,?)").run(iso(NOW+90*86400000),iso(NOW),iso(NOW));
+  await assert.rejects(() => createQrisInvoice(env,'u1',{plan:'starter',months:1},NOW),
+    e => e.code === 'higher_plan_active');
+  // Invoice lama yang terlanjur dibuat sebelum Agency aktif: nilainya
+  // dikonversi proporsional, bukan memperpanjang Agency sebulan penuh.
+  env._db.prepare("UPDATE users SET plan=NULL, plan_expires_at=NULL WHERE id='u1'").run();
   const { invoice } = await createQrisInvoice(env,'u1',{plan:'starter',months:1},NOW);
+  env._db.prepare("UPDATE users SET plan='agency', plan_expires_at=? WHERE id='u1'").run(iso(NOW+90*86400000));
   const out = await processQrisPaymentEvent(env,{eventId:'e9',body:{type:'payment.paid',livemode:true,amount:invoice.amount_idr}},NOW);
   assert.equal(out.matched,true);
   const user = env._db.prepare("SELECT plan,plan_expires_at FROM users WHERE id='u1'").get();
   assert.equal(user.plan,'agency');
-  assert.ok(Date.parse(user.plan_expires_at) > NOW+90*86400000);
+  const extension = Date.parse(user.plan_expires_at) - (NOW+90*86400000);
+  assert.ok(extension > 0 && extension < 10*86400000, `extension=${extension}`);
 });

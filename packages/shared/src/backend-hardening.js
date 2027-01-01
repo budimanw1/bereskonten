@@ -235,7 +235,7 @@ const PAID_PLANS = ['starter', 'basic', 'pro', 'agency'];
 export function normalizePlan(plan) {
   const name = String(plan || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
   if (name === 'trial' || name === 'pro_trial') return 'pro_trial';
-  return PLAN_LIMITS[name] ? name : 'free';
+  return Object.hasOwn(PLAN_LIMITS, name) ? name : 'free';
 }
 
 // Paket efektif user pada waktu `now`. Terima baris user { plan,
@@ -428,7 +428,7 @@ export const WORKSPACE_PERMISSIONS = Object.freeze({
     'accounts:read', 'accounts:connect', 'accounts:disconnect',
     'posts:read', 'posts:create', 'posts:update', 'posts:delete', 'posts:publish',
     'automations:manage', 'api_keys:manage', 'billing:manage',
-    'ideas:manage', 'links:manage', 'media:manage',
+    'ideas:manage', 'links:manage', 'media:manage', 'inbox:read', 'inbox:send',
   ]),
   admin: Object.freeze([
     'workspace:read', 'workspace:update',
@@ -436,7 +436,7 @@ export const WORKSPACE_PERMISSIONS = Object.freeze({
     'accounts:read', 'accounts:connect', 'accounts:disconnect',
     'posts:read', 'posts:create', 'posts:update', 'posts:delete', 'posts:publish',
     'automations:manage', 'api_keys:manage',
-    'ideas:manage', 'links:manage', 'media:manage',
+    'ideas:manage', 'links:manage', 'media:manage', 'inbox:read', 'inbox:send',
   ]),
   member: Object.freeze([
     'workspace:read', 'members:read', 'accounts:read',
@@ -560,8 +560,9 @@ export function quotaBackoff({
     || META_THROTTLE_ERROR_CODES.includes(Number(errorCode))
     || (usage.max_percent !== null && usage.max_percent >= 100)
     || usage.regain_ms !== null;
-  const serverError = typeof status === 'number' && status >= 500 && status <= 599;
-  const retryable = throttled || serverError || status === 408;
+  // 408/5xx ambigu: provider mungkin sudah memproses publish. Jangan
+  // retry otomatis; pemanggil harus menandai unknown untuk rekonsiliasi.
+  const retryable = throttled;
 
   if (!retryable) {
     return {

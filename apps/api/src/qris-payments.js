@@ -156,8 +156,8 @@ export async function expireStaleQrisInvoices(env, now) {
 // ----------------------------------------------------------------- invoice
 
 export function qrisBaseAmountIdr(plan, months) {
-  const price = QRIS_PLAN_PRICES_IDR[plan];
-  const discount = QRIS_PERIOD_DISCOUNTS[months];
+  const price = Object.hasOwn(QRIS_PLAN_PRICES_IDR, plan) ? QRIS_PLAN_PRICES_IDR[plan] : null;
+  const discount = Object.hasOwn(QRIS_PERIOD_DISCOUNTS, months) ? QRIS_PERIOD_DISCOUNTS[months] : undefined;
   if (!price || discount === undefined) return null;
   return Math.round((price * months * (100 - discount)) / 100);
 }
@@ -200,16 +200,21 @@ function randomUnusedCode(used) {
 export async function createQrisInvoice(env, userId, input = {}, now) {
   if (!userId) throw fail(403, 'api_key_not_bound_to_user', 'Invoice hanya bisa dibuat untuk user yang terautentikasi');
   await ensureQrisSchema(env).catch(() => {});
-  const ownerRow = await env.DB.prepare('SELECT is_admin, status FROM users WHERE id = ?').bind(userId).first().catch(() => null);
+  const ownerRow = await env.DB.prepare('SELECT is_admin, status, plan, plan_expires_at FROM users WHERE id = ?').bind(userId).first().catch(() => null);
   if (Number(ownerRow?.is_admin) === 1 && ownerRow?.status !== 'disabled') {
     throw fail(409, 'owner_permanent_plan', 'Akun pemilik adalah Agency permanen tanpa pembayaran; invoice tidak diperlukan');
   }
   if (!qrisListenerConfigured(env)) throw fail(503, 'qris_listener_not_configured', NOT_CONFIGURED_MESSAGE);
   const plan = String(input.plan || '').trim().toLowerCase();
-  if (!QRIS_PLAN_PRICES_IDR[plan]) {
+  if (!Object.hasOwn(QRIS_PLAN_PRICES_IDR, plan)) {
     throw fail(400, 'invalid_plan', `Paket tidak dikenal: ${input.plan || '(kosong)'}. Pilihan: ${Object.keys(QRIS_PLAN_PRICES_IDR).join(', ')}`);
   }
   const months = input.months === undefined ? 1 : Number(input.months);
+  const rank = { starter: 1, basic: 2, pro: 3, agency: 4 };
+  const currentExpiry = ownerRow?.plan_expires_at ? Date.parse(ownerRow.plan_expires_at) : NaN;
+  if (rank[ownerRow?.plan] > rank[plan] && (!ownerRow.plan_expires_at || currentExpiry > toMs(now))) {
+    throw fail(409, 'higher_plan_active', 'Paket yang lebih tinggi masih aktif. Paket lebih rendah tidak dijual untuk memperpanjang paket tinggi; tunggu paket aktif berakhir atau beli paket yang sama/lebih tinggi.');
+  }
   if (!Object.hasOwn(QRIS_PERIOD_DISCOUNTS, months)) {
     throw fail(400, 'invalid_months', 'Periode harus salah satu dari 1, 3, 6, atau 12 bulan');
   }
@@ -487,13 +492,16 @@ async function activatePlan(env, invoice, nowMs, userCols) {
     const currentActive = PLAN_RANK[user.plan] > 0 && (!user.plan_expires_at || currentExpiry > nowMs);
     // Grant tanpa expiry tidak diubah jadi berbatas.
     if (currentActive && !user.plan_expires_at && PLAN_RANK[user.plan] >= PLAN_RANK[invoice.plan]) return null;
-    // Beli paket lebih rendah saat paket lebih tinggi aktif: pertahankan
-    // paket tinggi, tambahkan masa belinya ke expiry paket itu.
+    // Invoice lama/race paket lebih rendah tidak boleh memperpanjang paket
+    // tinggi sebulan penuh. Nilainya dikonversi proporsional harga paket
+    // aktif (mis. Starter ke Agency sekitar 3 hari), bukan durasi penuh.
     const keepHigher = currentActive && PLAN_RANK[user.plan] > PLAN_RANK[invoice.plan];
     const targetPlan = keepHigher ? user.plan : invoice.plan;
     const startMs = currentActive && Number.isFinite(currentExpiry) && currentExpiry > nowMs
       && (keepHigher || user.plan === invoice.plan) ? currentExpiry : nowMs;
-    let expiryMs = addMonthsClamped(startMs, invoice.months);
+    let expiryMs = keepHigher
+      ? startMs + Math.round((Number(invoice.base_amount_idr || 0) / QRIS_PLAN_PRICES_IDR[user.plan]) * 30 * 86400000)
+      : addMonthsClamped(startMs, invoice.months);
     const trialEnd = user.trial_ends_at ? Date.parse(user.trial_ends_at) : NaN;
     if (Number.isFinite(trialEnd) && trialEnd > expiryMs && PLAN_RANK[targetPlan] < PLAN_RANK.pro) expiryMs = trialEnd;
     const planExpiresAt = iso(expiryMs);
@@ -544,8 +552,11 @@ export async function processQrisPaymentEvent(env, { eventId, body, rawBody, sch
     ).bind(eventId).first();
     // Event menggantung 'received' (Worker mati di tengah) boleh diproses
     // ulang sekali setelah basi; klaim invoice atomik mencegah dobel.
+    const pendingActivation = prior?.status === 'received' && !prior.processed_at
+      ? await env.DB.prepare("SELECT id FROM qris_invoices WHERE paid_event_id = ? AND status = 'paid_pending_activation'").bind(eventId).first().catch(() => null)
+      : null;
     if (!_reprocessed && prior?.status === 'received' && !prior.processed_at
-        && Date.parse(prior.received_at) < nowMs - 5 * 60_000) {
+        && (pendingActivation || Date.parse(prior.received_at) < nowMs - 5 * 60_000)) {
       const del = await env.DB.prepare(
         "DELETE FROM qris_payment_events WHERE event_id=? AND status='received' AND processed_at IS NULL AND received_at=?"
       ).bind(eventId, prior.received_at).run();
@@ -590,7 +601,7 @@ export async function processQrisPaymentEvent(env, { eventId, body, rawBody, sch
     return finish('unmatched', 'invoice_not_paid');
   }
   const expectedMerchant = env.QRIS_MERCHANT_ID || null;
-  if (expectedMerchant && merchantId && String(merchantId) !== String(expectedMerchant)) {
+  if (expectedMerchant && String(merchantId || '') !== String(expectedMerchant)) {
     return finish('unmatched', 'merchant_mismatch');
   }
   if (amountMismatch) return finish('unmatched', 'amount_mismatch');
@@ -598,9 +609,10 @@ export async function processQrisPaymentEvent(env, { eventId, body, rawBody, sch
 
   const invoice = await env.DB.prepare(
     `SELECT * FROM qris_invoices
-      WHERE amount_idr = ? AND status = 'pending' AND expires_at > ?
-      ORDER BY created_at ASC LIMIT 1`
-  ).bind(amount, iso(nowMs)).first();
+      WHERE amount_idr = ? AND ((status = 'pending' AND expires_at > ?)
+        OR (status = 'paid_pending_activation' AND paid_event_id = ?))
+      ORDER BY CASE WHEN status = 'paid_pending_activation' THEN 0 ELSE 1 END, created_at ASC LIMIT 1`
+  ).bind(amount, iso(nowMs), eventId).first();
   if (!invoice) return finish('unmatched', 'no_pending_invoice_for_amount');
 
   const user = await env.DB.prepare('SELECT id FROM users WHERE id = ?')
@@ -608,19 +620,22 @@ export async function processQrisPaymentEvent(env, { eventId, body, rawBody, sch
   if (!user) return finish('unmatched', 'invoice_user_not_found', invoice.id, invoice.user_id);
 
   // Klaim invoice secara atomik: hanya satu event yang bisa membayarnya.
-  const claim = await env.DB.prepare(
-    `UPDATE qris_invoices
-        SET status = 'paid', paid_at = ?, paid_event_id = ?, updated_at = ?
-      WHERE id = ? AND status = 'pending' AND expires_at > ?`
-  ).bind(iso(nowMs), eventId, iso(nowMs), invoice.id, iso(nowMs)).run();
-  if ((claim?.meta?.changes ?? 0) !== 1) {
-    return finish('unmatched', 'invoice_no_longer_pending', invoice.id, invoice.user_id);
+  if (invoice.status === 'pending') {
+    const claim = await env.DB.prepare(
+      `UPDATE qris_invoices
+          SET status = 'paid_pending_activation', paid_at = ?, paid_event_id = ?, updated_at = ?
+        WHERE id = ? AND status = 'pending' AND expires_at > ?`
+    ).bind(iso(nowMs), eventId, iso(nowMs), invoice.id, iso(nowMs)).run();
+    if ((claim?.meta?.changes ?? 0) !== 1) {
+      return finish('unmatched', 'invoice_no_longer_pending', invoice.id, invoice.user_id);
+    }
   }
-
+  // Bila aktivasi gagal, invoice tetap paid_pending_activation dan event
+  // tetap received: retry listener memproses ulang aktivasi, bukan unmatched.
   const planExpiresAt = await activatePlan(env, invoice, nowMs, userCols);
   await env.DB.prepare(
-    'UPDATE qris_invoices SET plan_expires_at = ?, updated_at = ? WHERE id = ?'
-  ).bind(planExpiresAt, iso(nowMs), invoice.id).run();
+    "UPDATE qris_invoices SET status = 'paid', plan_expires_at = ?, updated_at = ? WHERE id = ? AND status = 'paid_pending_activation' AND paid_event_id = ?"
+  ).bind(planExpiresAt, iso(nowMs), invoice.id, eventId).run();
   return finish('matched', null, invoice.id, invoice.user_id, {
     plan: invoice.plan,
     plan_expires_at: planExpiresAt,

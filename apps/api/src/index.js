@@ -199,7 +199,12 @@ async function csrfGuard(env, request, url) {
 const AUTOMATIC_PLATFORMS = ['tiktok', 'instagram', 'threads', 'facebook', 'telegram', 'youtube', 'linkedin', 'pinterest'];
 function publicDestination(d) {
   let metadata = null; try { metadata = d.metadata ? JSON.parse(d.metadata) : null; } catch (e) {}
-  return { ...d, metadata, capability: AUTOMATIC_PLATFORMS.includes(d.platform) ? 'automatic' : 'action_needed' };
+  return {
+    id: d.id, platform: d.platform, name: d.name, chat_id: d.chat_id || null,
+    username: d.username || null, workspace_id: d.workspace_id || null,
+    metadata, created_at: d.created_at, updated_at: d.updated_at || null,
+    capability: AUTOMATIC_PLATFORMS.includes(d.platform) ? 'automatic' : 'action_needed',
+  };
 }
 function publicPost(p) {
   return { ...p, destination_ids: JSON.parse(p.destination_ids), caption_variants: JSON.parse(p.caption_variants || '{}') };
@@ -243,7 +248,8 @@ function platformError(message, status, headers, errorCode) {
   const backoff = quotaBackoff({ status, headers, errorCode });
   err.code = status===401 || status===403 || [10,190,200].includes(Number(errorCode)) ||
     ['access_token_invalid','scope_not_authorized','invalid_grant'].includes(errorCode)
-    ? 'needs_reauth' : backoff.retryable ? 'rate_limited' : 'failed';
+    ? 'needs_reauth' : backoff.retryable ? 'rate_limited'
+    : (status===408 || status===425 || status>=500) ? 'unknown' : 'failed';
   if (err.code==='needs_reauth') { err.message=reconnectMessage; err.status=status===401?401:403; }
   err.retryAfter = backoff.retryable ? Math.ceil(backoff.delay_ms / 1000) : null;
   err.quotaUsagePercent = backoff.usage_percent;
@@ -435,7 +441,7 @@ async function youtubeConnection(env, connectionId, ownerUserId) {
     : ownerUserId
       ? await env.DB.prepare("SELECT * FROM connections WHERE platform = 'youtube' AND user_id = ? ORDER BY created_at DESC LIMIT 1").bind(ownerUserId).first().catch(() => null)
       : null; // tanpa pemilik tidak ada fallback koneksi global
-  if (row && ownerUserId && row.user_id && row.user_id !== ownerUserId) throw Object.assign(new Error('Koneksi YouTube ini milik user lain'), { code: 'needs_reauth' });
+  if (row && ownerUserId && row.user_id !== ownerUserId) throw Object.assign(new Error('Koneksi YouTube ini belum terikat akunmu. Hubungkan ulang.'), { code: 'needs_reauth' });
   if (!row?.access_token && !row?.refresh_token) throw Object.assign(new Error('YouTube belum terhubung. Buka /auth/youtube/start dulu.'), { code: 'needs_reauth' });
   return { ...row, access_token: row.access_token ? await decryptToken(env, row.access_token) : null, refresh_token: row.refresh_token ? await decryptToken(env, row.refresh_token) : null };
 }
@@ -450,7 +456,7 @@ async function youtubeToken(env, connectionId, ownerUserId) {
   if (!data.access_token) throw Object.assign(new Error(reconnectMessage), { code: 'needs_reauth' });
   await env.DB.prepare(`UPDATE connections SET access_token=?,refresh_token=coalesce(?,refresh_token),
     scope=coalesce(?,scope),expires_at=?,updated_at=? WHERE id=?`)
-    .bind(await encryptTokenValue(env,data.access_token),data.refresh_token?await encryptTokenValue(env,data.refresh_token):null,
+    .bind(await encryptTokenValue(env,data.access_token),await encryptTokenValue(env,data.refresh_token || row.refresh_token),
       grantList(data.scope).join(' ')||null,Date.now()+(data.expires_in||3600)*1000,now(),row.id).run();
   return data.access_token;
 }
@@ -1381,8 +1387,8 @@ async function handleRequestInner(request, env) {
         const googleUser = request.__bkUser || await currentUser(env, request);
         // /dashboard* sudah lolos gerbang sesi utama di atas. Koneksi TikTok
         // hanya syarat untuk /demo, bukan pengganti login dashboard.
-        if (path.startsWith('/demo') && (!conn || (googleUser && conn.user_id && conn.user_id !== googleUser.id))) {
-          return page('Sambungkan TikTok dulu', '<p><a href="/auth/tiktok/start">Hubungkan akun TikTok</a> untuk membuat konten.</p>');
+        if (path.startsWith('/demo') && (!googleUser || !conn || conn.user_id !== googleUser.id)) {
+          return page('Sambungkan TikTok dulu', '<p>Masuk ke BeresKonten lalu <a href="/auth/tiktok/start">hubungkan akun TikTok milikmu</a> untuk membuat konten demo.</p>');
         }
 
         if (path.startsWith('/demo') && (expiryMs(conn.expires_at)??Infinity)<=Date.now())
@@ -1633,27 +1639,27 @@ async function handleRequestInner(request, env) {
           const name = rpc.params?.name; const args = rpc.params?.arguments || {};
           const routes = { me: ['GET','/v1/me'], get_profile: ['GET','/v1/profile'], update_profile: ['PATCH','/v1/profile'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], sync_threads_account: ['POST','/v1/accounts/sync-threads'], sync_youtube_channel: ['POST','/v1/accounts/sync-youtube'], sync_linkedin_account: ['POST','/v1/accounts/sync-linkedin'], linkedin_profile: ['GET','/v1/linkedin/profile'], list_linkedin_posts: ['GET','/v1/linkedin/posts'], linkedin_insights: ['GET','/v1/linkedin/insights'], sync_pinterest_account: ['POST','/v1/accounts/sync-pinterest'], pinterest_profile: ['GET','/v1/pinterest/profile'], list_pinterest_boards: ['GET','/v1/pinterest/boards'], list_pinterest_pins: ['GET','/v1/pinterest/pins'], pinterest_insights: ['GET','/v1/pinterest/insights'], create_pinterest_affiliate_pin: ['POST','/v1/pinterest/affiliate-pins'], youtube_channel: ['GET','/v1/youtube/channel'], list_youtube_videos: ['GET','/v1/youtube/videos'], youtube_video_status: ['GET','/v1/youtube/video-status'], youtube_insights: ['GET','/v1/youtube/insights'], youtube_comments: ['GET','/v1/youtube/comments'], reply_youtube_comment: ['POST','/v1/youtube/reply'], youtube_quota: ['GET','/v1/youtube/quota'], threads_profile: ['GET','/v1/threads/profile'], list_threads_posts: ['GET','/v1/threads/posts'], threads_insights: ['GET','/v1/threads/insights'], threads_post_insights: ['GET','/v1/threads/post-insights'], threads_replies: ['GET','/v1/threads/replies'], reply_threads: ['POST','/v1/threads/reply'], threads_mentions: ['GET','/v1/threads/mentions'], threads_quota: ['GET','/v1/threads/quota'], instagram_profile: ['GET','/v1/instagram/profile'], list_instagram_media: ['GET','/v1/instagram/media'], instagram_insights: ['GET','/v1/instagram/insights'], instagram_media_insights: ['GET','/v1/instagram/media-insights'], instagram_comments: ['GET','/v1/instagram/comments'], reply_instagram_comment: ['POST','/v1/instagram/reply'], instagram_quota: ['GET','/v1/instagram/quota'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], create_idea_column: ['POST','/v1/idea-columns'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], calendar_posts: ['GET','/v1/calendar'], import_posts_csv: ['POST','/v1/posts/import-csv'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], run_automations: ['POST','/v1/automations/run'], automation_status: ['GET','/v1/automations/status'], list_automation_runs: ['GET','/v1/automations/runs'], test_automation: ['POST','/v1/automations/test'], list_feed: ['GET','/v1/feed'], list_mentions: ['GET','/v1/mentions'], list_workspaces: ['GET','/v1/workspaces'], create_workspace: ['POST','/v1/workspaces'], create_connect_link: ['POST','/v1/connect-links'], list_connect_links: ['GET','/v1/connect-links'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], list_api_keys: ['GET','/v1/api-keys'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], insights_summary: ['GET','/v1/insights/summary'], list_shopee_affiliate_products: ['GET','/v1/shopee/products'], create_shopee_affiliate_product: ['POST','/v1/shopee/products'], shopee_credentials_status: ['GET','/v1/shopee/credentials'], shopee_product_offers: ['GET','/v1/shopee/product-offers'], shopee_generate_short_link: ['POST','/v1/shopee/generate-short-link'], shopee_import_offer: ['POST','/v1/shopee/products/import-offer'], shopee_conversion_report: ['GET','/v1/shopee/conversion-report'] };
           let route = routes[name];
-          if (name === 'list_posting_times' || name === 'set_posting_times' || name === 'add_posting_time') route = [name === 'list_posting_times' ? 'GET' : name === 'set_posting_times' ? 'PUT' : 'POST', `/v1/workspaces/${args.workspace_id || 'main'}/posting-times`];
-          if (name === 'delete_posting_time') route = ['DELETE', `/v1/workspaces/${args.workspace_id || 'main'}/posting-times/${args.id}`];
-          if (name === 'next_queue_slot') route = ['GET', `/v1/workspaces/${args.workspace_id || 'main'}/queue/next`];
-          if (name === 'list_workspace_members') route = ['GET', `/v1/workspaces/${args.workspace_id || 'main'}/members`];
-          if (name === 'invite_workspace_member') route = ['POST', `/v1/workspaces/${args.workspace_id || 'main'}/invites`];
-          if (name === 'revoke_connect_link') route = ['DELETE', `/v1/connect-links/${args.id}`];
-          if (name === 'publish_post') route = ['POST', `/v1/posts/${args.id}/publish-now`]; if (name === 'schedule_post') route = ['POST', `/v1/posts/${args.id}/schedule`]; if (name === 'get_post_status') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'cancel_scheduled') route = ['POST', `/v1/posts/${args.id}/cancel`]; if (name === 'get_post') route = ['GET', `/v1/posts/${args.id}`]; if (name === 'update_post') route = ['PATCH', `/v1/posts/${args.id}`]; if (name === 'retry_delivery') route = ['POST', `/v1/deliveries/${args.id}/retry`]; if (name === 'account_insights') route = ['GET', `/v1/accounts/${args.id}/insights`]; if (name === 'check_api_quota') route = ['GET', `/v1/accounts/${args.id}/quota`]; if (name === 'disconnect_account') route = ['DELETE', `/v1/accounts/${args.id}`]; if (name === 'delete_idea') route = ['DELETE', `/v1/ideas/${args.id}`]; if (name === 'update_idea') route = ['PATCH', `/v1/ideas/${args.id}`]; if (name === 'move_idea') route = ['POST', `/v1/ideas/${args.id}/move`]; if (name === 'idea_to_post') route = ['POST', `/v1/ideas/${args.id}/to-post`]; if (name === 'delete_link') route = ['DELETE', `/v1/links/${args.id}`]; if (name === 'update_link') route = ['PATCH', `/v1/links/${args.id}`]; if (name === 'link_stats') route = ['GET', `/v1/links/${args.id}/stats`]; if (name === 'update_automation') route = ['PATCH', `/v1/automations/${args.id}`]; if (name === 'delete_automation') route = ['DELETE', `/v1/automations/${args.id}`]; if (name === 'delete_webhook') route = ['DELETE', `/v1/webhooks/${args.id}`]; if (name === 'delete_post') route = ['DELETE', `/v1/posts/${args.id}`];
-          if (name === 'delete_media') route = ['DELETE', `/v1/media/${args.id}`];
-          if (name === 'revoke_api_key') route = ['DELETE', `/v1/api-keys/${args.id}`];
+          if (name === 'list_posting_times' || name === 'set_posting_times' || name === 'add_posting_time') route = [name === 'list_posting_times' ? 'GET' : name === 'set_posting_times' ? 'PUT' : 'POST', `/v1/workspaces/${encodeURIComponent(args.workspace_id || 'main')}/posting-times`];
+          if (name === 'delete_posting_time') route = ['DELETE', `/v1/workspaces/${encodeURIComponent(args.workspace_id || 'main')}/posting-times/${encodeURIComponent(args.id || '')}`];
+          if (name === 'next_queue_slot') route = ['GET', `/v1/workspaces/${encodeURIComponent(args.workspace_id || 'main')}/queue/next`];
+          if (name === 'list_workspace_members') route = ['GET', `/v1/workspaces/${encodeURIComponent(args.workspace_id || 'main')}/members`];
+          if (name === 'invite_workspace_member') route = ['POST', `/v1/workspaces/${encodeURIComponent(args.workspace_id || 'main')}/invites`];
+          if (name === 'revoke_connect_link') route = ['DELETE', `/v1/connect-links/${encodeURIComponent(args.id || '')}`];
+          if (name === 'publish_post') route = ['POST', `/v1/posts/${encodeURIComponent(args.id || '')}/publish-now`]; if (name === 'schedule_post') route = ['POST', `/v1/posts/${encodeURIComponent(args.id || '')}/schedule`]; if (name === 'get_post_status') route = ['GET', `/v1/posts/${encodeURIComponent(args.id || '')}`]; if (name === 'cancel_scheduled') route = ['POST', `/v1/posts/${encodeURIComponent(args.id || '')}/cancel`]; if (name === 'get_post') route = ['GET', `/v1/posts/${encodeURIComponent(args.id || '')}`]; if (name === 'update_post') route = ['PATCH', `/v1/posts/${encodeURIComponent(args.id || '')}`]; if (name === 'retry_delivery') route = ['POST', `/v1/deliveries/${encodeURIComponent(args.id || '')}/retry`]; if (name === 'account_insights') route = ['GET', `/v1/accounts/${encodeURIComponent(args.id || '')}/insights`]; if (name === 'check_api_quota') route = ['GET', `/v1/accounts/${encodeURIComponent(args.id || '')}/quota`]; if (name === 'disconnect_account') route = ['DELETE', `/v1/accounts/${encodeURIComponent(args.id || '')}`]; if (name === 'delete_idea') route = ['DELETE', `/v1/ideas/${encodeURIComponent(args.id || '')}`]; if (name === 'update_idea') route = ['PATCH', `/v1/ideas/${encodeURIComponent(args.id || '')}`]; if (name === 'move_idea') route = ['POST', `/v1/ideas/${encodeURIComponent(args.id || '')}/move`]; if (name === 'idea_to_post') route = ['POST', `/v1/ideas/${encodeURIComponent(args.id || '')}/to-post`]; if (name === 'delete_link') route = ['DELETE', `/v1/links/${encodeURIComponent(args.id || '')}`]; if (name === 'update_link') route = ['PATCH', `/v1/links/${encodeURIComponent(args.id || '')}`]; if (name === 'link_stats') route = ['GET', `/v1/links/${encodeURIComponent(args.id || '')}/stats`]; if (name === 'update_automation') route = ['PATCH', `/v1/automations/${encodeURIComponent(args.id || '')}`]; if (name === 'delete_automation') route = ['DELETE', `/v1/automations/${encodeURIComponent(args.id || '')}`]; if (name === 'delete_webhook') route = ['DELETE', `/v1/webhooks/${encodeURIComponent(args.id || '')}`]; if (name === 'delete_post') route = ['DELETE', `/v1/posts/${encodeURIComponent(args.id || '')}`];
+          if (name === 'delete_media') route = ['DELETE', `/v1/media/${encodeURIComponent(args.id || '')}`];
+          if (name === 'revoke_api_key') route = ['DELETE', `/v1/api-keys/${encodeURIComponent(args.id || '')}`];
           if (name === 'create_qris_invoice') route = ['POST', '/v1/billing/qris-invoices'];
           if (name === 'list_qris_invoices') route = ['GET', '/v1/billing/qris-invoices'];
-          if (name === 'get_qris_invoice') route = ['GET', `/v1/billing/qris-invoices/${args.id}`];
+          if (name === 'get_qris_invoice') route = ['GET', `/v1/billing/qris-invoices/${encodeURIComponent(args.id || '')}`];
           if (name === 'validate_voucher') route = ['POST', '/v1/billing/vouchers/validate'];
           if (name === 'create_billing_invoice') route = ['POST', '/v1/billing/invoices'];
           if (name === 'list_billing_invoices') route = ['GET', '/v1/billing/invoices'];
-          if (name === 'get_billing_invoice') route = ['GET', `/v1/billing/invoices/${args.id}`];
-          if (name === 'cancel_billing_invoice') route = ['POST', `/v1/billing/invoices/${args.id}/cancel`];
-          if (name === 'update_shopee_affiliate_product') route = ['PATCH', `/v1/shopee/products/${args.id}`];
-          if (name === 'delete_shopee_affiliate_product') route = ['DELETE', `/v1/shopee/products/${args.id}`];
-          if (name === 'shopee_affiliate_product_stats') route = ['GET', `/v1/shopee/products/${args.id}/stats`];
-          if (name === 'shopee_affiliate_product_to_post') route = ['POST', `/v1/shopee/products/${args.id}/to-post`];
+          if (name === 'get_billing_invoice') route = ['GET', `/v1/billing/invoices/${encodeURIComponent(args.id || '')}`];
+          if (name === 'cancel_billing_invoice') route = ['POST', `/v1/billing/invoices/${encodeURIComponent(args.id || '')}/cancel`];
+          if (name === 'update_shopee_affiliate_product') route = ['PATCH', `/v1/shopee/products/${encodeURIComponent(args.id || '')}`];
+          if (name === 'delete_shopee_affiliate_product') route = ['DELETE', `/v1/shopee/products/${encodeURIComponent(args.id || '')}`];
+          if (name === 'shopee_affiliate_product_stats') route = ['GET', `/v1/shopee/products/${encodeURIComponent(args.id || '')}/stats`];
+          if (name === 'shopee_affiliate_product_to_post') route = ['POST', `/v1/shopee/products/${encodeURIComponent(args.id || '')}/to-post`];
           if (!route) return json({ jsonrpc: '2.0', id: rpc.id ?? null, error: { code: -32602, message: 'tool tidak dikenal' } });
           const innerUrl = new URL(route[1], url.origin);
           if (route[0] === 'GET') for (const [k, v] of Object.entries(args)) if (v !== undefined && v !== null) innerUrl.searchParams.set(k, String(v));
@@ -1696,6 +1702,8 @@ async function handleRequestInner(request, env) {
           if (dashScopes.includes('admin') && !(await isSuperUserId(env, request.__bkUser.id))) {
             return fail(403, 'admin_scope_forbidden', 'Scope admin hanya untuk super admin BeresKonten');
           }
+          const dashPlan = await planForUser(env, request.__bkUser.id).catch(() => null);
+          if (dashPlan?.plan === 'free') return fail(403, 'plan_feature_locked', 'API dan MCP tersedia mulai paket Starter.');
           const id = crypto.randomUUID();
           const key = 'bk_' + [...crypto.getRandomValues(new Uint8Array(24))].map(b=>b.toString(16).padStart(2,'0')).join('');
           const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)))].map(b=>b.toString(16).padStart(2,'0')).join('');
@@ -2319,6 +2327,12 @@ async function handleRequestInner(request, env) {
           if (found.user_id && await isUserDisabled(env, found.user_id)) {
             return fail(403, 'account_disabled', 'Akun ini dinonaktifkan oleh admin BeresKonten');
           }
+          if (found.user_id) {
+            const owner = await env.DB.prepare('SELECT id FROM users WHERE id = ?').bind(found.user_id).first().catch(() => null);
+            if (!owner) return fail(401, 'unauthorized', 'API key tidak berlaku');
+            const plan = await planForUser(env, found.user_id).catch(() => null);
+            if (plan?.plan === 'free') return fail(403, 'plan_feature_locked', 'API dan MCP tersedia mulai paket Starter. Paket Gratis tetap bisa memakai dashboard.');
+          }
           apiUserId = found.user_id || null;
           await touchApiKeyLastUsed(env, found.id, { lastUsedAt: found.last_used_at }).catch(() => {});
           const limited = await enforceRateLimit(env, request, { limit: 120, route: method + ' /v1/*', apiKeyId: found.id }).catch(() => null);
@@ -2916,7 +2930,7 @@ async function handleRequestInner(request, env) {
           const conn = await env.DB.prepare('SELECT id, platform, user_id, workspace_id FROM connections WHERE id = ?')
             .bind(String(body.connection_id)).first().catch(() => null);
           const wsIds = await accessibleWsIds(env, apiUserId);
-          if (!conn || conn.platform !== (['facebook','instagram'].includes(body.platform)?'meta':body.platform) || (conn.user_id !== apiUserId && !(conn.workspace_id && wsIds.includes(conn.workspace_id)))) {
+          if (!conn || conn.platform !== (['facebook','instagram'].includes(body.platform)?'meta':body.platform) || (conn.user_id !== apiUserId && !(destWorkspaceId && conn.workspace_id === destWorkspaceId && wsIds.includes(conn.workspace_id)))) {
             return fail(403, 'forbidden', 'Koneksi ini bukan milik user/workspace ini');
           }
           destConnectionId = conn.id;
@@ -2940,6 +2954,7 @@ async function handleRequestInner(request, env) {
           if (!AUTOMATIC_PLATFORMS.includes(destination.platform)) return fail(400, 'manual_platform', 'Platform ini masih manual, belum bisa tes otomatis');
           try {
             await guardPublishing(env.DB,destination);
+            await reservePostQuota(env, apiUserId, 1);
             const result = await sendToPlatform(env, destination, { media_url: null, caption_variants: '{}' }, 'BeresKonten tersambung. Konten tayang, urusan beres.');
             return json({ ok: true, provider_message_id: result.provider_message_id });
           } catch (err) {
@@ -2976,6 +2991,8 @@ async function handleRequestInner(request, env) {
         if (idempotencyKey) { hash=await sha256(JSON.stringify(body)); idemClaim=await claimIdempotency(env,{userId:apiUserId,route:'POST /v1/posts',key:idempotencyKey,requestHash:hash}); if(idemClaim.state==='conflict') return fail(409,'idempotency_conflict','Idempotency-Key sama tetapi isi permintaan berbeda'); if(!idemClaim.claimed&&idemClaim.response_body) return new Response(idemClaim.response_body,{status:idemClaim.response_status||201,headers:{'content-type':'application/json; charset=utf-8','idempotency-replayed':'true'}}); if(!idemClaim.claimed) return fail(409,'idempotency_in_progress','Permintaan dengan Idempotency-Key sama sedang diproses'); }
         if (!body.text || typeof body.text !== 'string') return await idemFail(400, 'invalid_text', 'text wajib diisi');
         if (!Array.isArray(body.destination_ids) || !body.destination_ids.length) return await idemFail(400, 'invalid_destinations', 'destination_ids wajib berisi minimal satu tujuan');
+        body.destination_ids = [...new Set(body.destination_ids.map(String))];
+        if (body.destination_ids.length > 50) return await idemFail(400, 'too_many_destinations', 'Maksimal 50 destination per post');
         for (const id of body.destination_ids) {
           const found = await ownedDestination(env, apiUserId, id);
           if (!found) return await idemFail(400, 'unknown_destination', `Destination ${id} tidak ditemukan`);
@@ -3036,6 +3053,8 @@ async function handleRequestInner(request, env) {
           if ('alt_text' in body) { if (body.alt_text && String(body.alt_text).length > 500) return fail(400, 'invalid_alt_text', 'alt_text maksimal 500 karakter'); fields.alt_text = body.alt_text ? String(body.alt_text).trim() : null; }
           if ('destination_ids' in body) {
             if (!Array.isArray(body.destination_ids) || !body.destination_ids.length) return fail(400, 'invalid_destinations', 'destination_ids wajib berisi minimal satu tujuan');
+            body.destination_ids = [...new Set(body.destination_ids.map(String))];
+            if (body.destination_ids.length > 50) return fail(400, 'too_many_destinations', 'Maksimal 50 destination per post');
             for (const destId of body.destination_ids) {
               if (!(await ownedDestination(env, apiUserId, destId))) return fail(400, 'unknown_destination', `Destination ${destId} tidak ditemukan`);
             }
@@ -3045,8 +3064,9 @@ async function handleRequestInner(request, env) {
           if ('expires_at' in body) fields.expires_at = body.expires_at;
           const keys = Object.keys(fields);
           if (keys.length) {
-            await env.DB.prepare(`UPDATE posts SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`)
-              .bind(...keys.map((k) => fields[k]), now(), post.id).run();
+            const updated = await env.DB.prepare(`UPDATE posts SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ? AND status = 'draft' AND updated_at IS ?`)
+              .bind(...keys.map((k) => fields[k]), now(), post.id, post.updated_at ?? null).run();
+            if ((updated?.meta?.changes ?? 0) !== 1) return fail(409, 'post_conflict', 'Post sudah berubah atau tidak lagi draf. Muat ulang.');
           }
           const fresh = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(post.id).first();
           return json(publicPost(fresh));
@@ -3054,8 +3074,11 @@ async function handleRequestInner(request, env) {
         if (!action && method === 'DELETE') {
           const sending = await env.DB.prepare("SELECT COUNT(*) n FROM deliveries WHERE post_id=? AND status='sending'").bind(post.id).first().catch(()=>({n:0}));
           if (Number(sending?.n) > 0) return fail(409, 'post_sending', 'Post sedang dikirim dan belum bisa dihapus. Tunggu hasilnya pasti dulu.');
-          await env.DB.prepare('DELETE FROM deliveries WHERE post_id = ?').bind(post.id).run();
-          await env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(post.id).run();
+          const deleted = await env.DB.batch([
+            env.DB.prepare("DELETE FROM deliveries WHERE post_id = ? AND NOT EXISTS (SELECT 1 FROM deliveries d2 WHERE d2.post_id = ? AND d2.status = 'sending')").bind(post.id, post.id),
+            env.DB.prepare("DELETE FROM posts WHERE id = ? AND NOT EXISTS (SELECT 1 FROM deliveries WHERE post_id = ? AND status = 'sending')").bind(post.id, post.id),
+          ]);
+          if ((deleted?.[1]?.meta?.changes ?? 0) !== 1) return fail(409, 'post_sending', 'Post sedang dikirim atau sudah berubah. Tunggu hasilnya pasti dulu.');
           return json({ ok: true });
         }
         if (action === 'schedule' && method === 'POST') {
@@ -3085,10 +3108,12 @@ async function handleRequestInner(request, env) {
           }
           const sending = await env.DB.prepare("SELECT COUNT(*) n FROM deliveries WHERE post_id=? AND status='sending'").bind(post.id).first().catch(()=>({n:0}));
           if (Number(sending?.n) > 0) return fail(409, 'post_sending', 'Post sedang dikirim dan belum bisa dibatalkan. Tunggu hasilnya pasti dulu.');
-          await env.DB.prepare("UPDATE deliveries SET status = 'cancelled', claim_token = NULL, claim_expires_at = NULL, updated_at = ? WHERE post_id = ? AND status IN ('scheduled', 'retry_wait', 'action_required')")
-            .bind(now(), post.id).run();
-          const cancelledPost = await env.DB.prepare("UPDATE posts SET status = 'cancelled', updated_at = ? WHERE id = ? AND status IN ('draft', 'scheduled', 'action_required', 'partially_published')").bind(now(), post.id).run();
-          if ((cancelledPost?.meta?.changes ?? 0) !== 1) return fail(409, 'post_not_cancellable', 'Status post sudah berubah.');
+          const cancelBatch = await env.DB.batch([
+            env.DB.prepare("UPDATE deliveries SET status = 'cancelled', claim_token = NULL, claim_expires_at = NULL, updated_at = ? WHERE post_id = ? AND status IN ('scheduled', 'retry_wait', 'action_required') AND NOT EXISTS (SELECT 1 FROM deliveries d2 WHERE d2.post_id = ? AND d2.status = 'sending')")
+              .bind(now(), post.id, post.id),
+            env.DB.prepare("UPDATE posts SET status = 'cancelled', updated_at = ? WHERE id = ? AND status IN ('draft', 'scheduled', 'action_required', 'partially_published') AND NOT EXISTS (SELECT 1 FROM deliveries WHERE post_id = ? AND status = 'sending')").bind(now(), post.id, post.id),
+          ]);
+          if ((cancelBatch?.[1]?.meta?.changes ?? 0) !== 1) return fail(409, 'post_not_cancellable', 'Status post sudah berubah atau sedang dikirim.');
           const fresh = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(post.id).first();
           return json(publicPost(fresh));
         }

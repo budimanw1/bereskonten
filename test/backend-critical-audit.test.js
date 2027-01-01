@@ -262,7 +262,7 @@ test('demo publish memakai koneksi cookie demo, bukan global/terbaru', async () 
     caption: 'demo', media_url: 'https://example.test/foto.jpg', mode: 'DIRECT_POST',
   });
   const res = await call(env, '/demo/publish', {
-    method: 'POST', cookie: `bk_tiktok_conn=${DEMO_CONN}`, form,
+    method: 'POST', cookie: `bk_session=${SESSION_A}; bk_tiktok_conn=${DEMO_CONN}`, form,
     headers: { origin: 'https://bereskonten.pages.dev' },
   });
   assert.equal(res.status, 200);

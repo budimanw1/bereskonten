@@ -33,6 +33,9 @@ export async function ensureAutomationSchema(env) {
     ['name', 'TEXT'], ['public_reply_text', 'TEXT'],
   ]) await addColumn(env, 'automations', col, def);
   await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_automations_ws ON automations(workspace_id, enabled)').run();
+  await env.DB.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS idx_automations_active_unique
+    ON automations(workspace_id, platform, lower(trim(keyword)), COALESCE(destination_id,''), COALESCE(post_id,''))
+    WHERE enabled = 1 AND workspace_id IS NOT NULL`).run().catch(() => {});
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS automation_runs (
     id TEXT PRIMARY KEY,
     automation_id TEXT NOT NULL,
@@ -148,17 +151,24 @@ export async function createAutomation(env, userId, input = {}) {
   const fields = cleanAutomation(input);
   await validateDestination(env, userId, workspace, fields);
   await assertNoDuplicate(env, workspace.id, fields);
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM automations WHERE workspace_id = ?').bind(workspace.id).first();
+  if (Number(count?.n || 0) >= 100) throw fail(409, 'automation_limit_reached', 'Maksimal 100 aturan otomasi per workspace');
   const automation = {
     id: crypto.randomUUID(), user_id: userId, workspace_id: workspace.id,
     ...fields, created_at: nowIso(), updated_at: nowIso(),
   };
-  await env.DB.prepare(
-    `INSERT INTO automations (id, keyword, reply, user_id, workspace_id, destination_id, platform, match_type, link_url, post_id, enabled, created_at, updated_at, name, public_reply_text)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).bind(automation.id, automation.keyword, automation.reply, automation.user_id, automation.workspace_id,
-    automation.destination_id, automation.platform, automation.match_type, automation.link_url,
-    automation.post_id, automation.enabled, automation.created_at, automation.updated_at,
-    automation.name, automation.public_reply_text).run();
+  try {
+    await env.DB.prepare(
+      `INSERT INTO automations (id, keyword, reply, user_id, workspace_id, destination_id, platform, match_type, link_url, post_id, enabled, created_at, updated_at, name, public_reply_text)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(automation.id, automation.keyword, automation.reply, automation.user_id, automation.workspace_id,
+      automation.destination_id, automation.platform, automation.match_type, automation.link_url,
+      automation.post_id, automation.enabled, automation.created_at, automation.updated_at,
+      automation.name, automation.public_reply_text).run();
+  } catch (e) {
+    if (/unique|constraint/i.test(String(e?.message || e))) throw fail(409, 'duplicate_automation', 'Aturan aktif yang sama sudah ada');
+    throw e;
+  }
   return publicAutomation(automation);
 }
 
@@ -191,7 +201,8 @@ export async function updateAutomation(env, userId, id, input = {}) {
 
 export async function deleteAutomation(env, userId, id, workspaceId) {
   const automation = await findAutomation(env, userId, id, workspaceId);
-  await env.DB.prepare('DELETE FROM automation_runs WHERE automation_id = ?').bind(automation.id).run();
+  // Runs dipertahankan sebagai tombstone anti-duplikat: menghapus claim
+  // processing membuka peluang DM kedua untuk komentar yang sama.
   await env.DB.prepare('DELETE FROM automations WHERE id = ?').bind(automation.id).run();
   return { ok: true, id: automation.id };
 }
@@ -272,7 +283,7 @@ export async function processComment(env, comment, sendDm, replyComment = null) 
   for (const rule of rules) {
     if (rule.destination_id && rule.destination_id !== comment.destination_id) continue;
     if (rule.post_id && rule.post_id !== comment.post_id) continue;
-    if (!rule.destination_id && comment.workspace_id && rule.workspace_id !== comment.workspace_id) continue;
+    if (!rule.destination_id && rule.workspace_id !== comment.workspace_id) continue;
     if (!keywordMatches(comment.text, rule.keyword, rule.match_type)) continue;
     if (await automationAccountDisabled(env, rule)) {
       outcomes.push({ automation_id: rule.id, status: 'skipped_account_disabled' });
@@ -290,7 +301,7 @@ export async function processComment(env, comment, sendDm, replyComment = null) 
       continue;
     }
     const recent = await env.DB.prepare(
-      `SELECT COUNT(*) AS n FROM automation_runs WHERE automation_id = ? AND status = 'sent'
+      `SELECT COUNT(*) AS n FROM automation_runs WHERE automation_id = ? AND status IN ('sent','processing','unknown')
          AND created_at >= datetime('now', '-1 hour')`
     ).bind(rule.id).first();
     if (Number(recent?.n || 0) >= 50) {

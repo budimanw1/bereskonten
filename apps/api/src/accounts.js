@@ -163,7 +163,6 @@ export async function listAccounts(env, user, { platform, page, limit, search, s
     return {
       id: d.id,
       destination_id: d.id,
-      connection_id: d.connection_id || conn?.id || null,
       name: metadata?.name || d.name || username || d.platform,
       username: username ? (String(username).startsWith('@') ? username : '@' + username) : null,
       platform: d.platform,
@@ -225,9 +224,9 @@ export async function listAccounts(env, user, { platform, page, limit, search, s
 export async function assertAccountLimit(env, userId) {
   if (!userId) return;
   const { summary } = await listAccounts(env, userId);
-  if (summary.active_accounts >= summary.account_limit) {
+  if (summary.total_accounts >= summary.account_limit) {
     throw err(
-      `Batas ${summary.account_limit} akun aktif paket ${summary.plan_label} tercapai. Putuskan akun lain atau naik paket.`,
+      `Batas ${summary.account_limit} akun paket ${summary.plan_label} tercapai. Putuskan akun lain atau naik paket.`,
       'account_limit_reached', 403);
   }
 }

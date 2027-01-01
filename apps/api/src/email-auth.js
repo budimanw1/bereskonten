@@ -59,7 +59,12 @@ async function verifyPassword(password, stored) {
 async function tokenHash(token) {
   return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))));
 }
-async function issueVerifyToken(env, userId) {
+async function issueVerifyToken(env, userId, { throttleSeconds = 0 } = {}) {
+  if (throttleSeconds > 0) {
+    const row = await env.DB.prepare('SELECT verify_token_expires_at FROM users WHERE id = ?').bind(userId).first().catch(() => null);
+    const issuedMs = row?.verify_token_expires_at ? Date.parse(row.verify_token_expires_at) - VERIFY_HOURS * 3600000 : NaN;
+    if (Number.isFinite(issuedMs) && Date.now() - issuedMs < throttleSeconds * 1000) return null;
+  }
   const token = b64url(crypto.getRandomValues(new Uint8Array(32)));
   const expires = new Date(Date.now() + VERIFY_HOURS * 3600000).toISOString();
   await env.DB.prepare('UPDATE users SET verify_token_hash = ?, verify_token_expires_at = ?, updated_at = ? WHERE id = ?')
@@ -120,7 +125,8 @@ function verifyPage() {
   return authCard({
     title: 'Mengaktifkan akunmu…',
     sub: 'Sebentar, link konfirmasimu sedang diperiksa.',
-    inner: `<p class="banner" id="msg" role="status" aria-live="polite">Memeriksa link…</p>
+    inner: `<p class="banner" id="msg" role="status" aria-live="polite">Tetapkan kata sandi untuk mengaktifkan akun. Kata sandi sebelum email terbukti milikmu tidak pernah dipertahankan.</p>
+    <form class="auth-form" id="verify-form"><div class="field"><label for="f-password">Kata sandi baru<small>Min. 8 karakter</small></label><input id="f-password" type="password" required minlength="8" autocomplete="new-password"></div><button class="btn" type="submit">Aktifkan akun</button></form>
     <p class="links"><a href="/login">Ke halaman masuk</a> · <a href="/check-email">Periksa konfirmasi email</a></p>
     <script>
     (async () => {
@@ -130,12 +136,16 @@ function verifyPage() {
       const token = fromHash || fromQuery || '';
       history.replaceState(null, '', '/verify-email');
       if (!token) { msg.textContent = 'Link konfirmasi tidak memuat token. Minta link baru dari halaman konfirmasi email.'; return; }
+      document.getElementById('verify-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const password = document.getElementById('f-password').value;
       try {
-        const res = await fetch('/verify-email', { mode:'same-origin', redirect:'error', method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }) });
+        const res = await fetch('/verify-email', { mode:'same-origin', redirect:'error', method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token, password }) });
         const data = await res.json().catch(() => ({}));
         if (res.ok && data.ok) { msg.textContent = 'Email terkonfirmasi. Mengantar kamu ke dashboard…'; location.replace('/welcome'); }
         else msg.textContent = data.message || 'Link konfirmasi tidak berlaku atau sudah kedaluwarsa. Minta link baru dari halaman konfirmasi email.';
       } catch { msg.textContent = 'Gagal memeriksa link. Coba buka lagi link dari email kamu.'; }
+      });
     })();
     </script>`,
   });
@@ -187,8 +197,8 @@ export async function handleEmailAuth(request, env, url, path) {
         userId = winner.id;
       }
     }
-    const token = await issueVerifyToken(env, userId);
-    const sent = await sendVerificationEmail(env, request, url, email, name, token);
+    const token = await issueVerifyToken(env, userId, { throttleSeconds: 60 });
+    const sent = token ? await sendVerificationEmail(env, request, url, email, name, token) : emailProviderStatus(env).configured;
     return html(checkEmailPage({ email, sent }), 200, { 'set-cookie': pendingCookie(email) });
   }
 
@@ -225,7 +235,8 @@ export async function handleEmailAuth(request, env, url, path) {
     if (!user || user.email_verified_at) {
       return html(checkEmailPage({ email: email || 'email kamu', message: 'Tidak ada pendaftaran yang menunggu konfirmasi untuk sesi ini. Daftar atau masuk dulu, ya.' }), 400);
     }
-    const token = await issueVerifyToken(env, user.id);
+    const token = await issueVerifyToken(env, user.id, { throttleSeconds: 60 });
+    if (!token) return html(checkEmailPage({ email, sent: emailProviderStatus(env).configured, message: 'Link sebelumnya masih baru. Tunggu sebentar sebelum meminta lagi; link lama tetap berlaku.' }), 429);
     const sent = await sendVerificationEmail(env, request, url, email, user.name, token);
     return html(checkEmailPage({ email, sent, message: sent ? 'Link baru sudah dikirim.' : 'Token baru sudah dibuat, tapi pengiriman email belum aktif jadi belum terkirim.' }));
   }
@@ -258,8 +269,10 @@ export async function handleEmailAuth(request, env, url, path) {
   if (path === '/verify-email' && method === 'POST') {
     const body = await request.json().catch(() => ({}));
     const token = String(body.token || '');
+    const password = String(body.password || '');
     const fail = (message) => new Response(JSON.stringify({ ok: false, message }), { status: 400, headers: { 'content-type': 'application/json' } });
     if (!token || token.length > 200) return fail('Link konfirmasi tidak lengkap.');
+    if (password.length < 8) return fail('Tetapkan kata sandi minimal 8 karakter untuk mengaktifkan akun.');
     await ensureAuthTables(env);
     const user = await env.DB.prepare('SELECT id, verify_token_expires_at FROM users WHERE verify_token_hash = ?')
       .bind(await tokenHash(token)).first();
@@ -268,10 +281,27 @@ export async function handleEmailAuth(request, env, url, path) {
       return fail('Link konfirmasi sudah kedaluwarsa (berlaku 48 jam). Minta link baru dari halaman konfirmasi email.');
     }
     const nowIso = new Date().toISOString();
-    const verified = await env.DB.prepare(`UPDATE users SET email_verified_at = ?, verify_token_hash = NULL,
-      verify_token_expires_at = NULL, updated_at = ? WHERE id = ? AND verify_token_hash = ? AND verify_token_expires_at > ?`)
-      .bind(nowIso, nowIso, user.id, await tokenHash(token), nowIso).run();
-    if (verified.meta?.changes !== 1) return fail('Tautan telah digunakan atau kedaluwarsa. Masuk atau minta tautan baru.');
+    const hash = await tokenHash(token);
+    const nextHash = await hashPassword(password);
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS api_keys (id TEXT PRIMARY KEY, user_id TEXT)').run().catch(() => {});
+    const cols = await env.DB.prepare('PRAGMA table_info(users)').all().catch(() => ({ results: [] }));
+    for (const col of ['reset_token_hash', 'reset_token_expires_at', 'reset_token_issued_at']) {
+      if (!cols.results.some((row) => row.name === col)) {
+        await env.DB.prepare(`ALTER TABLE users ADD COLUMN ${col} TEXT`).run().catch(() => {});
+      }
+    }
+    const batch = await env.DB.batch([
+      env.DB.prepare(`DELETE FROM sessions WHERE user_id = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND verify_token_hash = ? AND verify_token_expires_at > ?)`)
+        .bind(user.id, user.id, hash, nowIso),
+      env.DB.prepare(`DELETE FROM api_keys WHERE user_id = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND verify_token_hash = ? AND verify_token_expires_at > ?)`)
+        .bind(user.id, user.id, hash, nowIso),
+      env.DB.prepare(`UPDATE users SET password_hash = ?, email_verified_at = ?, verify_token_hash = NULL,
+        verify_token_expires_at = NULL, reset_token_hash = NULL, reset_token_expires_at = NULL,
+        reset_token_issued_at = NULL, updated_at = ? WHERE id = ? AND verify_token_hash = ? AND verify_token_expires_at > ?`)
+        .bind(nextHash, nowIso, nowIso, user.id, hash, nowIso),
+    ]).catch(() => null);
+    const verified = batch?.[2];
+    if (verified?.meta?.changes !== 1) return fail('Tautan telah digunakan atau kedaluwarsa. Masuk atau minta tautan baru.');
     let sessionId;
     try { sessionId = await createSession(env, user.id); }
     catch (err) {

@@ -271,10 +271,9 @@ test('quotaBackoff: 429 + Retry-After, usage Meta, 5xx, dan tak retryable', () =
   assert.equal(meta.delay_ms, 300_000);
   assert.equal(meta.usage_percent, 100);
 
-  // Exponential backoff murni untuk 5xx, dibatasi maxMs.
-  assert.equal(quotaBackoff({ status: 503, attempt: 0, now: NOW }).delay_ms, 1000);
-  assert.equal(quotaBackoff({ status: 503, attempt: 3, now: NOW }).delay_ms, 8000);
-  assert.equal(quotaBackoff({ status: 503, attempt: 30, now: NOW, maxMs: 60_000 }).delay_ms, 60_000);
+  // 5xx ambigu (publish mungkin sudah diproses): bukan throttle, jangan retry.
+  assert.equal(quotaBackoff({ status: 503, attempt: 0, now: NOW }).retryable, false);
+  assert.equal(quotaBackoff({ status: 408, attempt: 0, now: NOW }).retryable, false);
 
   const no = quotaBackoff({ status: 404, now: NOW });
   assert.deepEqual(no, { retryable: false, delay_ms: 0, retry_at: null, reason: 'not_retryable', usage_percent: null });

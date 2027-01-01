@@ -289,8 +289,9 @@ export async function importPostsCsv(env, userId, input = {}, options = {}) {
       if (!scheduledRaw || Number.isNaN(scheduled.getTime())) {
         throw new Error('scheduled_at wajib tanggal ISO, mis. 2026-12-31T19:30:00+07:00');
       }
-      const destinationIds = String(cells[destCol] || '').split(';').map((s) => s.trim()).filter(Boolean);
+      const destinationIds = [...new Set(String(cells[destCol] || '').split(';').map((s) => s.trim()).filter(Boolean))];
       if (!destinationIds.length) throw new Error('destination_ids wajib berisi minimal satu tujuan');
+      if (destinationIds.length > 50) throw new Error('Maksimal 50 destination per baris');
       const mediaRaw = mediaCol >= 0 ? String(cells[mediaCol] || '').trim() || null : null;
       const mediaUrl = mediaRaw ? validatePublicHttpsUrl(mediaRaw, 'media_url').toString() : null;
       for (const id of destinationIds) {
