@@ -243,6 +243,10 @@ export async function handleEmailAuth(request, env, url, path) {
     const taken = await env.DB.prepare('SELECT id FROM users WHERE email = ? AND id != ?').bind(newEmail, user.id).first();
     if (taken) return html(checkEmailPage({ email: oldEmail, message: 'Email baru itu sudah dipakai akun lain.' }), 409);
     await env.DB.prepare('UPDATE users SET email = ?, updated_at = ? WHERE id = ?').bind(newEmail, new Date().toISOString(), user.id).run();
+    // Token reset email lama tidak boleh memverifikasi email baru.
+    await env.DB.prepare('UPDATE users SET reset_token_hash=NULL, reset_token_expires_at=NULL, reset_token_issued_at=NULL WHERE id=?').bind(user.id).run().catch(()=>{});
+    // Klaim trial email baru agar hapus akun tidak bisa mengulang trial.
+    await claimTrial(env, { userId: user.id, email: newEmail, ip: null, days: TRIAL_DAYS }).catch(()=>null);
     const token = await issueVerifyToken(env, user.id);
     const sent = await sendVerificationEmail(env, request, url, newEmail, user.name, token);
     return html(checkEmailPage({ email: newEmail, sent, message: 'Email diganti. Konfirmasi alamat baru ini untuk mengaktifkan akun.' }),

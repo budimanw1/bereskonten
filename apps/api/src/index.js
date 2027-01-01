@@ -763,7 +763,7 @@ export async function attemptDelivery(env, delivery) {
   } catch (err) {
     if (confirmed) throw new Error('Konfirmasi tayang belum tercatat. Periksa platform.');
     if (err.code === 'needs_reauth') await update({ status:'needs_reauth',error:'Periksa izin dan hubungkan ulang akun sosial.' });
-    else if (err.status===429 && attempts < MAX_RETRIES) {
+    else if ((err.status===429 || err.code==='rate_limited') && attempts < MAX_RETRIES) {
       const delay = err.retryAfter ? err.retryAfter * 1000 : RETRY_DELAYS_MS[attempts - 1] || 600_000;
       await update({ status: 'retry_wait', error: 'HTTP 429', next_attempt_at: new Date(Date.now() + delay).toISOString() });
     } else if (err.status>=400 && err.status<500 && ![408,425].includes(err.status)) {
@@ -848,12 +848,19 @@ export async function runDueDeliveries(env) {
      LIMIT 50`,
   ).bind(ts, ts, MAX_RETRIES).all();
   let attempted = 0;
-  for (const delivery of results) if (await attemptDelivery(env, delivery)) attempted++;
+  for (const delivery of results) { try { if (await attemptDelivery(env, delivery)) attempted++; } catch {} }
   return attempted;
 }
 
 export async function schedulePost(env, post, scheduledAt) {
   await ensurePostSchema(env).catch(() => {});
+  const freshPost = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(post.id).first().catch(()=>null);
+  const current = freshPost || post;
+  if (['cancelled','published','expired'].includes(current.status)) {
+    throw Object.assign(new Error('Post yang sudah dibatalkan, tayang, atau kedaluwarsa tidak bisa dijadwalkan lagi'),
+      { status: 409, code: 'post_not_schedulable' });
+  }
+  post = current;
   for (const destinationId of JSON.parse(post.destination_ids)) {
     // Hidupkan delivery macet secara bersyarat status (tidak menyentuh
     // yang sedang 'sending'/'published'/'unknown'), atau sisipkan baru
@@ -871,12 +878,19 @@ export async function schedulePost(env, post, scheduledAt) {
       `INSERT INTO deliveries (id, post_id, destination_id, status, scheduled_at, created_at, updated_at)
        SELECT ?, ?, ?, 'scheduled', ?, ?, ?
         WHERE NOT EXISTS (SELECT 1 FROM deliveries
-          WHERE post_id = ? AND destination_id = ? AND status != 'cancelled')`
+          WHERE post_id = ? AND destination_id = ?)`
     ).bind(crypto.randomUUID(), post.id, destinationId, scheduledAt, now(), now(),
       post.id, destinationId).run().catch(() => {});
   }
-  await env.DB.prepare("UPDATE posts SET status = CASE WHEN EXISTS(SELECT 1 FROM deliveries WHERE post_id=posts.id AND status='unknown') THEN 'action_required' ELSE ? END, scheduled_at = ?, updated_at = ? WHERE id = ?")
-    .bind('scheduled', scheduledAt, now(), post.id).run();
+  // Status jujur: hanya scheduled bila benar ada delivery scheduled;
+  // unknown -> action_required, selain itu hitung dari delivery.
+  const sched = await env.DB.prepare("SELECT COUNT(*) n FROM deliveries WHERE post_id=? AND status IN ('scheduled','retry_wait','sending')").bind(post.id).first().catch(()=>({n:0}));
+  if (Number(sched?.n) > 0) {
+    await env.DB.prepare("UPDATE posts SET status = CASE WHEN EXISTS(SELECT 1 FROM deliveries WHERE post_id=posts.id AND status='unknown') THEN 'action_required' ELSE 'scheduled' END, scheduled_at = ?, updated_at = ? WHERE id = ? AND status NOT IN ('cancelled','published','expired')")
+      .bind(scheduledAt, now(), post.id).run();
+  } else {
+    await refreshPostStatus(env, post.id);
+  }
   return env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(post.id).first();
 }
 
@@ -977,7 +991,7 @@ async function enforceWorkspaceRoute(env, request, url, path) {
   // eksplisit tetap diperiksa modulnya. Gerbang ini fokus workspace bersama.
   let workspaceId = url.searchParams.get('workspace_id');
   let payload = {};
-  if (!workspaceId && ['POST', 'PATCH', 'PUT', 'DELETE'].includes(request.method)) {
+  if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(request.method)) {
     const type = request.headers.get('content-type') || '';
     try {
       if (type.includes('application/json')) payload = await request.clone().json();
@@ -986,19 +1000,21 @@ async function enforceWorkspaceRoute(env, request, url, path) {
         payload = Object.fromEntries(form.entries());
       }
     } catch { payload = {}; }
-    workspaceId = payload.workspace_id || payload.workspaceId || null;
+    workspaceId = workspaceId || payload.workspace_id || payload.workspaceId || null;
   }
   const wsMatch = path.match(/^\/v1\/workspaces\/([^/]+)/);
   if (!workspaceId && wsMatch && wsMatch[1] !== 'main') workspaceId = decodeURIComponent(wsMatch[1]);
-  if (!workspaceId) {
-    for (const [pattern, table] of RESOURCE_TABLES) {
-      const match = path.match(pattern);
-      if (!match) continue;
-      const row = await env.DB.prepare(`SELECT workspace_id, user_id FROM ${table} WHERE id = ?`)
-        .bind(decodeURIComponent(match[1])).first().catch(() => null);
-      workspaceId = row?.workspace_id || null;
-      break;
-    }
+  // Workspace resource dari DB otoritatif: workspace_id=main/sendiri dari
+  // request tidak boleh melewati gerbang role resource bersama.
+  for (const [pattern, table] of RESOURCE_TABLES) {
+    const match = path.match(pattern);
+    if (!match) continue;
+    const resourceId = match[1] ? decodeURIComponent(match[1]) : (payload.id || payload.destination_id || null);
+    if (!resourceId) break;
+    const row = await env.DB.prepare(`SELECT workspace_id, user_id FROM ${table} WHERE id = ?`)
+      .bind(resourceId).first().catch(() => null);
+    if (row?.workspace_id) workspaceId = row.workspace_id;
+    break;
   }
   if (!workspaceId || workspaceId === 'main') return null;
   const userId = await routeActorId(env, request);
@@ -2196,6 +2212,10 @@ async function handleRequestInner(request, env) {
         || (/^\/v1\/billing\/vouchers\/[^/]+$/.test(path) && path !== '/v1/billing/vouchers/validate');
       if (isQrisBillingPath(path) || isBillingVoucherPath(path) || isVoucherAdminPath) {
         const sessionUser = await currentUser(env, request).catch(() => null);
+        if (sessionUser && method === 'POST' && (path === '/v1/billing/qris-invoices' || path === '/v1/billing/invoices')
+            && !merchantConfig(env)) {
+          return fail(503, 'merchant_qr_unavailable', 'QR merchant resmi belum tersedia, invoice tidak dibuat. Jangan bayar ke QR dari sumber lain.');
+        }
         if (sessionUser) {
           if (method === 'POST' && !(await csrfGuard(env, request, url))) return fail(403, 'csrf_failed', 'Permintaan ditolak: asal form tidak cocok. Muat ulang halaman lalu coba lagi.');
           const limited = await enforceRateLimit(env, request, { limit: 60, route: method + ' /v1/billing/qris-invoices' }).catch(() => null);
@@ -3032,6 +3052,8 @@ async function handleRequestInner(request, env) {
           return json(publicPost(fresh));
         }
         if (!action && method === 'DELETE') {
+          const sending = await env.DB.prepare("SELECT COUNT(*) n FROM deliveries WHERE post_id=? AND status='sending'").bind(post.id).first().catch(()=>({n:0}));
+          if (Number(sending?.n) > 0) return fail(409, 'post_sending', 'Post sedang dikirim dan belum bisa dihapus. Tunggu hasilnya pasti dulu.');
           await env.DB.prepare('DELETE FROM deliveries WHERE post_id = ?').bind(post.id).run();
           await env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(post.id).run();
           return json({ ok: true });
@@ -3044,11 +3066,14 @@ async function handleRequestInner(request, env) {
           }
           if (!when || Number.isNaN(Date.parse(when))) return fail(400, 'invalid_scheduled_at', 'scheduled_at wajib tanggal ISO, mis. 2026-12-30T12:00:00+07:00, atau queue:true untuk slot jam posting berikutnya');
           if (post.expires_at && Date.parse(when) > Date.parse(post.expires_at)) return fail(400, 'schedule_after_expiry', 'Jadwal tidak boleh melewati expires_at');
-          const scheduled = await schedulePost(env, post, new Date(when).toISOString());
-          return json(publicPost(scheduled), 202);
+          try {
+            const scheduled = await schedulePost(env, post, new Date(when).toISOString());
+            return json(publicPost(scheduled), 202);
+          } catch (err) { return fail(err.status || 400, err.code || 'schedule_failed', err.message); }
         }
         if (action === 'publish-now' && method === 'POST') {
-          await schedulePost(env, post, now());
+          try { await schedulePost(env, post, now()); }
+          catch (err) { return fail(err.status || 400, err.code || 'schedule_failed', err.message); }
           await runDueDeliveries(env);
           const fresh = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(post.id).first();
           const { results } = await env.DB.prepare('SELECT * FROM deliveries WHERE post_id = ?').bind(post.id).all();
@@ -3058,6 +3083,8 @@ async function handleRequestInner(request, env) {
           if (!['draft', 'scheduled', 'action_required', 'partially_published'].includes(post.status)) {
             return fail(409, 'post_not_cancellable', 'Post yang sudah tayang, gagal, atau dibatalkan tidak bisa dibatalkan lagi.');
           }
+          const sending = await env.DB.prepare("SELECT COUNT(*) n FROM deliveries WHERE post_id=? AND status='sending'").bind(post.id).first().catch(()=>({n:0}));
+          if (Number(sending?.n) > 0) return fail(409, 'post_sending', 'Post sedang dikirim dan belum bisa dibatalkan. Tunggu hasilnya pasti dulu.');
           await env.DB.prepare("UPDATE deliveries SET status = 'cancelled', claim_token = NULL, claim_expires_at = NULL, updated_at = ? WHERE post_id = ? AND status IN ('scheduled', 'retry_wait', 'action_required')")
             .bind(now(), post.id).run();
           const cancelledPost = await env.DB.prepare("UPDATE posts SET status = 'cancelled', updated_at = ? WHERE id = ? AND status IN ('draft', 'scheduled', 'action_required', 'partially_published')").bind(now(), post.id).run();

@@ -68,16 +68,24 @@ export async function ensureAuthTables(env) {
 }
 
 async function upsertGoogleUser(env, profile, request = null) {
+  profile = { ...profile, email: String(profile.email || '').trim().toLowerCase() };
   await ensureAuthTables(env);
   const nowIso = new Date().toISOString();
   const bySub = profile.sub
-    ? await env.DB.prepare('SELECT id, provider, password_hash FROM users WHERE google_sub = ?').bind(profile.sub).first()
+    ? await env.DB.prepare('SELECT id, provider, password_hash, email_verified_at FROM users WHERE google_sub = ?').bind(profile.sub).first()
     : null;
-  const existing = bySub || await env.DB.prepare('SELECT id, provider, password_hash FROM users WHERE email = ?').bind(profile.email).first();
+  const existing = bySub || await env.DB.prepare('SELECT id, provider, password_hash, email_verified_at FROM users WHERE lower(email) = ?').bind(profile.email).first();
   if (existing) {
-    // Akun email yang sudah menautkan Google tetap provider email + kata
-    // sandinya; login Google hanya jalan masuk tambahan, bukan pengganti.
-    const provider = existing.password_hash ? (existing.provider || 'email') : 'google';
+    // Pre-hijacking guard: akun email BELUM terverifikasi bisa didaftarkan
+    // penyerang dengan kata sandinya. Login Google pemilik asli tidak boleh
+    // mempertahankan kata sandi itu; cabut kata sandi, token, dan sesi lama.
+    const unverified = !existing.email_verified_at && existing.password_hash;
+    if (unverified) {
+      await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(existing.id).run().catch(()=>{});
+      await env.DB.prepare('UPDATE users SET password_hash=NULL, verify_token_hash=NULL, verify_token_expires_at=NULL WHERE id=?').bind(existing.id).run().catch(()=>{});
+      await env.DB.prepare('UPDATE users SET reset_token_hash=NULL, reset_token_expires_at=NULL, reset_token_issued_at=NULL WHERE id=?').bind(existing.id).run().catch(()=>{});
+    }
+    const provider = !unverified && existing.password_hash ? (existing.provider || 'email') : 'google';
     await env.DB.prepare('UPDATE users SET name = COALESCE(NULLIF(name, \'\'), ?), picture = COALESCE(NULLIF(picture, \'\'), ?), provider = ?, google_sub = COALESCE(google_sub, ?), google_email = COALESCE(google_email, ?), google_connected_at = COALESCE(google_connected_at, ?), email_verified_at = COALESCE(email_verified_at, ?), updated_at = ? WHERE id = ?')
       .bind(profile.name || '', profile.picture || '', provider, profile.sub || null, profile.email, nowIso, nowIso, nowIso, existing.id).run();
     return existing.id;
@@ -91,10 +99,19 @@ async function upsertGoogleUser(env, profile, request = null) {
   } catch (e) {
     // Login pertama bersamaan: yang kalah balapan memakai akun pemenang.
     const winner = (profile.sub
-      ? await env.DB.prepare('SELECT id FROM users WHERE google_sub = ?').bind(profile.sub).first().catch(() => null)
+      ? await env.DB.prepare('SELECT id, provider, password_hash, email_verified_at FROM users WHERE google_sub = ?').bind(profile.sub).first().catch(() => null)
       : null)
-      || await env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(profile.email).first().catch(() => null);
-    if (winner) return winner.id;
+      || await env.DB.prepare('SELECT id, provider, password_hash, email_verified_at FROM users WHERE lower(email) = ?').bind(profile.email).first().catch(() => null);
+    if (winner) {
+      // Pemenang balapan bisa baris email belum terverifikasi: normalisasi sama.
+      if (!winner.email_verified_at && winner.password_hash) {
+        await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(winner.id).run().catch(()=>{});
+        await env.DB.prepare('UPDATE users SET password_hash=NULL, provider=?, google_sub=COALESCE(google_sub,?), google_email=COALESCE(google_email,?), email_verified_at=COALESCE(email_verified_at,?), verify_token_hash=NULL, verify_token_expires_at=NULL, updated_at=? WHERE id=?')
+          .bind('google', profile.sub || null, profile.email, nowIso, nowIso, winner.id).run().catch(()=>{});
+        await env.DB.prepare('UPDATE users SET reset_token_hash=NULL, reset_token_expires_at=NULL, reset_token_issued_at=NULL WHERE id=?').bind(winner.id).run().catch(()=>{});
+      }
+      return winner.id;
+    }
     throw e;
   }
 }
