@@ -418,3 +418,13 @@ test('concurrent evaluations share a single alert slot and do not forward URL de
   assert.doesNotMatch(calls[0].body,/private/);
   env._db.close();
 });
+
+test('persistent cron fault records one D1 row per task per dedupe window',async()=>{
+  const env=makeEnv(), sink=fakeSink();
+  for (let i=0;i<3;i++) await monitorTask('hooks',async()=>{throw new Error('boom');},env,{sink});
+  for (let i=0;i<2;i++) await monitorTask('poll',async()=>({errors:[{}]}),env,{sink});
+  const snap=await operationsSnapshot(env);
+  assert.equal(snap.cron.hooks,1);
+  assert.equal(snap.cron.poll,1);
+  env._db.close();
+});

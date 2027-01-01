@@ -7,6 +7,20 @@ import { recordError } from '../../../packages/shared/src/backend-hardening.js';
 
 // Never forward rejected values, provider responses, task return values or user input.
 const tasks = ['deliveries','hooks','poll','invoices','tokens','idempotency','logs','alerts'];
+// A persistent cron fault runs every minute; record at most one D1 row per
+// task+code per 5 minutes so error_logs cannot flood (console log still
+// fires every run, and 12 rows/hour can still cross the default alert
+// threshold of 10 per hour).
+async function recordCronOnce(env, entry) {
+  try {
+    const since = new Date(Date.now() - 5 * 60000).toISOString();
+    const recent = await env.DB.prepare(
+      `SELECT 1 AS seen FROM error_logs WHERE route = ? AND code = ? AND created_at >= ? LIMIT 1`,
+    ).bind(entry.route, entry.code, since).first();
+    if (recent) return null;
+  } catch { /* table may not exist yet; recordError creates it */ }
+  return recordError(env, entry);
+}
 export function monitorTask(name,work,env,{rethrow=false,sink=console}={}) {
   if (!tasks.includes(name)) throw new Error('Unknown task');
   return observeScheduled(name,async()=>{
@@ -21,11 +35,11 @@ export function monitorTask(name,work,env,{rethrow=false,sink=console}={}) {
       logEvent(env,{route,level:'warn',event:'scheduled_partial'},{sink});
       // No fabricated HTTP status. Do not feed a notification failure back into 5xx alerts.
       if (observabilityStatus(env).d1_error_recording) {
-        await recordError(env,{route,method:'CRON',code:'scheduled_partial',message:'Sebagian pekerjaan perlu diperiksa'});
+        await recordCronOnce(env,{route,method:'CRON',code:'scheduled_partial',message:'Sebagian pekerjaan perlu diperiksa'});
       }
     }
     return result;
-  },env,{rethrow,sink});
+  },env,{rethrow,sink,record:recordCronOnce});
 }
 
 const iso = value => new Date(value).toISOString();

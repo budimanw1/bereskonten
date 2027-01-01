@@ -8,7 +8,7 @@ const actions = {
   'admin.user.extend_trial':'Perpanjang trial','admin.user.change_plan':'Ubah paket',
   'admin.user.disable':'Nonaktifkan akun','admin.user.enable':'Aktifkan akun',
   'admin.users.list':'Daftar pengguna','admin.user.view':'Detail pengguna',
-  'admin.audit.list':'Baca audit log','admin.summary.view':'Baca ringkasan'
+  'admin.audit.list':'Baca audit log','admin.summary.view':'Baca ringkasan','admin.operations.view':'Baca layanan dan antrean'
 };
 const labels = {active:'Aktif',disabled:'Nonaktif',published:'Tayang',scheduled:'Terjadwal',draft:'Draf',
   failed:'Gagal',pending:'Menunggu',action_required:'Perlu tindakan',cancelled:'Dibatalkan',

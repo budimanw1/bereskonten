@@ -1380,7 +1380,7 @@ export async function handleAdminSummary(env, { user, authMethod = 'session', no
   if (operations && authMethod!=='session') return json({error:{code:'session_required',message:'Masuk sebagai super admin.'}},403);
   const data = operations ? await operationsSnapshot(env,now) : await getAdminSummary(env, { now });
   await recordAdminAudit(env, {
-    actor: user, action: 'admin.summary.view', authMethod, now,
+    actor: user, action: operations ? 'admin.operations.view' : 'admin.summary.view', authMethod, now,
   });
   return json({ data });
 }
