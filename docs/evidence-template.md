@@ -37,3 +37,14 @@ Status awal **belum dikumpulkan**. Salin ke ruang privat dengan akses terbatas. 
 - Izin tidak dikembalikan provider atau akses yang belum dapat dibuktikan —
 - Keadaan sesudah token kedaluwarsa, dicabut, ditolak dan disambungkan ulang —
 - Tindakan yang ditahan, bukti tidak terjadi pengiriman kedua, dan pemeriksa —
+
+## Indeks privat per skenario
+
+| Kode lokal | Integrasi dan aksi | SHA dan lingkungan | Sumber izin resmi dan tanggal | Grant efektif | Bukti positif dan menit | Bukti penolakan dan menit | Batas dan kekurangan | Pemeriksa dan keputusan |
+|---|---|---|---|---|---|---|---|---|
+| | | | | | | | | |
+
+- [ ] Bedakan permintaan diterima, status pemrosesan, hasil akhir dan konfirmasi di penerima. Catat perbedaan secara eksplisit.
+- [ ] Cocokkan bukti negatif dengan izin yang sama. Tandai terblokir jika akun resmi, peran, media berizin atau akses pencabutan belum tersedia.
+- [ ] Catat tanggal kedaluwarsa akses, jadwal hapus, pemilik pembersihan dan hasil pemeriksaan redaksi oleh orang kedua.
+- [ ] Tahan penggunaan bukti bila versi, izin atau lingkungan tidak sesuai. Tidak ada persetujuan eksternal yang tersirat dari peninjauan internal.

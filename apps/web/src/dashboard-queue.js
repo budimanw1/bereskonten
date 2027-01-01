@@ -15,7 +15,7 @@ function targetRow(target, labels) {
   const handle = String(target.username || '').trim().replace(/^@/,'');
   const name = target.name || (handle ? '@'+handle : 'Akun tidak tersedia');
   const extra = handle && name.replace(/^@/,'') !== handle ? ' · @'+handle : '';
-  const delivery = target.status ? ' · '+statusText(target.status,labels) : '';
+  const delivery = target.status==='unknown'?' · Hasil belum pasti':target.status ? ' · '+statusText(target.status,labels) : '';
   return `<li><span class="q-icon" aria-hidden="true">${platformIcon(key)}</span>
     <div><strong>${esc(name)}</strong><small>${esc(platform && platform !== '—' ? platform : 'Platform tidak tersedia')}${esc(extra+delivery)}</small></div></li>`;
 }
@@ -33,7 +33,7 @@ function postRow(post, labels, time, history) {
     ? `<details><summary><span class="q-preview">${esc(Array.from(caption).slice(0,150).join(''))}… </span><span class="q-more">Selengkapnya</span><span class="q-less">Ringkas</span></summary><p>${esc(caption)}</p></details>`
     : `<p>${esc(caption || 'Post tanpa caption')}</p>`;
   return `<li class="q-row">
-    <div class="q-content">${content}</div>
+    <div class="q-content">${content}${targets.some(t=>t.status==='unknown')?'<p><strong>Periksa hasil di platform.</strong> Jangan kirim ulang sebelum ada kepastian.</p>':''}</div>
     <div class="q-targets">${targets.length
       ? `<ul aria-label="Akun dan platform">${targets.map(target=>targetRow(target,labels)).join('')}</ul>`
       : '<small>Akun tujuan tidak tersedia</small>'}</div>

@@ -1,32 +1,37 @@
 // Client fragment uses the existing admin element builders. No backend text is inserted.
 export const operationsClient = String.raw`
 let holding=false;
-function recoveryControl(kind,title,item) {
+function recoveryControl(kind,title,item,review=false) {
+  const action=review?'reconcile':'quarantine';
+  const decision=review?(item.verified?'accept':'retain'):undefined;
+  const verb=review?(item.verified?'Terapkan bukti':'Tutup dan tetap tahan'):'Karantina';
+  const effect=review?(item.verified?'Status akan mengikuti bukti yang tercatat.':'Hasil tetap belum pasti dan tercatat di audit.'):'Hasil menjadi belum pasti. Ini tidak membatalkan permintaan yang sudah keluar.';
   const ref=item.ref.slice(0,12);
   const label=title+' · '+ref;
   const feedback=el('p','bk-help');
   feedback.setAttribute('role','status');
-  const control=button('Karantina',async()=>{
-    if (holding || !confirm('Karantina '+label+'? Hasil menjadi belum pasti. Ini tidak membatalkan permintaan yang sudah keluar. Periksa tujuan sebelum tindakan lain.')) return;
+  const control=button(verb,async()=>{
+    if (holding || !confirm(verb+' '+label+'? '+effect+' Tidak ada pengiriman ulang. Perubahan status post dapat memicu notifikasi webhook.')) return;
     holding=true;
     const ticket=revision;
     control.disabled=true;
-    feedback.textContent='Menyimpan karantina dan audit…';
+    feedback.textContent='Menyimpan keputusan dan audit…';
     try {
-      const saved=await api('operations/quarantine',{kind,ref:item.ref,confirm:'quarantine'},'POST');
+      const saved=await api('operations/'+action,{kind,ref:item.ref,confirm:action,decision},'POST');
       if (!saved.ok) throw new Error();
       if (revision!==ticket) return;
       await loadPage(true);
-      if (page==='operations' && revision===ticket+1) notice.textContent='Karantina tercatat. Tidak ada kiriman ulang. '+notice.textContent;
+      if (page==='operations' && revision===ticket+1) notice.textContent='Keputusan tercatat. Tidak ada kiriman ulang. '+notice.textContent;
     } catch(err) {
       if (revision!==ticket) return;
       feedback.textContent=err instanceof AdminError?err.message:'Hasil belum diketahui. Muat ulang dan periksa Audit log.';
+      control.disabled=false;
       feedback.tabIndex=-1;
       feedback.focus();
     } finally { holding=false; }
   });
-  control.setAttribute('aria-label','Karantina '+label);
-  return el('li','stack',el('strong','',label),help((kind==='automation'?'Mulai ':'Batas proses ')+date(item.at)+
+  control.setAttribute('aria-label',verb+' '+label);
+  return el('li','stack',el('strong','',label),help(review?(item.verified?(kind==='hooks'?'Penerima merespons 2xx untuk upaya ini.':'ID dan waktu publikasi tercatat.'):'Bukti belum konklusif. Periksa tujuan bersama pemilik.'):'Periksa hasil di tujuan sebelum melanjutkan.'),help((review?'Waktu catatan ':kind==='automation'?'Mulai ':'Batas proses ')+date(item.at)+
     (item.attempts==null?'':' · '+amount(item.attempts)+' upaya atau klaim')),control,feedback);
 }
 function operationsView(data) {
@@ -75,6 +80,16 @@ function operationsView(data) {
     if (q.kind==='automation') flag(q.total,'Otomasi melewati 30 menit');
     for (const item of q.items||[]) holds.append(recoveryControl(q.kind,title,item));
   }
+  const reviewItems=el('ul','ops-list stack');
+  if (!data.reviews) gaps.push('Daftar rekonsiliasi belum tersedia.');
+  for (const q of data.reviews||[]) {
+    const title=names[q.kind]||'Otomasi DM';
+    if (!q.items) gaps.push('Bukti '+title+' belum dapat dibaca.');
+    for (const item of q.items||[]) reviewItems.append(recoveryControl(q.kind,title,item,true));
+  }
+  const reconciliation=box('Rekonsiliasi hasil',
+    help('Hingga lima kasus per modul. Perubahan status post dapat memicu notifikasi webhook pelanggan. Periksa catatan tujuan bersama pemilik. Respons 2xx menunjukkan permintaan diterima. Pemrosesan lanjutan belum tentu selesai.'),
+    reviewItems.children.length?reviewItems:help('Tidak ada kasus baru dari sumber yang terbaca. Hasil tanpa bukti tetap ditahan setelah ditinjau.'));
   const recovery=box('Pemulihan terbatas',
     help('Maksimal lima proses tertua per modul. Karantina hanya menandai hasil belum pasti. Cocokkan hasil dengan penerima, lalu periksa Audit log.'),
     stats([['Publikasi tertahan',data.overdue?.publishing],['Webhook tertahan',data.overdue?.webhooks]]),
@@ -119,6 +134,6 @@ function operationsView(data) {
   const jobs=box('Tugas terjadwal · 24 jam',...(c?[
     stats(Object.entries(names).map(([key,title])=>[title,c[key]])),
     help('Jumlah kegagalan dan hasil parsial yang tercatat. Angka nol tidak membuktikan cron berjalan. Periksa pemicu dan log eksekusi sebelum mencoba pemulihan.')]:[missing()]));
-  return [overview,recovery,pulsePanel,alerts,delivery,hooks,runs,jobs,configured];
+  return [overview,recovery,reconciliation,pulsePanel,alerts,delivery,hooks,runs,jobs,configured];
 }
 `;

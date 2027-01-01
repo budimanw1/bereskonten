@@ -67,3 +67,25 @@ export async function pulses(db,now) {
     return taskNames.map(name=>pulseState(name,rows.results.find(r=>r.task===name),now));
   } catch { return null; }
 }
+
+export function probeState(rows,now) {
+  if (!rows || rows.length!==taskNames.length) return 'unavailable';
+  if (rows.some(row=>row.overdue || row.stuck)) return 'late';
+  if (rows.some(row=>!Number.isFinite(row.started) || row.started>now || row.success==null)) return 'unavailable';
+  return rows.some(row=>row.lastFailed || ['partial','failure'].includes(row.state))?'degraded':'current';
+}
+
+// A dedicated, short-lived read proof. Never reuse user sessions or admin keys.
+export async function cronProbe(request,env,now=Date.now()) {
+  const headers={'Cache-Control':'private, no-store'};
+  const reject=()=>new Response(null,{status:404,headers});
+  const key=env.CRON_PROBE_SECRET;
+  const proof=/^BK-Probe (\d{13})\.([a-f0-9]{64})$/.exec(request.headers.get('authorization')||'');
+  if (request.method!=='GET' || !proof || typeof key!=='string' || key.length<32 ||
+      Math.abs(Number(proof[1])-now)>60000) return reject();
+  const enc=new TextEncoder();
+  const hmac=await crypto.subtle.importKey('raw',enc.encode(key),{name:'HMAC',hash:'SHA-256'},false,['verify']);
+  const sig=Uint8Array.from(proof[2].match(/../g),v=>parseInt(v,16));
+  if (!await crypto.subtle.verify('HMAC',hmac,sig,enc.encode('GET /health/cron '+proof[1]))) return reject();
+  return Response.json({sample:proof[1],state:probeState(await pulses(env.DB,now),now)},{headers});
+}

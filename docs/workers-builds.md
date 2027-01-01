@@ -12,8 +12,20 @@ Gunakan checkout lengkap pada satu SHA. Konfigurasi kanonis `worker/wrangler.tom
 
 ## Reproduksi dan batasan
 
-Untuk reproduksi gunakan versi Node dan npm yang sama dengan catatan build sumber. Baseline yang disarankan Node 22.19.0 dengan npm bawaannya, tetapi repo belum mem-pin-nya (tidak ada `.nvmrc`/`.node-version`, `package.json` hanya `>=20`); tetapkan lewat mekanisme yang didukung Workers Builds (mis. build variable `NODE_VERSION`) dan catat nilai dashboard-nya, yang saat panduan ini ditulis belum diverifikasi. Catat SHA, versi persis Node/npm/Wrangler, direktori aktif, perintah dan hasil tanpa variabel rahasia. Persyaratan engine aplikasi bukan pin runtime build. Script memakai npx sehingga memerlukan akses registry atau cache yang cocok. Repositori tidak memiliki lockfile root untuk dependensi transitif CLI. Pin langsung tidak menjamin hasil identik per byte.
+Untuk reproduksi gunakan versi Node dan npm yang sama dengan catatan build sumber. Baseline Node 22.19.0 dicatat di `worker/.node-version`. Jika runner tidak membaca berkas tersebut, operator perlu mencocokkan versi build secara eksplisit. Catat versi npm aktual. Pengaturan dashboard belum diverifikasi. Catat SHA, versi persis Node/npm/Wrangler, direktori aktif, perintah dan hasil tanpa variabel rahasia. Persyaratan engine aplikasi bukan pin runtime build. Script memakai npx sehingga memerlukan akses registry atau cache yang cocok. Repositori tidak memiliki lockfile root untuk dependensi transitif CLI. Pin langsung tidak menjamin hasil identik per byte.
 
 Build ini hanya memeriksa bundling saat dijalankan. Jangan menambahkan token akun, secret runtime, migrasi D1 atau perintah deploy ke langkah ini. Pengaitan proyek, trigger cabang, langkah deploy dan preview dikelola terpisah di Cloudflare. Dry-run di langkah build tidak menonaktifkan langkah lain. Panduan ini tidak menyatakan pengaturan produksi telah diperiksa atau diubah.
 
 [Referensi konfigurasi Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/)
+
+## Kontrak kandidat rilis
+
+| Konteks | Direktori aktif | Perintah bundling setelah izin | Konfigurasi |
+|---|---|---|---|
+| Workers Builds | `worker/` | `npm --prefix .. run build:worker` | `worker/wrangler.toml` dari root paket |
+| Reproduksi checkout | root repo | `npm run build:worker` | konfigurasi dan output yang sama |
+
+- [ ] Catat SHA, asal branch, versi Node dari `worker/.node-version`, npm dan Wrangler aktual, manifest input, jalur output bersih dan hasil dry-run. Jangan gunakan output sebelumnya sebagai bukti.
+- [ ] Periksa pemetaan Pages dan Worker di catatan rilis terpisah. Tahan bila versi UI dan API berbeda kontrak, ada perubahan binding, rute, rahasia, cron atau langkah deploy otomatis yang tidak diotorisasi.
+- [ ] Pastikan script pengawas eksternal dan modul SQLite Node tidak diimpor ke Worker. Pengawas menggunakan lingkungan dan penyimpanan sendiri. Rahasia probe hanya untuk runtime setelah persetujuan, tidak diperlukan untuk bundling.
+- [ ] Tahan bila versi Node, registry, CLI atau direktori aktif berbeda tanpa penjelasan. Catat deviasi dan pemiliknya di [runbook](release-verification.md). Rekaman bundling tidak membuktikan kesiapan D1, aksesibilitas atau status layanan.

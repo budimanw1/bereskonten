@@ -1,3 +1,5 @@
+# Build root: worker/ (Node baseline in .node-version). Run from a full checkout.
+# scripts/independent-watch.mjs runs on a separate host only. Never add it as a Worker trigger.
 name = "bereskonten-api"
 # Canonical Worker config. Recommended Workers Builds root: worker/
 # Build step (dry-run bundling): npm --prefix .. run build:worker (root package.json).

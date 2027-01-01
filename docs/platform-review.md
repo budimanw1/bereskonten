@@ -41,3 +41,10 @@ Gunakan [paket bukti per platform](review-evidence.md) untuk menentukan akun, iz
 - [ ] Bandingkan layar persetujuan baru dengan [pemetaan izin](review-evidence.md). Hentikan bila muncul izin di luar cakupan. Periksa koneksi baru secara terpisah dari grant lama.
 - [ ] Rekam keadaan izin kurang, akses dicabut atau kedaluwarsa dengan akun uji resmi. Tunjukkan jalur Akun sosial untuk menyambung ulang lalu bukti akses efektif. Jangan menyimpulkan keberhasilan dari label koneksi.
 - [ ] Jika webhook atau publikasi melewati batas proses, hentikan demo dan cocokkan hasil eksternal. Karantina super admin merupakan tindakan internal. Jangan merekam data operasional atau mengulang hasil yang belum pasti.
+
+## Serah terima internal
+
+- [ ] Gunakan [register integrasi](review-evidence.md#register-pengumpulan-per-integrasi) untuk menentukan skenario dan [indeks privat](evidence-template.md#indeks-privat-per-skenario) untuk menautkan bukti per izin.
+- [ ] Gunakan urutan masuk, persetujuan minimum, pemilihan tujuan, aksi, hasil tujuan, pencabutan, penolakan dan pemulihan. Jika suatu langkah tidak berlaku, dokumentasikan alasannya.
+- [ ] Untuk webhook bedakan respons 2xx dari hasil bisnis penerima. Gunakan bukti di penerima yang dikendalikan tim. Jika status belum pasti, hentikan demonstrasi tanpa mengirim ulang.
+- [ ] Pemeriksa kedua mencocokkan narasi dan waktu bukti dengan SHA dan grant. Pisahkan materi operasional privat, pastikan teks rekaman dapat dibaca dan simpan daftar kekurangan. Jangan mengirim formulir dari alur ini.
