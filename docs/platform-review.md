@@ -48,3 +48,14 @@ Gunakan [paket bukti per platform](review-evidence.md) untuk menentukan akun, iz
 - [ ] Gunakan urutan masuk, persetujuan minimum, pemilihan tujuan, aksi, hasil tujuan, pencabutan, penolakan dan pemulihan. Jika suatu langkah tidak berlaku, dokumentasikan alasannya.
 - [ ] Untuk webhook bedakan respons 2xx dari hasil bisnis penerima. Gunakan bukti di penerima yang dikendalikan tim. Jika status belum pasti, hentikan demonstrasi tanpa mengirim ulang.
 - [ ] Pemeriksa kedua mencocokkan narasi dan waktu bukti dengan SHA dan grant. Pisahkan materi operasional privat, pastikan teks rekaman dapat dibaca dan simpan daftar kekurangan. Jangan mengirim formulir dari alur ini.
+
+## Rangkaian demonstrasi per kode
+
+Gunakan [matriks skenario](review-evidence.md#matriks-izin-dan-pengambilan-bukti). Jalankan hanya setelah izin terpisah. Satu paket privat untuk satu platform, satu SHA dan satu lingkungan. Tentukan lebih dahulu jalur yang diajukan. Skenario di luar cakupan diberi alasan dan pemeriksa, jangan dinyatakan lulus.
+
+1. **Persiapan** — pastikan ada akun resmi yang boleh digunakan, peran pemberi izin, media berhak pakai, tujuan terkontrol, metode pencabutan dan persetujuan pihak penerima. Rekam nama fitur tanpa pengenal pribadi.
+2. **Pilihan izin** — mulai dari keadaan bersih atau dokumentasikan grant sebelumnya. Rekam pilihan minimum, pembatalan dan grant aktual. Untuk jalur manual rekam izin pihak pengelola. Jangan memaksakan skenario OAuth pada bot atau kunci API.
+3. **Aksi utama** — ikuti urutan pada register. Satu tindakan untuk satu hasil. Rekam waktu aplikasi dan tujuan, termasuk perbedaan status awal dan akhir. Hentikan pada hasil ambigu. Jangan paksa aksi ulang untuk memperoleh klip.
+4. **Pembatasan** — ulangi hanya operasi aman setelah pencabutan atau pada ruang kerja pembanding yang diizinkan. Rekam penolakan tanpa akses pihak lain, petunjuk pemulihan dan penyambungan ulang. Hindari bukti yang mengekspos baris alamat atau alat pengembang.
+5. **Penutupan** — periksa transkrip, subtitle, tampilan sempit, fokus keyboard dan redaksi. Cabut akses sementara. Simpan hanya materi yang disetujui di lokasi privat. Minta pemeriksa kedua membuka salinan tersamarkan dan menelusuri setiap izin hingga hasil.
+6. **Tahan paket** bila satu kebutuhan wajib belum punya izin, hasil tujuan, rekaman atau validasi pemeriksa. Peninjauan internal tetap terpisah dari keputusan pengajuan resmi.

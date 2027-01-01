@@ -100,3 +100,32 @@ Cocokkan kembali dengan `apps/api/src/index.js` (rute OAuth, `AUTOMATIC_PLATFORM
 | REST dan MCP | Operasi terotorisasi | Kunci demo dengan izin minimum | Baca data uji, cabut, ulangi permintaan baca | Bukti penolakan tanpa header atau data pelanggan |
 
 Simpan indeks privat per SHA. Setiap aksi wajib memiliki pemilik, bukti positif dan negatif serta pemeriksa kedua. Bila akses tidak tersedia, tandai terblokir beserta alasan. Pisahkan bukti internal pemulihan dari paket eksternal. Perubahan grant, konfigurasi, UI atau SHA memerlukan penilaian ulang bukti terdampak.
+
+## Matriks izin dan pengambilan bukti
+
+Semua baris **belum dibuktikan**. Kode skenario berikut adalah label pengumpulan internal. Satu baris dapat memerlukan beberapa lembar bukti. Pisahkan tiap grant, aksi, jenis akun dan lingkungan. Nama izin diambil dari permintaan atau petunjuk kode, bukan hasil verifikasi portal. Jika peran, produk, versi API atau consent aktual berbeda, hentikan demonstrasi fitur terkait dan catat selisihnya.
+
+| Kode | Kemampuan yang diimplementasikan | Akses yang perlu dicocokkan dengan portal dan akun resmi | Bukti positif yang harus diambil | Pembanding negatif dan batas |
+|---|---|---|---|---|
+| GO-1 | Login dan tautkan Google | `openid email profile` pada klien yang sesuai | Masuk, tampilkan sesi yang benar, tautkan dari Profil | Batalkan tautan saat consent, sesi utama tidak berganti. Jangan gabungkan dengan YouTube |
+| FB-1 | Sinkronisasi dan publikasi Fanspage | Peran Halaman dan daftar izin aktual dari `config_id` Meta | Pilih aset, jadwalkan, cocokkan satu hasil di Halaman | Aset tak dipilih tidak boleh dapat dipakai. Scope efektif tidak dapat disimpulkan dari repositori |
+| FB-2 | Komentar dan DM | Periksa `pages_manage_engagement` serta `pages_messaging` yang disebut handler dan syarat akses baca terpisah | Rekam balasan, aturan komentar, DM diterima sekali | Cabut akses pesan, jangan ulangi kiriman ambigu. Pisahkan webhook masuk dan polling |
+| IG-1 | Sinkronisasi tujuan profesional dan foto | Konfigurasi Meta, akses aset terhubung, izin publikasi dan baca media | Pilih tujuan, foto berizin, proses, hasil akhir | Akun tidak berwenang atau izin ditolak. Foto tidak membuktikan dukungan video |
+| IG-2 | Komentar dan pesan Instagram | Cek `instagram_manage_comments` dan `instagram_manage_messages` serta grant baca yang berlaku | Komentar pemicu, satu DM dan jejak masuk sesuai sumber | Periksa penolakan setelah pencabutan dan batas percakapan. Jangan gunakan pesan pelanggan |
+| TH-1 | Profil dan publikasi | `threads_basic`, `threads_content_publish` | Profil, teks atau gambar, hasil di Threads | Bedakan pembuatan container dari terbit. Cabut izin dan rekam status sambung ulang |
+| TH-2 | Balasan, insight, mention | `threads_read_replies`, `threads_manage_replies`, `threads_manage_insights`, `threads_manage_mentions` | Satu klip terpisah per operasi baca atau tulis | Data kosong tetap kosong. Akses baca tidak membuktikan izin membalas |
+| TT-1 | Profil, statistik dan daftar video | `user.info.basic`, `user.info.profile`, `user.info.stats`, `video.list` | Tunjukkan field atau daftar yang benar-benar tersedia per izin | Jika field tidak muncul, blokir bukti terkait. Catat sandbox dan batas akun |
+| TT-2 | Draf foto dan Direct Post | `video.upload` dan `video.publish` secara terpisah | Pilih mode, privasi, kirim sekali, periksa hasil dari akun tujuan | Tolak salah satu grant. ID inisialisasi tidak membuktikan terbit |
+| YT-1 | Channel, daftar dan unggah | `youtube.readonly`, `youtube.upload` | Pilih channel, tunjukkan privasi, pemrosesan dan hasil | Bukti unggah terpisah dari visibilitas publik |
+| YT-2 | Komentar dan analitik | `youtube.force-ssl` dan `yt-analytics.readonly` | Rekam masing-masing operasi pada channel berizin | Grant login Google tidak menggantikan keduanya. Rekam penolakan terpisah |
+| LI-1 | Profil dan post anggota | `openid profile w_member_social` | Konfirmasi profil dan kiriman anggota | Jangan klaim email atau baca post dari izin tulis |
+| LI-2 | Organisasi opsional | Bila diaktifkan, cek `r_organization_admin`, `r_organization_social`, `w_organization_social` dan peran | Pemilihan organisasi, baca dan publikasi masing-masing | Gunakan pembanding tanpa peran. Blokir bila produk atau override belum dikonfirmasi |
+| PI-1 | Profil, board, Pin | `user_accounts:read`, `boards:read`, `pins:write`, serta `pins:read` bila diminta | Pilih board, buat Pin, buktikan pembacaan terpisah | Cek pembatasan Trial dan override. Jangan membuat board |
+| TG-1 | Pengiriman bot ke tujuan | Operator bot dan izin channel/grup | Rekam pemilihan tujuan, teks atau foto dan bukti penerima | Perlihatkan izin dicabut. Pengelolaan izin manual, pengiriman lewat bot tanpa consent OAuth |
+| X-1 | Tindakan manual bila tujuan tersedia | Akses pemilik pada platform, tanpa grant OAuth otomatis di dispatcher | Perlihatkan status perlu tindakan, hasil pemilik bila ada | Bila tidak muncul, tandai terblokir. Jangan demonstrasikan autopost |
+| DC-1 | Tindakan manual Discord bila tersedia | Peran pemilik pada tujuan, tanpa grant otomatis di dispatcher | Rekam jalur yang terlihat tanpa URL privat | Bila tujuan tidak tersedia, dokumentasikan batas. Jangan gunakan webhook pelanggan |
+| SH-1 | Penawaran, tautan dan draf afiliasi | Akses mitra Shopee dan hak per operasi | Perlihatkan satu alur baca hingga draf dengan data berizin | Akses belum diberikan memblokir demo. Jangan menyimpulkan komisi |
+| API-1 | REST dan MCP | Kunci uji terbatas per operasi dan pemilik | Rekam baca sah di masing-masing antarmuka | Cabut akses dan cek penolakan lintas workspace. Bukti internal terpisah |
+| WH-1 | Webhook keluar | Sesi pemilik, endpoint resmi terkontrol, origin yang diizinkan | Pilih event, bukti verifikasi tanda tangan dan satu penerimaan | Tujuan ditolak, upaya terputus, deduplikasi dan rekonsiliasi. Jangan rekam rahasia atau panel admin |
+
+**Sumber inventaris** — `apps/api/src/index.js`, `google-auth.js`, `platform-permissions.js`, `linkedin.js`, `pinterest.js`, `automations.js` dan `hook-dispatch.js` di direktori yang sama. Cek kembali grant yang dikembalikan setelah refresh. Semua rekaman, status persetujuan dan keputusan reviewer harus berasal dari pemilik resmi.

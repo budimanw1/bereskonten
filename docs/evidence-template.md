@@ -48,3 +48,20 @@ Status awal **belum dikumpulkan**. Salin ke ruang privat dengan akses terbatas. 
 - [ ] Cocokkan bukti negatif dengan izin yang sama. Tandai terblokir jika akun resmi, peran, media berizin atau akses pencabutan belum tersedia.
 - [ ] Catat tanggal kedaluwarsa akses, jadwal hapus, pemilik pembersihan dan hasil pemeriksaan redaksi oleh orang kedua.
 - [ ] Tahan penggunaan bukti bila versi, izin atau lingkungan tidak sesuai. Tidak ada persetujuan eksternal yang tersirat dari peninjauan internal.
+
+## Manifest privat per paket
+
+Salin per kode [matriks](review-evidence.md#matriks-izin-dan-pengambilan-bukti). Nama berkas privat disarankan `<kode>-<sha-pendek>-<lingkungan>-<urutan>-<jenis>` tanpa identitas akun. Jangan menyalin URL akses sementara ke repo.
+
+| Artefak | Referensi privat dan versi | Waktu UTC / menit rekaman | Pemeriksa dan hasil |
+|---|---|---|---|
+| Persetujuan pemilik dan peran | | | |
+| Permintaan kode, versi produk dan konfigurasi portal | | | |
+| Consent atau otorisasi aktual per izin | | | |
+| Aksi aplikasi dan status awal | | | |
+| Hasil akhir di tujuan terkontrol | | | |
+| Penolakan, isolasi dan pemulihan | | | |
+| Transkrip, redaksi dan aksesibilitas | | | |
+| Pencabutan, pembersihan dan tanggal hapus | | | |
+
+Keputusan awal **belum dikumpulkan**. Catat untuk setiap baris jika terblokir, perlu revisi, tidak berlaku dengan alasan, atau ditinjau internal. Lampirkan pemilik kekurangan, tenggat dan perubahan yang memicu perekaman ulang. Arsipkan versi lama sebagai kedaluwarsa sesuai kebijakan penyimpanan. Jangan menyatakan persetujuan eksternal dari manifest ini.

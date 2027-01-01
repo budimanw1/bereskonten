@@ -147,7 +147,11 @@ progress::-webkit-progress-bar{background:var(--bk-line)}
 #content .ops-list :is(button,[tabindex]):focus-visible{outline:3px solid var(--bk-focus);outline-offset:2px}
 @media(max-width:36rem){#content .ops-list.stack button{width:100%}}
 .ops-list.stack button{justify-self:start;white-space:normal;max-width:100%}
-.ops-list [tabindex]{scroll-margin-block:6rem}
+.ops-list [tabindex],#notice{scroll-margin-block:6rem}
+#notice:focus-visible{outline:3px solid var(--bk-focus);outline-offset:2px}
+#content .ops-list button{min-block-size:max(44px,2.75rem);min-inline-size:44px;line-height:1.5}
+#content .metrics :is(b,p){overflow-wrap:anywhere;white-space:normal}
+@media(forced-colors:active){#content :is(button,[tabindex]):focus-visible{outline:3px solid Highlight}}
 .ops-list{margin:0;padding-inline-start:1.4rem;display:grid;gap:.5rem}
 #output,#notice,#title,#sidebar .bk-nav{overflow-wrap:anywhere}
 #sidebar .bk-nav,#content .bk-button{min-width:44px;min-height:max(44px,2.75rem);height:auto;white-space:normal}

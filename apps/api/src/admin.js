@@ -89,36 +89,42 @@ export async function ensureAdminSchema(env) {
     ['target_type', 'TEXT'], ['target_id', 'TEXT'],
     ['before_value', 'TEXT'], ['after_value', 'TEXT'], ['reason', 'TEXT'],
   ]);
-  if (usersReady) {
+  if (usersReady && !(await env.DB.prepare('SELECT id FROM admin_migrations WHERE id=?')
+      .bind(ADMIN_STAGE2_MIGRATION_ID).first())) {
     // Data lama tanpa status dianggap aktif; tidak ada akun yang
     // tiba-tiba nonaktif karena migrasi.
     await env.DB.prepare(
       "UPDATE users SET status = 'active' WHERE status IS NULL OR status = ''"
-    ).run().catch(() => {});
+    ).run();
+    let indexed=true;
     for (const sql of ADMIN_STAGE2_INDEXES) {
-      try { await env.DB.prepare(sql).run(); } catch {}
+      try { await env.DB.prepare(sql).run(); } catch { indexed=false; }
     }
-    await env.DB.prepare('INSERT OR IGNORE INTO admin_migrations (id, applied_at) VALUES (?, ?)')
+    if (indexed) await env.DB.prepare('INSERT OR IGNORE INTO admin_migrations (id, applied_at) VALUES (?, ?)')
       .bind(ADMIN_STAGE2_MIGRATION_ID, new Date().toISOString()).run().catch(() => {});
   }
   // Migrasi bootstrap satu kali: akun pemilik lama yang sebelumnya lolos
   // lewat email hardcoded kini ditetapkan di database. Setelah migrasi ini
   // tercatat, penetapan super admin hanya lewat database/migrasi berikutnya.
+  if (!usersReady) return;
   const bootstrapId = '2026-12-31-super-admin-bootstrap';
-  const applied = await env.DB.prepare('SELECT id FROM admin_migrations WHERE id = ?')
-    .bind(bootstrapId).first().catch(() => null);
+  // A failed read must not be treated as permission to repeat a bootstrap.
+  const applied=await env.DB.prepare('SELECT id FROM admin_migrations WHERE id=?').bind(bootstrapId).first();
   if (!applied) {
-    await env.DB.prepare('UPDATE users SET is_admin = 1 WHERE lower(email) = ?')
-      .bind('devnoca@gmail.com').run().catch(() => {});
-    await env.DB.prepare('INSERT OR IGNORE INTO admin_migrations (id, applied_at) VALUES (?, ?)')
-      .bind(bootstrapId, new Date().toISOString()).run().catch(() => {});
+    await env.DB.batch([
+      env.DB.prepare(`UPDATE users SET is_admin=1 WHERE lower(email)=?
+        AND NOT EXISTS(SELECT 1 FROM admin_migrations WHERE id=?)`)
+        .bind('devnoca@gmail.com',bootstrapId),
+      env.DB.prepare('INSERT OR IGNORE INTO admin_migrations(id,applied_at) VALUES(?,?)')
+        .bind(bootstrapId,new Date().toISOString())
+    ]);
   }
 }
 
 export async function isSuperAdmin(env, user) {
   if (!user?.id) return false;
-  await ensureAdminSchema(env).catch(() => {});
-  const row = await env.DB.prepare('SELECT is_admin FROM users WHERE id = ?')
+  try { await ensureAdminSchema(env); } catch { return false; }
+  const row = await env.DB.prepare("SELECT is_admin FROM users WHERE id = ? AND status='active'")
     .bind(user.id).first().catch(() => null);
   return Number(row?.is_admin) === 1;
 }

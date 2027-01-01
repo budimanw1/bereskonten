@@ -1,0 +1,11 @@
+[Unit]
+Description=Observe BeresKonten once per minute on an independent host
+
+[Timer]
+OnCalendar=*-*-* *:*:00 UTC
+AccuracySec=1s
+Persistent=false
+Unit=bereskonten-watch.service
+
+[Install]
+WantedBy=timers.target
