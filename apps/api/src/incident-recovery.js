@@ -57,14 +57,14 @@ export async function overdueQueues(db,now) {
 }
 
 // requireSuperAdmin handles the account, role and CSRF guard before this check.
-export function holdRequestAllowed(request,authMethod,origin) {
+export function holdRequestAllowed(request,authMethod,origin,action='quarantine') {
   return authMethod==='session' && request.method==='POST' && !!origin && origin!=='null' &&
-    request.headers.get('origin')===origin && request.headers.get('x-bk-action')==='quarantine' &&
+    request.headers.get('origin')===origin && request.headers.get('x-bk-action')===action &&
     /^application\/json(?:;|$)/i.test(request.headers.get('content-type')||'');
 }
 
-export function validHold(input) {
-  return input?.confirm==='quarantine' && typeof input.kind==='string' && Object.hasOwn(sources,input.kind) && typeof input.ref==='string' && /^[a-f0-9]{64}$/.test(input.ref);
+export function validHold(input,action='quarantine') {
+  return input?.confirm===action && typeof input.kind==='string' && Object.hasOwn(sources,input.kind) && typeof input.ref==='string' && /^[a-f0-9]{64}$/.test(input.ref);
 }
 
 // Caller must pass the authenticated actor after role, origin, CSRF and rate checks.
@@ -77,12 +77,100 @@ export async function quarantine(db,actor,input,now=Date.now()) {
   const condition=`id=? AND ${s.predicate} AND ${s.stamp}=? AND ${s.attempts} IS ?`;
   const args=[row.id,s.cutoff(now),row.stamp,row.attempts];
   const id=crypto.randomUUID();
-  const result=await db.batch([
+  const writes=[
     db.prepare(`INSERT INTO admin_audit_logs(id,actor_user_id,action,auth_method,target_type,target_id,reason,created_at)
       SELECT ?,?,'admin.operations.quarantine','session',?,?,'Batas proses terlewati, hasil belum pasti',?
       FROM ${s.table} WHERE ${condition}`).bind(id,actor,kind,input.ref,iso(now),...args),
     db.prepare(`UPDATE ${s.table} SET ${s.hold} WHERE ${condition}
       AND EXISTS(SELECT 1 FROM admin_audit_logs WHERE id=?)`).bind(...args,id)
-  ]);
+  ];
+  if (kind==='deliveries') writes.push(parentUpdate(db,row.id,id,now));
+  const result=await db.batch(writes);
   return result[1].meta?.changes===1;
+}
+
+
+// One correlated UPDATE avoids overwriting newer sibling progress with an old JS snapshot.
+export const parentStatus=`CASE
+  WHEN EXISTS(SELECT 1 FROM deliveries WHERE post_id=posts.id AND status='unknown') THEN 'action_required'
+  WHEN NOT EXISTS(SELECT 1 FROM deliveries WHERE post_id=posts.id AND status IS NOT 'published') THEN 'published'
+  WHEN EXISTS(SELECT 1 FROM deliveries WHERE post_id=posts.id AND status IN ('action_required','needs_reauth')) THEN 'action_required'
+  WHEN EXISTS(SELECT 1 FROM deliveries WHERE post_id=posts.id AND status IN ('scheduled','retry_wait','sending')) THEN 'scheduled'
+  WHEN EXISTS(SELECT 1 FROM deliveries WHERE post_id=posts.id AND status='published') THEN 'partially_published'
+  ELSE 'failed' END`;
+function parentUpdate(db,deliveryId,audit,now) {
+  return db.prepare(`UPDATE posts SET status=${parentStatus},updated_at=?
+    WHERE id=(SELECT post_id FROM deliveries WHERE id=?) AND status!='cancelled'
+      AND EXISTS(SELECT 1 FROM admin_audit_logs WHERE id=?)`).bind(iso(now),deliveryId,audit);
+}
+
+// These are local records only. Never infer acceptance from a lease, elapsed time or a missing failure.
+const reviewSources={
+  deliveries:{stamp:'updated_at',attempt:'coalesce(attempts,0)',state:'status',
+    proof:`attempts>0 AND published_at=updated_at AND published_at IS NOT NULL AND julianday(published_at) IS NOT NULL
+      AND julianday(published_at)<=julianday('now','+5 minutes')
+      AND coalesce(reported_manually,0)=0
+      AND trim(coalesce(provider_message_id,'')) NOT IN ('','null','undefined','false','0','NaN')`,
+    apply:"status='published',error=NULL"},
+  hooks:{stamp:'occurred_at',attempt:'coalesce(claims,0)',state:'state',
+    proof:`EXISTS(SELECT 1 FROM hook_attempts a WHERE a.job_id=q.id AND a.user_id=q.user_id
+      AND a.hook_id=q.hook_id AND a.event=q.event AND a.attempt=q.claims
+      AND a.outcome='delivered' AND a.http_status BETWEEN 200 AND 299)`,
+    apply:"state='delivered'"},
+  automation:{stamp:'created_at',attempt:'0',state:'status',proof:'0'}
+};
+
+async function reviews(db,kind) {
+  const {table}=sources[kind];
+  const {stamp,attempt,state,proof}=reviewSources[kind];
+  const sql=`SELECT q.id,${stamp} AS stamp,${attempt} AS attempts,
+    CASE WHEN ${proof} THEN 1 ELSE 0 END AS verified FROM ${table} q WHERE q.${state}='unknown'`;
+  const pending=`SELECT x.* FROM (${sql}) x WHERE NOT EXISTS(
+    SELECT 1 FROM operations_reviews r WHERE r.kind=? AND r.item=x.id AND r.attempt=x.attempts
+      AND r.stamp IS x.stamp AND r.verified=x.verified)`;
+  const rows=await db.prepare(pending+' ORDER BY verified DESC,stamp,id LIMIT 5').bind(kind).all();
+  return Promise.all(rows.results.map(async row=>({...row,pending,
+    ref:await reference('review:'+kind+':'+row.verified,row)})));
+}
+
+async function ensureReviewSchema(db) {
+  await db.prepare(`CREATE TABLE IF NOT EXISTS operations_reviews(
+    audit TEXT PRIMARY KEY,kind TEXT NOT NULL,item TEXT NOT NULL,attempt INTEGER NOT NULL,
+    stamp TEXT,verified INTEGER NOT NULL,UNIQUE(kind,item,attempt,stamp,verified))`).run();
+}
+export async function reviewList(db) {
+  await ensureReviewSchema(db);
+  return Promise.all(sourcesList.map(async kind=>{
+    try {
+      const rows=await reviews(db,kind);
+      return {kind,items:rows.map(({ref,verified,stamp})=>({ref,verified:!!verified,
+        at:Number.isFinite(Date.parse(stamp))?iso(Date.parse(stamp)):null}))};
+    } catch { return {kind,items:null}; }
+  }));
+}
+
+// Unknown without a receipt stays terminal even when a reviewer closes the investigation.
+// A later receipt changes the fingerprint, so it can be considered separately.
+export async function reconcile(db,actor,input,now=Date.now()) {
+  if (!actor || !validHold(input,'reconcile')) return false;
+  await ensureReviewSchema(db);
+  const kind=input.kind, source=reviewSources[kind];
+  const row=(await reviews(db,kind)).find(r=>r.ref===input.ref);
+  if (!row || input.decision!==(row.verified?'accept':'retain')) return false;
+  const id=crypto.randomUUID();
+  const writes=[
+    db.prepare(`INSERT INTO operations_reviews(audit,kind,item,attempt,stamp,verified)
+      SELECT ?,?,id,attempts,stamp,verified FROM (${row.pending})
+      WHERE id=? AND attempts=? AND stamp IS ? AND verified=?`)
+      .bind(id,kind,kind,row.id,row.attempts,row.stamp,row.verified),
+    db.prepare(`INSERT INTO admin_audit_logs(id,actor_user_id,action,auth_method,target_type,target_id,reason,created_at)
+      SELECT ?,?,'admin.operations.reconcile','session',?,?,?,?
+      FROM operations_reviews WHERE audit=?`).bind(id,actor,kind,input.ref,
+        row.verified?'Bukti penerimaan tercatat':'Ditinjau tanpa bukti konklusif, tetap ditahan',iso(now),id)
+  ];
+  if (row.verified && source.apply) writes.push(db.prepare(`UPDATE ${sources[kind].table} SET ${source.apply}
+    WHERE id=? AND ${source.state}='unknown' AND EXISTS(SELECT 1 FROM operations_reviews WHERE audit=?)`).bind(row.id,id));
+  if (kind==='deliveries') writes.push(parentUpdate(db,row.id,id,now));
+  const result=await db.batch(writes);
+  return result[0].meta?.changes===1;
 }

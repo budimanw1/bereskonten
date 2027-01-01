@@ -1,6 +1,6 @@
 import { guardPublishing, grantList, reconnectMessage, expiryMs } from './platform-permissions.js';
-import { quarantine, holdRequestAllowed, validHold, deliveryLimit } from './incident-recovery.js';
-import { dueTasks } from './heartbeat.js';
+import { reconcile, parentStatus, quarantine, holdRequestAllowed, validHold, deliveryLimit } from './incident-recovery.js';
+import { dueTasks, cronProbe } from './heartbeat.js';
 import { monitorTask, evaluateOperations } from './operations.js';
 import { merchantConfig, merchantQr } from './merchant-qr.js';
 import { referralPage } from './referral-ledger.js';
@@ -685,14 +685,9 @@ async function sendToPlatform(env, destination, post, text) {
 }
 
 async function refreshPostStatus(env, postId) {
-  const { results } = await env.DB.prepare('SELECT status FROM deliveries WHERE post_id = ?').bind(postId).all();
-  if (!results.length) return;
-  let status;
-  if (results.every((d) => d.status === 'published')) status = 'published';
-  else if (results.some((d) => d.status === 'published')) status = 'partially_published';
-  else if (results.every((d) => ['failed', 'expired', 'cancelled', 'needs_reauth', 'unknown'].includes(d.status))) status = 'failed';
-  else if (results.some((d) => d.status === 'action_required')) status = 'action_required';
-  if (status) await env.DB.prepare('UPDATE posts SET status = ?, updated_at = ? WHERE id = ?').bind(status, now(), postId).run();
+  await env.DB.prepare(`UPDATE posts SET status=${parentStatus},updated_at=?
+    WHERE id=? AND status!='cancelled' AND EXISTS(SELECT 1 FROM deliveries WHERE post_id=posts.id)`)
+    .bind(now(),postId).run();
 }
 
 export async function attemptDelivery(env, delivery) {
@@ -753,9 +748,17 @@ export async function attemptDelivery(env, delivery) {
     const active=await env.DB.prepare("SELECT 1 FROM deliveries WHERE id=? AND status='sending' AND claim_token=? AND claim_expires_at>?").bind(delivery.id,claimToken,now()).first();
     if (!active) return false;
     const result = await sendToPlatform(env, destination, post, text);
-    if (!result?.provider_message_id || ['undefined','null'].includes(result.provider_message_id)) throw new Error('Konfirmasi belum tersedia');
+    if (!result?.provider_message_id || ['undefined','null','false','0','NaN'].includes(String(result.provider_message_id).trim())) throw new Error('Konfirmasi belum tersedia');
     confirmed=true;
-    await update({ status: 'published', error: null, provider_message_id: result.provider_message_id, published_at: now() });
+    const time=now();
+    const saved=await update({status:'published',error:null,provider_message_id:result.provider_message_id,published_at:time});
+    // A late receipt after quarantine belongs only to this exact attempt. Do not send again.
+    if (saved.meta?.changes===0 && ['facebook','instagram','threads','telegram','youtube','linkedin','pinterest'].includes(destination.platform)) {
+      await env.DB.prepare(`UPDATE deliveries SET provider_message_id=?,published_at=?,updated_at=?
+        WHERE id=? AND post_id=? AND destination_id=? AND status='unknown' AND attempts=?
+        AND claim_token IS NULL AND provider_message_id IS NULL AND published_at IS NULL`)
+        .bind(result.provider_message_id,time,time,delivery.id,post.id,destination.id,attempts).run();
+    }
   } catch (err) {
     if (confirmed) throw new Error('Konfirmasi tayang belum tercatat. Periksa platform.');
     if (err.code === 'needs_reauth') await update({ status:'needs_reauth',error:'Periksa izin dan hubungkan ulang akun sosial.' });
@@ -820,7 +823,15 @@ export async function runDueDeliveries(env) {
   // Delivery milik akun nonaktif dilewati cron (ditahan), termasuk post
   // lama tanpa user_id yang pemilik workspace-nya nonaktif.
   // Retry lama tanpa bukti penolakan eksplisit harus diperiksa manual.
-  await env.DB.prepare("UPDATE deliveries SET status='unknown',error='Periksa hasil di platform',updated_at=? WHERE status='retry_wait' AND coalesce(error,'')!='HTTP 429' AND next_attempt_at<=?").bind(ts,ts).run();
+  const legacy="status='retry_wait' AND coalesce(error,'')!='HTTP 429' AND (next_attempt_at IS NULL OR next_attempt_at<=?)";
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE posts SET status='action_required',updated_at=? WHERE status!='cancelled'
+      AND id IN (SELECT post_id FROM deliveries WHERE ${legacy})`).bind(ts,ts),
+    env.DB.prepare(`UPDATE deliveries SET status='unknown',error='Periksa hasil di platform',
+      claim_token=NULL,claim_expires_at=NULL,
+      updated_at=CASE WHEN provider_message_id IS NOT NULL AND published_at=updated_at THEN updated_at ELSE ? END
+      WHERE ${legacy}`).bind(ts,ts)
+  ]);
   const { results } = await env.DB.prepare(
     `SELECT d.* FROM deliveries d
      JOIN posts p ON p.id = d.post_id
@@ -860,7 +871,7 @@ export async function schedulePost(env, post, scheduledAt) {
     ).bind(crypto.randomUUID(), post.id, destinationId, scheduledAt, now(), now(),
       post.id, destinationId).run().catch(() => {});
   }
-  await env.DB.prepare('UPDATE posts SET status = ?, scheduled_at = ?, updated_at = ? WHERE id = ?')
+  await env.DB.prepare("UPDATE posts SET status = CASE WHEN EXISTS(SELECT 1 FROM deliveries WHERE post_id=posts.id AND status='unknown') THEN 'action_required' ELSE ? END, scheduled_at = ?, updated_at = ? WHERE id = ?")
     .bind('scheduled', scheduledAt, now(), post.id).run();
   return env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(post.id).first();
 }
@@ -1316,20 +1327,24 @@ async function handleRequestInner(request, env) {
         for (const r of statusRows) { counts.total += r.n; if (counts[r.status] !== undefined) counts[r.status] = r.n; }
         const perPage = 20;
         const queueView = url.searchParams.get('view') === 'history' ? 'history' : 'scheduled';
-        const queueStatuses = queueView === 'history' ? ['published','failed','cancelled'] : ['scheduled','publishing','draft','action_required','retry_wait','pending'];
+        const queueStatuses = queueView === 'history' ? ['published','partially_published','failed','cancelled'] : ['scheduled','publishing','draft','action_required','retry_wait','pending'];
         const queueCounts = { scheduled: 0, history: 0 };
-        for (const r of statusRows) queueCounts[['published','failed','cancelled'].includes(r.status) ? 'history' : 'scheduled'] += r.n;
+        for (const r of statusRows) queueCounts[['published','partially_published','failed','cancelled'].includes(r.status) ? 'history' : 'scheduled'] += r.n;
         const number = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10) || 1);
         const pagesCount = Math.max(1, Math.ceil(queueCounts[queueView] / perPage));
         const { results: posts } = await env.DB.prepare(`SELECT * FROM posts WHERE (user_id = ? OR workspace_id IN (${ph})) AND status IN (${queueStatuses.map(() => '?').join(',')}) ORDER BY COALESCE(scheduled_at, created_at) ${queueView === 'history' ? 'DESC' : 'ASC'} LIMIT ? OFFSET ?`).bind(...scope, ...queueStatuses, perPage, (number - 1) * perPage).all().catch(() => ({ results: [] }));
         const destById = new Map(destinations.map(d => [d.id, d]));
         const postIds = posts.map(p => p.id);
-        const deliveries = postIds.length ? (await env.DB.prepare(`SELECT d.post_id, d.destination_id, d.status, dest.name, dest.username, dest.platform FROM deliveries d LEFT JOIN destinations dest ON dest.id = d.destination_id WHERE d.post_id IN (${postIds.map(() => '?').join(',')})`).bind(...postIds).all().catch(() => ({ results: [] }))).results : [];
+        const deliveries = postIds.length ? (await env.DB.prepare(`SELECT d.post_id, d.destination_id, d.status FROM deliveries d WHERE d.post_id IN (${postIds.map(() => '?').join(',')})`).bind(...postIds).all().catch(() => ({ results: [] }))).results : [];
         for (const p of posts) {
           const rows = deliveries.filter(d => d.post_id === p.id);
           let ids = [];
           try { ids = JSON.parse(p.destination_ids || '[]'); } catch {}
-          p.targets = rows.length ? rows.map(d => ({ name: d.name || d.username || 'Akun terputus', username: d.username, platform: d.platform || '—', status: d.status }))
+          p.targets = rows.length ? rows.map(d => {
+            const visible=destById.get(d.destination_id);
+            return {name:visible?.name || visible?.username || 'Akun tidak tersedia',
+              username:visible?.username,platform:visible?.platform || '—',status:d.status};
+          })
             : ids.map(id => destById.get(id)).filter(Boolean).map(d => ({ name: d.name || d.username || d.id, username: d.username, platform: d.platform, status: p.status }));
         }
         const { results: actRows } = await env.DB.prepare(`SELECT substr(created_at,1,10) AS day, COUNT(*) AS n FROM posts WHERE created_at >= date('now','-29 days') AND (user_id = ? OR workspace_id IN (${ph})) GROUP BY day`).bind(...scope).all().catch(() => ({ results: [] }));
@@ -2106,6 +2121,7 @@ async function handleRequestInner(request, env) {
       if (path === '/googlef9f24a794e08daa6.html') return new Response('google-site-verification: googlef9f24a794e08daa6.html\n', { headers: { 'content-type': 'text/html; charset=utf-8' } });
       if (path === '/sitemap.xml') { const base='https://bereskonten.pages.dev'; const urls=['/','/login','/register','/terms','/privacy','/docs',...Object.keys(DOC_PAGES).filter(Boolean).map(s=>'/docs/'+s)]; const xml='<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'+urls.map(u=>`  <url><loc>${base}${u}</loc></url>`).join('\n')+'\n</urlset>\n'; return new Response(xml,{headers:{'content-type':'application/xml; charset=utf-8'}}); }
       if (path === '/robots.txt') return new Response('User-agent: *\nAllow: /\nDisallow: /dashboard\nDisallow: /dashboard/\nDisallow: /v1/\nDisallow: /auth/\nSitemap: https://bereskonten.pages.dev/sitemap.xml\n',{headers:{'content-type':'text/plain; charset=utf-8'}});
+      if (path === '/health/cron') return cronProbe(request,env);
       if (path === '/health') return json({ ok: true, service: 'bereskonten', version: '0.1.0' });
       if (path === '/health/ready') { let db=false; try{db=Boolean(await env.DB.prepare('SELECT 1 AS ok').first());}catch{} const email=emailProviderStatus(env); const media=mediaStorageStatus(env); return json({ok:db,service:'bereskonten',version:'0.1.0',checks:{database:db,token_encryption_configured:hasTokenEncryptionKey(env),email_configured:email.configured,email_provider:email.provider,media_storage_configured:media.configured,meta_webhook_configured:Boolean(env.META_WEBHOOK_VERIFY_TOKEN),qris_listener_configured:qrisListenerConfigured(env),pinterest_configured:Boolean(env.PINTEREST_CLIENT_ID&&env.PINTEREST_CLIENT_SECRET),observability:observabilityReadiness(env)}},db?200:503); }
       const publicMedia=path.match(/^\/media\/([^/]+)$/); if(publicMedia&&(method==='GET'||method==='HEAD')) return serveMedia(env,decodeURIComponent(publicMedia[1]),{request});
@@ -2220,16 +2236,18 @@ async function handleRequestInner(request, env) {
             csrfGuard: () => csrfGuard(env, request, url),
           });
           if (!gate.ok) return gate.response;
-          if (path==='/v1/admin/operations/quarantine') {
-            if (!holdRequestAllowed(request,authMethod,trustedOrigin(request,url)))
+          if (path==='/v1/admin/operations/quarantine' || path==='/v1/admin/operations/reconcile') {
+            const action=path.endsWith('/reconcile')?'reconcile':'quarantine';
+            if (!holdRequestAllowed(request,authMethod,trustedOrigin(request,url),action))
               return fail(403,'forbidden','Akses ditolak.');
-            if (!validHold(adminBody)) return fail(400,'invalid_hold','Konfirmasi diperlukan.');
+            if (!validHold(adminBody,action)) return fail(400,'invalid_hold','Konfirmasi diperlukan.');
             try {
               const limit=await enforceRateLimit(env,request,{limit:5,windowSeconds:60,
-                route:'admin.operations.quarantine',apiKeyId:user.id,failClosed:true});
+                route:'admin.operations.'+action,apiKeyId:user.id,failClosed:true});
               if (limit) return limit;
               await ensureAdminSchema(env);
-              return await quarantine(env.DB,user.id,adminBody) ? json({ok:true}) :
+              const resolve=action==='reconcile'?reconcile:quarantine;
+              return await resolve(env.DB,user.id,adminBody) ? json({ok:true}) :
                 fail(409,'state_changed','Status telah berubah. Muat ulang panel.');
             } catch { return fail(503,'hold_unavailable','Periksa audit sebelum mencoba lagi.'); }
           }

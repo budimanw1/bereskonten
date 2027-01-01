@@ -631,7 +631,7 @@ export async function maybeSendErrorAlert(env = {}, {
 export async function notifyIncident(env,kind,evaluation,{
   now=Date.now(),sink=console,fetchImpl=globalThis.fetch
 }={}) {
-  if (!['error','cron','deliveries','hooks','automation'].includes(kind)) throw new Error('Unknown signal');
+  if (!['error','cron','deliveries','hooks','automation','reconcile'].includes(kind)) throw new Error('Unknown signal');
   const active=evaluation.alert?1:0;
   const stamp=new Date(now).toISOString();
   const past=now-evaluation.cooldown_minutes*60000;

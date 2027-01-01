@@ -2,6 +2,31 @@
 
 ## 2 Januari 2027
 
+- Pengawas independen, rekonsiliasi karantina, dan kesiapan bukti
+  rilis (PR #46): runner satu putaran untuk penjadwal di luar aplikasi
+  membaca kesehatan HTTP dan probe heartbeat cron bertanda tangan
+  HMAC, menyimpan slot per sinyal di SQLite lokal, dan mengirim
+  peringatan, pengingat, serta transisi pulih; notifikasi yang belum
+  terkonfirmasi dicoba lagi dengan identitas yang sama sebelum
+  transisi berikutnya, dan sumber tidak terbaca tidak dianggap sehat.
+  Pengawas belum diaktifkan: masih perlu host terpisah, penyimpanan
+  persisten, secret khusus, dan tujuan notifikasi resmi. Panel
+  Operasi super admin kini merekonsiliasi hasil karantina maksimal
+  lima kasus per modul: hanya bukti publikasi langsung yang sesuai
+  atau respons 2xx pada upaya webhook yang sama yang diterapkan,
+  DM terlambat memerlukan tanda terima, dan tanpa bukti konklusif
+  status tetap `unknown` tanpa replay; keputusan dan audit tercatat
+  dalam satu batch bersyarat dan status post induk diperbarui dari
+  status target terbaru, termasuk `partially_published` yang kini
+  tampil di riwayat antrean dengan label Indonesia. Register bukti
+  per integrasi, indeks bukti privat, pemeriksaan redaksi, skenario
+  keputusan rilis dan rollback, serta baseline Node 22.19.0 untuk
+  Workers Builds diperkuat. Harga, nominal, perhitungan, dan hak
+  paket tidak berubah, dan review platform tidak diajukan. Batas
+  jujur: aktivasi pengawas, bukti akun/izin resmi dan rekaman demo,
+  email, R2, QRIS, review platform, Workers Builds terbukti sukses,
+  dan WCAG browser nyata belum selesai.
+
 - Heartbeat cron, karantina antrean, penguatan izin platform, dan
   kesiapan rilis (PR #45): satu registri jadwal menggerakkan delapan
   tugas cron dan deteksi keterlambatan; panel Operasi menampilkan

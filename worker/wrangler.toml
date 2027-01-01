@@ -1,3 +1,5 @@
+# Build root: worker/ (Node baseline in .node-version). Run from a full checkout.
+# scripts/independent-watch.mjs runs on a separate host only. Never add it as a Worker trigger.
 name = "bereskonten-api"
 # Canonical Worker config. Recommended Workers Builds root: worker/
 # Build step (dry-run bundling): npm --prefix .. run build:worker (root package.json).
@@ -31,6 +33,7 @@ database_id = "5045ac45-cfe2-478a-8a85-3569a95d8139"
 #   wrangler secret put PINTEREST_CLIENT_ID
 #   wrangler secret put PINTEREST_CLIENT_SECRET
 #   wrangler secret put THREADS_ACCESS_TOKEN
+#   wrangler secret put CRON_PROBE_SECRET  # pengawas eksternal, belum diaktifkan
 
 [vars]
 # Pinterest masih Trial: API base sandbox adalah var biasa (bukan secret),

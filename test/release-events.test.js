@@ -307,6 +307,9 @@ test('holds compare lease and attempt, require confirmation and fail closed with
   const now=Date.UTC(2027,0,2);
   db.exec(`CREATE TABLE deliveries(id TEXT PRIMARY KEY,status,attempts,claim_expires_at,claim_token,error,scheduled_at,next_attempt_at);
     INSERT INTO deliveries VALUES ('p','sending',1,'2027-01-01','private-lease',NULL,NULL,NULL);
+    CREATE TABLE posts(id TEXT PRIMARY KEY,status,updated_at);
+    INSERT INTO posts VALUES ('parent','scheduled',NULL);
+    ALTER TABLE deliveries ADD COLUMN post_id TEXT DEFAULT 'parent';
     CREATE TABLE hook_jobs(id TEXT PRIMARY KEY,state,claims,lease_until,lease,due);
     INSERT INTO hook_jobs VALUES ('w','sending',1,1,'private-lease',NULL);
     CREATE TABLE automation_runs(id TEXT PRIMARY KEY,status,created_at,error);
@@ -333,6 +336,7 @@ test('holds compare lease and attempt, require confirmation and fail closed with
   assert.equal(db.prepare('SELECT count(*) n FROM admin_audit_logs').get().n,3);
   assert.equal(db.prepare('SELECT state FROM hook_jobs').get().state,'unknown');
   assert.equal(db.prepare('SELECT status FROM deliveries').get().status,'unknown');
+  assert.equal(db.prepare('SELECT status FROM posts').get().status,'action_required');
   db.exec("UPDATE deliveries SET status='scheduled',scheduled_at='2027-01-01'; UPDATE hook_jobs SET state='queued',claims=3");
   assert.deepEqual(await overdueQueues(DB,now),{publishing:1,webhooks:1});
   db.close();
@@ -381,4 +385,100 @@ test('quarantine requires a session and explicit same-origin JSON intent after t
     {'content-type':'text/plain'},{'x-bk-action':''}]) {
     assert.equal(holdRequestAllowed(make(change),'session',origin),false);
   }
+});
+
+import { transition, cooldown, retryAfter } from '../scripts/watch-policy.mjs';
+import { probeState, cronProbe, taskNames } from '../apps/api/src/heartbeat.js';
+import { reconcile, reviewList } from '../apps/api/src/incident-recovery.js';
+
+test('external watch distinguishes missing telemetry, deduplicates and needs positive recovery',async()=>{
+  const rows=taskNames.map(()=>({started:10,success:10}));
+  assert.equal(probeState(null,20),'unavailable');
+  assert.equal(probeState(rows,20),'current');
+  rows[0].stuck=true;
+  assert.equal(probeState(rows,20),'late');
+  assert.equal((await cronProbe(new Request('https://example.org/health/cron'),{})).status,404);
+  const first=transition(null,'ok',10);
+  assert.equal(first.event,null);
+  const lost=transition(first,'late',20);
+  assert.equal(lost.event,'alert');
+  assert.equal(transition(lost,'unavailable',30).event,null);
+  const retry=transition(lost,'late',20+retryAfter);
+  assert.equal(retry.event,'alert');
+  assert.equal(retry.id,lost.id);
+  assert.equal(retry.at,lost.at);
+  assert.equal(transition(lost,'ok',10),null);
+  // Recovery cannot replace an unconfirmed alert; it is sent first.
+  const stillAlert=transition(lost,'ok',20+retryAfter);
+  assert.equal(stillAlert.event,'alert');
+  assert.equal(stillAlert.id,lost.id);
+  const recovered=transition({...stillAlert,pending:false},'ok',40+retryAfter);
+  assert.equal(recovered.event,'resolved');
+  assert.notEqual(recovered.id,lost.id);
+  assert.equal(transition({...recovered,pending:false},'ok',50+cooldown).event,null);
+  const delivered={...lost,pending:false};
+  assert.equal(transition(delivered,'late',20+retryAfter).event,null);
+  assert.equal(transition(delivered,'late',20+cooldown).event,'alert');
+});
+
+test('reconciliation uses matching receipts only and never reopens an unknown send',async()=>{
+  const {DB,_db:db}=makeDb();
+  db.exec(`CREATE TABLE admin_audit_logs(id PRIMARY KEY,actor_user_id,action,auth_method,target_type,target_id,reason,created_at);
+    CREATE TABLE hook_jobs(id PRIMARY KEY,state,claims,occurred_at,user_id,hook_id,event);
+    INSERT INTO hook_jobs VALUES('w','unknown',2,'2027-01-01','owner','endpoint','event');
+    CREATE TABLE hook_attempts(job_id,user_id,hook_id,event,attempt,outcome,http_status);
+    INSERT INTO hook_attempts VALUES('w','other','endpoint','event',2,'delivered',200);
+    INSERT INTO hook_attempts VALUES('w','owner','endpoint','event',1,'delivered',200);
+    CREATE TABLE posts(id PRIMARY KEY,status,updated_at);
+    INSERT INTO posts VALUES('p','scheduled',NULL);
+    CREATE TABLE destinations(id PRIMARY KEY,platform);
+    INSERT INTO destinations VALUES('d','telegram');
+    CREATE TABLE deliveries(id PRIMARY KEY,status,attempts,updated_at,provider_message_id,published_at,destination_id,post_id,error,reported_manually INTEGER DEFAULT 0);
+    INSERT INTO deliveries VALUES('x','unknown',1,'2027-01-01',NULL,NULL,'d','p',NULL,0);
+    INSERT INTO deliveries VALUES('y','published',1,'2027-01-01',NULL,NULL,'d','p',NULL,0);`);
+  // Reconcile must not depend on a prior snapshot creating its table.
+  assert.equal(await reconcile(DB,'admin',{kind:'hooks',confirm:'reconcile',ref:'0'.repeat(64),decision:'retain'}),false);
+  const request=async kind=>{
+    const [item]=(await reviewList(DB)).find(s=>s.kind===kind).items;
+    return {kind,confirm:'reconcile',ref:item.ref,decision:item.verified?'accept':'retain'};
+  };
+  const hook=await request('hooks');
+  assert.equal(hook.decision,'retain');
+  assert.equal(await reconcile(DB,'admin',{...hook,decision:'accept'}),false);
+  db.exec("INSERT INTO hook_attempts VALUES('w','owner','endpoint','event',2,'delivered',204)");
+  assert.equal(await reconcile(DB,'admin',hook),false);
+  const verified=await request('hooks');
+  assert.equal(await reconcile(DB,'admin',verified),true);
+  assert.equal(await reconcile(DB,'admin',verified),false);
+  assert.equal(db.prepare('SELECT state FROM hook_jobs').get().state,'delivered');
+  const post=await request('deliveries');
+  assert.equal(await reconcile(DB,'admin',post),true);
+  assert.equal(db.prepare('SELECT status FROM posts').get().status,'action_required');
+  assert.equal(await reconcile(DB,'admin',post),false);
+  db.exec("UPDATE deliveries SET provider_message_id='receipt',published_at=updated_at WHERE id='x'");
+  db.exec("INSERT INTO deliveries VALUES('z','failed',1,'2027-01-01',NULL,NULL,'d','p',NULL,0)");
+  assert.equal(await reconcile(DB,'admin',await request('deliveries')),true);
+  assert.equal(db.prepare('SELECT status FROM posts').get().status,'partially_published');
+  assert.equal(db.prepare('SELECT count(*) n FROM admin_audit_logs').get().n,3);
+  db.close();
+});
+
+import { createHmac } from 'node:crypto';
+test('external probe rejects expired proofs and discloses only aggregate state',async()=>{
+  const env=makeDb();
+  env.CRON_PROBE_SECRET=crypto.randomUUID();
+  const now=Date.UTC(2027,0,2);
+  const signature=createHmac('sha256',env.CRON_PROBE_SECRET).update('GET /health/cron '+now).digest('hex');
+  const request=new Request('https://example.org/health/cron',{headers:{Authorization:'BK-Probe '+now+'.'+signature}});
+  assert.equal((await cronProbe(request,env,now+60001)).status,404);
+  const missing=await cronProbe(request,env,now);
+  assert.deepEqual(await missing.json(),{sample:String(now),state:'unavailable'});
+  for (const name of taskNames) {
+    const token=await beginPulse(env.DB,name,now);
+    await endPulse(env.DB,token,'success',now);
+  }
+  const available=await cronProbe(request,env,now);
+  assert.match(available.headers.get('cache-control'),/no-store/);
+  assert.deepEqual(await available.json(),{sample:String(now),state:'current'});
+  env._db.close();
 });

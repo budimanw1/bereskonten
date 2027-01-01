@@ -20,7 +20,7 @@ import { escapeUI as esc } from '../../../packages/ui/src/ui-system.js';
 import { pageStyles } from '../../../packages/ui/src/dashboard-page-styles.js';
 
 const titles = {overview:'Dasbor',compose:'Buat post',queue:'Antrean',calendar:'Kalender',ideas:'Papan ide',links:'Tautan',inbox:'Kotak masuk',stats:'Statistik'};
-const statuses = {scheduled:'Terjadwal',published:'Tayang',draft:'Draf',failed:'Gagal',publishing:'Diproses',action_required:'Perlu tindakan',retry_wait:'Menunggu coba lagi',pending:'Menunggu',cancelled:'Dibatalkan'};
+const statuses = {scheduled:'Terjadwal',published:'Tayang',draft:'Draf',failed:'Gagal',publishing:'Diproses',action_required:'Perlu tindakan',retry_wait:'Menunggu coba lagi',pending:'Menunggu',cancelled:'Dibatalkan',partially_published:'Sebagian tayang',unknown:'Hasil belum pasti'};
 const action = (url,label) => `<a class="db-action" href="${esc(url)}">${label}</a>`;
 const time = value => value && Number.isFinite(new Date(value).getTime()) ? new Date(value).toLocaleString('id-ID',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Jakarta'}) : '—';
 

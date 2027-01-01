@@ -77,3 +77,26 @@ README 2 Januari 2027 mencatat peninjauan publik Meta, TikTok dan Google belum s
 ## Rujukan untuk pemeriksa internal
 
 Cocokkan kembali dengan `apps/api/src/index.js` (rute OAuth, `AUTOMATIC_PLATFORMS`, `sendToPlatform`, `pollAutomations`), `google-auth.js`, `linkedin.js`, `pinterest.js` dan `apps/web/src/legacy-views.js` pada SHA yang direkam. Kode menunjukkan apa yang diminta aplikasi. Portal dan hasil demonstrasi menentukan apa yang benar-benar tersedia.
+
+
+## Register pengumpulan per integrasi
+
+**Semua bukti dalam tabel ini masih belum dikumpulkan.** Gunakan satu [lembar bukti](evidence-template.md) per baris dan pecah lagi per izin atau aksi di bagian rinci di atas. Gerbang berikut menjelaskan apa yang harus dikonfirmasi pemilik melalui akun dan portal resmi. Ketersediaan kode tidak menentukan kelayakan review.
+
+| Integrasi | Jalur kode | Akses resmi yang perlu dibuktikan | Urutan demo | Batas dan bukti yang masih kurang |
+|---|---|---|---|---|
+| Google | Login dan penautan | Klien OAuth, identitas, email, profil | Masuk, tautkan dari sesi aktif, batalkan | Rekaman isolasi sesi dan pencabutan, tanpa menyimpulkan akses YouTube |
+| Facebook | Fanspage, publikasi, komentar | Konfigurasi Meta, hak kelola Halaman, izin per tindakan | Pilih Halaman, kirim foto, cocokkan tujuan | Tangkapan consent tersamarkan dan hasil Halaman, pisahkan akses DM |
+| Instagram | Foto profesional, otomasi komentar | Aset profesional, izin terbit, komentar dan pesan | Pilih akun, terbitkan foto, picu komentar berizin | Bukti DM tunggal dan asal polling atau webhook, tanpa klaim video |
+| Threads | Teks, gambar, balasan, mention, insight | Grant Threads per fitur | Terbitkan, buka balasan, tampilkan statistik | Bukti hak baca dan tulis terpisah termasuk akses ditolak |
+| TikTok | Draf foto dan permintaan Direct Post | Akun yang diizinkan dan grant sesuai mode | Pilih mode, tunjukkan privasi, periksa hasil di TikTok | Bukti pemrosesan akhir, sandbox dan privasi efektif |
+| YouTube | Channel, unggah, komentar, analitik | Channel dan persetujuan API terpisah per fitur | Pilih channel, unggah, cek pemrosesan dan visibilitas | Bukti hasil akhir serta akses analitik dan komentar |
+| LinkedIn | Anggota dan organisasi opsional | Produk anggota, peran dan grant organisasi bila diaktifkan | Tunjukkan identitas tujuan lalu hasil publikasi | Bukti profil tidak mencakup Page atau akses baca |
+| Pinterest | Profil, board dan Pin | Produk, akun dan board yang tersedia | Pilih board, buat Pin, cocokkan hasil | Bukti izin efektif dan batas Trial, tanpa membuat board |
+| Telegram | Bot pengirim | Izin bot untuk tujuan terkontrol | Kirim pesan dan cocokkan di tujuan | Rekaman penerima tanpa token atau identitas anggota |
+| X | Tujuan manual bila tersedia | Akses akun tujuan dari pemilik | Lihat tindakan manual | Bukti keberadaan jalur UI, jangan klaim otomatis |
+| Discord | Tujuan manual bila tersedia | Akses tujuan dari pemilik | Tampilkan kebutuhan tindakan | Bukti UI atau catatan terblokir, tanpa URL webhook |
+| Shopee | Penawaran, tautan, draf | Akses mitra pemilik | Baca penawaran, susun tautan dan draf | Bukti akses mitra dan hasil aktual, tanpa klaim komisi |
+| REST dan MCP | Operasi terotorisasi | Kunci demo dengan izin minimum | Baca data uji, cabut, ulangi permintaan baca | Bukti penolakan tanpa header atau data pelanggan |
+
+Simpan indeks privat per SHA. Setiap aksi wajib memiliki pemilik, bukti positif dan negatif serta pemeriksa kedua. Bila akses tidak tersedia, tandai terblokir beserta alasan. Pisahkan bukti internal pemulihan dari paket eksternal. Perubahan grant, konfigurasi, UI atau SHA memerlukan penilaian ulang bukti terdampak.

@@ -1,4 +1,4 @@
-import { inspectQueue, overdueQueues, sourcesList } from './incident-recovery.js';
+import { reviewList, inspectQueue, overdueQueues, sourcesList } from './incident-recovery.js';
 import { taskNames as tasks, beginPulse, endPulse, pulses } from './heartbeat.js';
 import { mediaStorageStatus } from './media-storage.js';
 import { emailProviderStatus } from './email-provider.js';
@@ -103,7 +103,7 @@ export async function operationsSnapshot(env,now=Date.now()) {
     meta:!!env.META_WEBHOOK_VERIFY_TOKEN
   };
   const queues=await Promise.all(sourcesList.map(kind=>inspectQueue(db,kind,now).catch(()=>({kind,total:null,items:[]}))));
-  return {queues,overdue:await overdueQueues(db,now),generated_at:at,heartbeats:await pulses(db,now),configured,database:database?.ok===1,deliveries,hooks,automation,cron,
+  return {queues,reviews:await reviewList(db).catch(()=>null),overdue:await overdueQueues(db,now),generated_at:at,heartbeats:await pulses(db,now),configured,database:database?.ok===1,deliveries,hooks,automation,cron,
     alerts:{...policy,recording:observabilityStatus(env).d1_error_recording,
       count:errors?.count??null,latest_at:errors?.latest_at??null,last_slot_at:slot?.last_alert_at??null,
       triggered:errors?.alert??null}};
@@ -124,6 +124,11 @@ export async function evaluateOperations(env) {
       checks.push(Promise.resolve({kind:'cron',count:failed.length}));
     }
   }
+  checks.push((async()=>{
+    const reviews=await reviewList(env.DB);
+    if (!reviews || reviews.some(r=>!r.items)) throw new Error('reviews_unavailable');
+    return {kind:'reconcile',count:reviews.reduce((n,r)=>n+r.items.length,0)};
+  })());
   const reports=await Promise.allSettled(checks);
   const available=reports.filter(r=>r.status==='fulfilled').map(r=>r.value);
   results.push(...await Promise.all(available.map(({kind,count})=>notifyIncident(env,kind,
