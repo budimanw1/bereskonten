@@ -305,7 +305,9 @@ test('UTC cadence, empty history, real zero duration, overlapping and late runs'
 test('holds compare lease and attempt, require confirmation and fail closed without audit',async()=>{
   const {DB,_db:db}=makeDb();
   const now=Date.UTC(2027,0,2);
-  db.exec(`CREATE TABLE deliveries(id TEXT PRIMARY KEY,status,attempts,claim_expires_at,claim_token,error,scheduled_at,next_attempt_at);
+  db.exec(`CREATE TABLE users(id PRIMARY KEY,is_admin,status);
+    INSERT INTO users VALUES ('actor',1,'active'),('disabled',1,'disabled');
+    CREATE TABLE deliveries(id TEXT PRIMARY KEY,status,attempts,claim_expires_at,claim_token,error,scheduled_at,next_attempt_at);
     INSERT INTO deliveries VALUES ('p','sending',1,'2027-01-01','private-lease',NULL,NULL,NULL);
     CREATE TABLE posts(id TEXT PRIMARY KEY,status,updated_at);
     INSERT INTO posts VALUES ('parent','scheduled',NULL);
@@ -313,7 +315,12 @@ test('holds compare lease and attempt, require confirmation and fail closed with
     CREATE TABLE hook_jobs(id TEXT PRIMARY KEY,state,claims,lease_until,lease,due);
     INSERT INTO hook_jobs VALUES ('w','sending',1,1,'private-lease',NULL);
     CREATE TABLE automation_runs(id TEXT PRIMARY KEY,status,created_at,error);
-    INSERT INTO automation_runs VALUES ('a','processing','2027-01-01',NULL),('b','processing','2027-01-01T23:59:00.000Z',NULL);`);
+    INSERT INTO automation_runs VALUES ('a','processing','2027-01-01',NULL),('b','processing','2027-01-01T23:59:00.000Z',NULL);
+    ALTER TABLE deliveries ADD COLUMN destination_id TEXT DEFAULT 'dest';
+    ALTER TABLE hook_jobs ADD COLUMN user_id TEXT DEFAULT 'u1';
+    ALTER TABLE hook_jobs ADD COLUMN hook_id TEXT DEFAULT 'h1';
+    ALTER TABLE hook_jobs ADD COLUMN event TEXT DEFAULT 'post.published';
+    ALTER TABLE automation_runs ADD COLUMN automation_id TEXT DEFAULT 'rule1';`);
   const input=async kind=>{
     const q=await inspectQueue(DB,kind,now);
     assert.equal(q.total,1);
@@ -330,6 +337,7 @@ test('holds compare lease and attempt, require confirmation and fail closed with
   assert.equal(await quarantine(DB,'actor',stale,now),false);
   for (const kind of ['deliveries','hooks','automation']) {
     const action=await input(kind);
+    assert.equal(await quarantine(DB,'disabled',action,now),false);
     assert.equal(await quarantine(DB,'actor',action,now),true);
     assert.equal(await quarantine(DB,'actor',action,now),false);
   }
@@ -423,7 +431,9 @@ test('external watch distinguishes missing telemetry, deduplicates and needs pos
 
 test('reconciliation uses matching receipts only and never reopens an unknown send',async()=>{
   const {DB,_db:db}=makeDb();
-  db.exec(`CREATE TABLE admin_audit_logs(id PRIMARY KEY,actor_user_id,action,auth_method,target_type,target_id,reason,created_at);
+  db.exec(`CREATE TABLE users(id PRIMARY KEY,is_admin,status);
+    INSERT INTO users VALUES ('admin',1,'active'),('ordinary',0,'active');
+    CREATE TABLE admin_audit_logs(id PRIMARY KEY,actor_user_id,action,auth_method,target_type,target_id,reason,created_at);
     CREATE TABLE hook_jobs(id PRIMARY KEY,state,claims,occurred_at,user_id,hook_id,event);
     INSERT INTO hook_jobs VALUES('w','unknown',2,'2027-01-01','owner','endpoint','event');
     CREATE TABLE hook_attempts(job_id,user_id,hook_id,event,attempt,outcome,http_status);
@@ -448,6 +458,7 @@ test('reconciliation uses matching receipts only and never reopens an unknown se
   db.exec("INSERT INTO hook_attempts VALUES('w','owner','endpoint','event',2,'delivered',204)");
   assert.equal(await reconcile(DB,'admin',hook),false);
   const verified=await request('hooks');
+  assert.equal(await reconcile(DB,'ordinary',verified),false);
   assert.equal(await reconcile(DB,'admin',verified),true);
   assert.equal(await reconcile(DB,'admin',verified),false);
   assert.equal(db.prepare('SELECT state FROM hook_jobs').get().state,'delivered');
@@ -455,8 +466,11 @@ test('reconciliation uses matching receipts only and never reopens an unknown se
   assert.equal(await reconcile(DB,'admin',post),true);
   assert.equal(db.prepare('SELECT status FROM posts').get().status,'action_required');
   assert.equal(await reconcile(DB,'admin',post),false);
-  db.exec("UPDATE deliveries SET provider_message_id='receipt',published_at=updated_at WHERE id='x'");
+  db.exec("UPDATE deliveries SET provider_message_id='receipt',updated_at='2020-01-01',published_at='2020-01-01' WHERE id='x'");
   db.exec("INSERT INTO deliveries VALUES('z','failed',1,'2027-01-01',NULL,NULL,'d','p',NULL,0)");
+  const staleReceipt=await request('deliveries');
+  db.exec("UPDATE deliveries SET provider_message_id='replacement' WHERE id='x'");
+  assert.equal(await reconcile(DB,'admin',staleReceipt),false);
   assert.equal(await reconcile(DB,'admin',await request('deliveries')),true);
   assert.equal(db.prepare('SELECT status FROM posts').get().status,'partially_published');
   assert.equal(db.prepare('SELECT count(*) n FROM admin_audit_logs').get().n,3);
@@ -481,4 +495,54 @@ test('external probe rejects expired proofs and discloses only aggregate state',
   assert.match(available.headers.get('cache-control'),/no-store/);
   assert.deepEqual(await available.json(),{sample:String(now),state:'current'});
   env._db.close();
+});
+
+import { retryDelay, validSnapshot } from '../scripts/watch-policy.mjs';
+import { reviewCounts } from '../apps/api/src/incident-recovery.js';
+
+test('watch backoff preserves the event and rejects inconsistent snapshots',()=>{
+  const outage=transition(null,'late',100);
+  assert.equal(validSnapshot(outage),true);
+  assert.equal(validSnapshot({...outage,id:'other'}),false);
+  assert.equal(validSnapshot({...outage,active:false}),false);
+  const retry=transition(outage,'ok',100+retryAfter);
+  assert.equal(retry.id,outage.id);
+  assert.equal(transition(retry,'ok',100+2*retryAfter).event,null);
+  assert.equal(transition(retry,'ok',100+3*retryAfter).event,'alert');
+  assert.equal(retryDelay(12),cooldown);
+});
+
+test('reconciliation count is independent of visible controls and missing sources stay unknown',async()=>{
+  const {DB,_db}=makeDb();
+  _db.exec('CREATE TABLE automation_runs(id PRIMARY KEY,automation_id,created_at,status)');
+  for (let i=0;i<8;i++) _db.prepare("INSERT INTO automation_runs VALUES(?,'rule','2026-01-01','unknown')").run(i);
+  const totals=await reviewCounts(DB);
+  assert.equal(totals.find(q=>q.kind==='hooks').count,null);
+  assert.equal(totals.find(q=>q.kind==='automation').count,8);
+  const view=(await reviewList(DB)).find(q=>q.kind==='automation');
+  assert.equal(view.count,8);
+  assert.equal(view.items.length,5);
+  assert.doesNotMatch(JSON.stringify(view),/rule/);
+  _db.close();
+});
+
+import { ensureAdminSchema } from '../apps/api/src/admin.js';
+import { evaluateOperations } from '../apps/api/src/operations.js';
+
+test('Bootstrap super admin menunggu pemilik Google terverifikasi', async () => {
+  const env = makeDb();
+  env._db.exec(`CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT, is_admin INTEGER DEFAULT 0);
+    INSERT INTO users VALUES ('u1','devnoca@gmail.com',0);`);
+  await ensureAdminSchema(env);
+  assert.equal(env._db.prepare('SELECT is_admin FROM users').get().is_admin, 0);
+  assert.equal(env._db.prepare("SELECT count(*) n FROM admin_migrations WHERE id LIKE '%bootstrap'").get().n, 0);
+  env._db.exec("UPDATE users SET email_verified_at='2027-01-02T00:00:00Z', google_sub='g1'");
+  await ensureAdminSchema(env);
+  assert.equal(env._db.prepare('SELECT is_admin FROM users').get().is_admin, 1);
+  assert.equal(env._db.prepare("SELECT count(*) n FROM admin_migrations WHERE id LIKE '%bootstrap'").get().n, 1);
+});
+
+test('Evaluasi operasi sumber tidak terbaca tercatat parsial', async () => {
+  const env = makeDb();
+  assert.equal((await evaluateOperations(env)).partial, true);
 });

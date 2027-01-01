@@ -1,10 +1,10 @@
-import { reviewList, inspectQueue, overdueQueues, sourcesList } from './incident-recovery.js';
+import { reviewCounts, expiredCount, reviewList, inspectQueue, overdueQueues, sourcesList } from './incident-recovery.js';
 import { taskNames as tasks, beginPulse, endPulse, pulses } from './heartbeat.js';
 import { mediaStorageStatus } from './media-storage.js';
 import { emailProviderStatus } from './email-provider.js';
 import { hasTokenEncryptionKey } from '../../../packages/shared/src/security.js';
 import { maybeSendErrorAlert, notifyIncident, alertWindow, alertConfig, observabilityStatus, observeScheduled, logEvent } from './observability.js';
-import { day, retention } from './hook-policy.js';
+import { day, retention, queueLimit } from './hook-policy.js';
 import { recordError } from '../../../packages/shared/src/backend-hardening.js';
 
 // Never forward rejected values, provider responses, task return values or user input.
@@ -84,8 +84,9 @@ export async function operationsSnapshot(env,now=Date.now()) {
       count(*) FILTER (WHERE state='sending' AND lease_until<=?) AS expired,
       count(*) FILTER (WHERE state='failed') AS failed,
       count(*) FILTER (WHERE state='blocked') AS blocked,
-      count(*) FILTER (WHERE state='unknown') AS uncertain
-      FROM hook_jobs WHERE occurred_at>=? AND state IN ('queued','sending','failed','blocked','unknown')`,now,now,iso(now-retention)),
+      count(*) FILTER (WHERE state='unknown') AS uncertain,
+      count(*) FILTER (WHERE state='unknown' AND occurred_at<=?) AS near_expiry
+      FROM hook_jobs WHERE occurred_at>=? AND state IN ('queued','sending','failed','blocked','unknown')`,now,now,iso(now-retention+day),iso(now-retention)),
     read(db,`SELECT count(*) FILTER (WHERE status='processing') AS processing,
       count(*) FILTER (WHERE status='unknown') AS uncertain,
       count(*) FILTER (WHERE status='failed' AND created_at>=?) AS failed,
@@ -103,7 +104,16 @@ export async function operationsSnapshot(env,now=Date.now()) {
     meta:!!env.META_WEBHOOK_VERIFY_TOKEN
   };
   const queues=await Promise.all(sourcesList.map(kind=>inspectQueue(db,kind,now).catch(()=>({kind,total:null,items:[]}))));
-  return {queues,reviews:await reviewList(db).catch(()=>null),overdue:await overdueQueues(db,now),generated_at:at,heartbeats:await pulses(db,now),configured,database:database?.ok===1,deliveries,hooks,automation,cron,
+  const reviews=await reviewList(db).catch(()=>null);
+  const [audit,decisions,pressure]=await Promise.all([
+    read(db,'SELECT count(*) n FROM admin_audit_logs WHERE created_at>=? AND created_at<=?',since,at),
+    read(db,'SELECT count(*) n FROM operations_reviews'),
+    read(db,`SELECT count(*) n FROM (SELECT user_id FROM hook_jobs WHERE state='queued'
+      GROUP BY user_id HAVING count(*)>=?)`,queueLimit)
+  ]);
+  const pending=reviews?.map(({kind,count})=>({kind,count}))??null;
+  const capacity={audit24:audit?.n??null,reviews:decisions?.n??null,atLimit:pressure?.n??null,queueLimit,pending};
+  return {queues,capacity,reviews,overdue:await overdueQueues(db,now),generated_at:at,heartbeats:await pulses(db,now),configured,database:database?.ok===1,deliveries,hooks,automation,cron,
     alerts:{...policy,recording:observabilityStatus(env).d1_error_recording,
       count:errors?.count??null,latest_at:errors?.latest_at??null,last_slot_at:slot?.last_alert_at??null,
       triggered:errors?.alert??null}};
@@ -115,24 +125,25 @@ export async function evaluateOperations(env) {
   const policy=alertConfig(env);
   const beats=await pulses(env.DB,now);
   const checks=sourcesList.map(async kind=>{
-    const queue=await inspectQueue(env.DB,kind,now);
-    return {kind,count:queue.total};
+    return {kind,count:await expiredCount(env.DB,kind,now)};
   });
   if (beats) {
     const failed=beats.filter(b=>b.lastFailed || ['stuck','overdue','failure','partial'].includes(b.state));
-    if (failed.length || beats.every(b=>b.state==='never'||b.success!=null)) {
+    if (failed.length || beats.every(b=>b.state!=='never' && b.success!=null)) {
       checks.push(Promise.resolve({kind:'cron',count:failed.length}));
     }
   }
   checks.push((async()=>{
-    const reviews=await reviewList(env.DB);
-    if (!reviews || reviews.some(r=>!r.items)) throw new Error('reviews_unavailable');
-    return {kind:'reconcile',count:reviews.reduce((n,r)=>n+r.items.length,0)};
+    const reviews=await reviewCounts(env.DB);
+    const count=reviews.reduce((n,r)=>n+(r.count??0),0);
+    // A partial lower bound may open an incident but never resolve it.
+    if (!count && reviews.some(r=>r.count==null)) throw new Error('reviews_unavailable');
+    return {kind:'reconcile',count,partial:reviews.some(r=>r.count==null)};
   })());
   const reports=await Promise.allSettled(checks);
   const available=reports.filter(r=>r.status==='fulfilled').map(r=>r.value);
-  results.push(...await Promise.all(available.map(({kind,count})=>notifyIncident(env,kind,
-    {alert:count>0,count,threshold:1,cooldown_minutes:policy.cooldown_minutes,
+  results.push(...await Promise.all(available.map(({kind,count,partial})=>notifyIncident(env,kind,
+    {alert:count>0,count,partial,threshold:1,cooldown_minutes:policy.cooldown_minutes,
       webhook_configured:policy.webhook_configured},{now}))));
-  return {partial:results.some(r=>['evaluation_failed','state_failed','webhook_rejected','webhook_failed'].includes(r.skipped))};
+  return {partial:!beats || reports.some(r=>r.status==='rejected') || results.some(r=>['evaluation_failed','state_failed','webhook_rejected','webhook_failed'].includes(r.skipped))};
 }

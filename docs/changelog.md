@@ -2,6 +2,28 @@
 
 ## 2 Januari 2027
 
+- Pengamanan rilis dan pemulihan D1, kesiapan pengawas independen,
+  bukti platform, dan kapasitas (PR #47): peran dan status aktif
+  super admin diperiksa ulang di dalam transaksi karantina dan
+  rekonsiliasi, bootstrap super admin hanya mempromosikan akun
+  pemilik Google yang emailnya terverifikasi dan migrasinya tidak
+  terkonsumsi sebelum akun itu ada, klaim delivery mengikat post,
+  tujuan, dan versi catatan, retry lama dan pembersihan error log
+  dibatasi per putaran, dan evaluasi operasi yang sumbernya tidak
+  terbaca tercatat parsial. Panel Operasi menghitung semua kasus
+  rekonsiliasi, menampilkan tekanan antrean, umur bukti webhook,
+  dan pertumbuhan audit, serta menahan tindakan lanjutan dari
+  snapshot basi. Template systemd pengawas independen memakai
+  kredensial berbasis berkas mode 0600, batas respons, dan backoff
+  dengan identitas event tetap; tidak ada unit yang dipasang atau
+  diaktifkan. Matriks bukti platform dan rencana kapasitas
+  memisahkan estimasi dari pengukuran aktual. Harga, nominal,
+  perhitungan, dan hak paket tidak berubah, dan review platform
+  tidak diajukan. Batas jujur: verifikasi D1 terisolasi, host
+  pengawas independen, bukti akun/izin resmi dan rekaman demo,
+  email, R2, QRIS, Workers Builds terbukti sukses, dan WCAG
+  browser nyata belum selesai.
+
 - Pengawas independen, rekonsiliasi karantina, dan kesiapan bukti
   rilis (PR #46): runner satu putaran untuk penjadwal di luar aplikasi
   membaca kesehatan HTTP dan probe heartbeat cron bertanda tangan

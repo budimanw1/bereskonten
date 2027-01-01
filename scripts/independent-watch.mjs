@@ -2,12 +2,34 @@
 import { DatabaseSync } from 'node:sqlite';
 import { createHmac } from 'node:crypto';
 import { isAbsolute } from 'node:path';
-import { transition } from './watch-policy.mjs';
+import { readFileSync } from 'node:fs';
+import { transition, validSnapshot } from './watch-policy.mjs';
 
 function destination(raw) {
   const url=new URL(raw);
   if (url.protocol!=='https:' || url.username || url.password || url.hash) throw Error();
   return url;
+}
+
+function credential(name) {
+  const directory=process.env.CREDENTIALS_DIRECTORY;
+  if (!directory) return process.env[name];
+  return readFileSync(directory+'/'+name,'utf8').replace(/\r?\n$/,'');
+}
+
+async function boundedJson(res) {
+  const reader=res.body.getReader();
+  const decoder=new TextDecoder('utf-8',{fatal:true});
+  let text='',bytes=0;
+  try {
+    while (true) {
+      const {done,value}=await reader.read();
+      if (done) return JSON.parse(text+decoder.decode());
+      bytes+=value.byteLength;
+      if (bytes>65536) throw Error();
+      text+=decoder.decode(value,{stream:true});
+    }
+  } finally { await reader.cancel().catch(()=>{}); }
 }
 
 async function probe(origin,secret,kind,stamp) {
@@ -24,9 +46,7 @@ async function probe(origin,secret,kind,stamp) {
       await res.body?.cancel();
       return 'unavailable';
     }
-    const text=await res.text();
-    if (text.length>65536) return 'unavailable';
-    const data=JSON.parse(text);
+    const data=await boundedJson(res);
     if (!cron) return data?.service==='bereskonten' && data.ok===true?'ok':'unavailable';
     if (data?.sample!==String(stamp)) return 'unavailable';
     return data.state==='current'?'ok':['late','degraded'].includes(data.state)?data.state:'unavailable';
@@ -42,20 +62,19 @@ async function observe(db,origin,secret,sink,kind) {
   try {
     const raw=db.prepare('SELECT value FROM signals WHERE kind=?').get(kind);
     previous=raw?JSON.parse(raw.value):null;
-    if (previous && (typeof previous!=='object' || typeof previous.active!=='boolean' ||
-        !Number.isFinite(previous.sampled) || !Number.isFinite(previous.slot||0) ||
-        typeof previous.pending!=='boolean')) throw Error('invalid_state');
+    if (raw && !validSnapshot(previous)) throw Error('invalid_state');
     next=transition(previous,state,now);
     if (next) db.prepare('INSERT OR REPLACE INTO signals(kind,value) VALUES (?,?)').run(kind,JSON.stringify(next));
     db.exec('COMMIT');
   } catch (e) { try{db.exec('ROLLBACK');}catch{} throw e; }
   if (!next) {
     // A stale/future sample must not look like a normal observation.
-    if (previous?.active || previous?.pending) process.exitCode=Math.max(process.exitCode||0,1);
+    console.error(kind,'watch_sample_not_newer');
+    process.exitCode=2;
     return;
   }
   console.info(kind,state);
-  if (next.active || (next.pending && !next.event)) process.exitCode=Math.max(process.exitCode||0,1);
+  if (state!=='ok' || next.active || (next.pending && !next.event)) process.exitCode=Math.max(process.exitCode||0,1);
   if (!next.event) return;
   const event='watch_'+kind+'_'+next.event;
   try {
@@ -64,17 +83,20 @@ async function observe(db,origin,secret,sink,kind) {
       body:JSON.stringify({service:'bereskonten',event,state:next.state,observed_at:new Date(next.at||now).toISOString()})});
     await res.body?.cancel();
     if (!res.ok) throw Error();
-    db.prepare(`UPDATE signals SET value=json_set(value,'$.pending',json('false'))
+    const ack=db.prepare(`UPDATE signals SET value=json_set(value,'$.pending',json('false'))
       WHERE kind=? AND json_extract(value,'$.pending')=1 AND json_extract(value,'$.id')=?`)
       .run(kind,next.id||String(next.slot));
+    if (ack.changes!==1) throw Error();
   } catch { console.error(kind,'notification_unconfirmed'); process.exitCode=2; }
 }
 
 async function main() {
-  const {WATCH_ORIGIN,WATCH_WEBHOOK_URL,WATCH_DB,CRON_PROBE_SECRET}=process.env;
+  const {WATCH_ORIGIN,WATCH_DB}=process.env;
+  const WATCH_WEBHOOK_URL=credential('WATCH_WEBHOOK_URL');
+  const CRON_PROBE_SECRET=credential('CRON_PROBE_SECRET');
   const origin=destination(WATCH_ORIGIN), sink=destination(WATCH_WEBHOOK_URL);
   if (origin.pathname!=='/' || origin.search || origin.hostname.replace(/\.$/,'')===sink.hostname.replace(/\.$/,'') ||
-      !isAbsolute(WATCH_DB) || !(CRON_PROBE_SECRET?.length>=32)) throw Error();
+      !isAbsolute(WATCH_DB) || !(CRON_PROBE_SECRET?.trim().length>=32) || /[\r\n]/.test(CRON_PROBE_SECRET)) throw Error();
   process.umask(0o077);
   const db=new DatabaseSync(WATCH_DB);
   try {

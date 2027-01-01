@@ -1,0 +1,23 @@
+[Unit]
+Description=BeresKonten independent HTTP and scheduler observation
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=bereskonten-watch
+StateDirectoryMode=0700
+UMask=0077
+WorkingDirectory=/opt/bereskonten-watch
+EnvironmentFile=/etc/bereskonten-watch/origin.conf
+Environment=WATCH_DB=/var/lib/bereskonten-watch/signals.sqlite
+LoadCredential=WATCH_WEBHOOK_URL:/etc/bereskonten-watch/notification
+LoadCredential=CRON_PROBE_SECRET:/etc/bereskonten-watch/probe
+ExecStart=/usr/bin/node scripts/independent-watch.mjs
+TimeoutStartSec=50s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

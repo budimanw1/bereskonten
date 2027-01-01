@@ -540,7 +540,8 @@ export async function pruneErrorLogs(env = {}, { retentionDays: override, now = 
   if (!(await errorLogTableExists(env))) return { deleted: 0, retention_days: days };
   const cutoff = new Date(now - days * 24 * 3600_000).toISOString();
   const result = await env.DB.prepare(
-    'DELETE FROM error_logs WHERE created_at < ?',
+    // Bound cleanup per minute even after a long outage. Keep the original cutoff.
+    'DELETE FROM error_logs WHERE id IN (SELECT id FROM error_logs WHERE created_at < ? ORDER BY created_at LIMIT 500)',
   ).bind(cutoff).run();
   return { deleted: Number(result?.meta?.changes || 0), retention_days: days, cutoff };
 }
@@ -665,6 +666,7 @@ export async function notifyIncident(env,kind,evaluation,{
   const payload = {
     event: kind+(active?'_alert':'_resolved'), service: 'bereskonten-api',
     observed_at:stamp,count:evaluation.count,threshold:evaluation.threshold,
+    ...(evaluation.partial?{partial:true}:{}),
     window_minutes: evaluation.window_minutes, since: evaluation.since,
     latest_at: evaluation.latest_at,
     // Keep the payload keys without shipping paths or provider-generated labels.

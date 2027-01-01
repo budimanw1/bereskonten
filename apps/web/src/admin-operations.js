@@ -1,6 +1,7 @@
 // Client fragment uses the existing admin element builders. No backend text is inserted.
 export const operationsClient = String.raw`
-let holding=false;
+let holding=false,stale=false;
+const waiting=new Set();
 function recoveryControl(kind,title,item,review=false) {
   const action=review?'reconcile':'quarantine';
   const decision=review?(item.verified?'accept':'retain'):undefined;
@@ -11,7 +12,9 @@ function recoveryControl(kind,title,item,review=false) {
   const feedback=el('p','bk-help');
   feedback.setAttribute('role','status');
   const control=button(verb,async()=>{
-    if (holding || !confirm(verb+' '+label+'? '+effect+' Tidak ada pengiriman ulang. Perubahan status post dapat memicu notifikasi webhook.')) return;
+    if (stale) { feedback.textContent='Data sudah basi. Muat ulang atau masuk kembali sebelum tindakan berikutnya.'; return; }
+    if (holding) { waiting.add(feedback); feedback.textContent='Tunggu keputusan sebelumnya selesai.'; return; }
+    if (!confirm(verb+' '+label+'? '+effect+' Tidak ada pengiriman ulang. Perubahan status post dapat memicu notifikasi webhook.')) return;
     holding=true;
     const ticket=revision;
     control.disabled=true;
@@ -28,12 +31,18 @@ function recoveryControl(kind,title,item,review=false) {
     } catch(err) {
       if (revision!==ticket) return;
       feedback.textContent=err instanceof AdminError?err.message:'Hasil belum diketahui. Muat ulang dan periksa Audit log.';
-      if (!(err instanceof AdminError && err.status===409)) control.disabled=false;
+      // Unknown outcome, stale revision or expired access require a fresh snapshot.
+      if (err instanceof AdminError && err.status===429) control.disabled=false;
+      else { stale=true; feedback.textContent+=err instanceof AdminError && err.status===401
+        ?' Sesi berakhir. Masuk kembali sebelum tindakan berikutnya.'
+        :' Muat ulang sebelum tindakan berikutnya.'; }
       feedback.tabIndex=-1;
       feedback.focus();
-    } finally { holding=false; }
+    } finally { holding=false; for (const f of waiting) if (f.textContent.startsWith('Tunggu keputusan')) f.textContent=''; waiting.clear(); }
   });
   control.setAttribute('aria-label',verb+' '+label);
+  feedback.id='result-'+action+'-'+item.ref;
+  control.setAttribute('aria-describedby',feedback.id);
   return el('li','stack',el('strong','',label),help(review?(item.verified?(kind==='hooks'?'Penerima merespons 2xx untuk upaya ini.':'ID dan waktu publikasi tercatat.'):'Bukti belum konklusif. Periksa tujuan bersama pemilik.'):'Periksa hasil di tujuan sebelum melanjutkan.'),help((review?'Waktu catatan ':kind==='automation'?'Mulai ':'Batas proses ')+date(item.at)+
     (item.attempts==null?'':' · '+amount(item.attempts)+' upaya atau klaim')),control,feedback);
 }
@@ -103,6 +112,21 @@ function operationsView(data) {
   flag(data.overdue?.publishing,'Publikasi tertahan');
   flag(data.overdue?.webhooks,'Webhook tertahan');
   flag(r?.uncertain,'DM dengan hasil belum pasti');
+  const cap=data.capacity;
+  const pending=cap?.pending||[];
+  const capacity=box('Kapasitas dan retensi',
+    stats([['Audit · 24 jam',cap?.audit24],['Keputusan tersimpan',cap?.reviews],
+      ['Pemilik di batas antrean webhook',cap?.atLimit],['Webhook belum pasti · sisa ≤ 24 jam',h?.near_expiry]]),
+    help('Audit dihitung sebelum pembacaan ini dicatat. Keputusan mencakup riwayat rekonsiliasi, termasuk kasus yang tetap ditahan.'),
+    help('Batas antrean per pemilik · '+amount(cap?.queueLimit)+'. Periksa penerima dan riwayat sebelum retensi webhook 30 hari berakhir. Jangan membuka ulang kiriman.'),
+    el('h3','bk-heading','Menunggu tinjauan · semua kasus'),
+    pending.length?stats(pending.map(row=>[names[row.kind]||'Otomasi DM',row.count])):help('Data menunggu tinjauan belum tersedia dari sumber yang terbaca.'),
+    help('Tanda — berarti sumber belum terbaca. Daftar tindakan dibatasi lima per modul. Angka dapat berubah saat antrean berjalan.'));
+  if (!cap || cap.audit24==null || cap.reviews==null || cap.atLimit==null || cap.queueLimit==null || h?.near_expiry==null || !pending.length || pending.some(row=>row.count==null))
+    gaps.push('Sebagian data kapasitas atau rekonsiliasi belum tersedia.');
+  flag(cap?.atLimit,'Pemilik mencapai batas antrean webhook');
+  flag(h?.near_expiry,'Webhook belum pasti mendekati akhir retensi');
+  for (const row of pending) flag(row.count,'Menunggu tinjauan · '+(names[row.kind]||'Otomasi DM'));
   const notes=[...signals,...gaps];
   const stamp=date(data.generated_at);
   notice.textContent='Diperbarui '+stamp+' · '+amount(signals.length)+' jenis peringatan · '+amount(gaps.length)+' keterbatasan data.';
@@ -137,6 +161,6 @@ function operationsView(data) {
   const jobs=box('Tugas terjadwal · 24 jam',...(c?[
     stats(Object.entries(names).map(([key,title])=>[title,c[key]])),
     help('Jumlah kegagalan dan hasil parsial yang tercatat. Angka nol tidak membuktikan cron berjalan. Periksa pemicu dan log eksekusi sebelum mencoba pemulihan.')]:[missing()]));
-  return [overview,recovery,reconciliation,pulsePanel,alerts,delivery,hooks,runs,jobs,configured];
+  return [overview,recovery,reconciliation,capacity,pulsePanel,alerts,delivery,hooks,runs,jobs,configured];
 }
 `;

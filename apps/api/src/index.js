@@ -705,11 +705,12 @@ export async function attemptDelivery(env, delivery) {
   const claim = await env.DB.prepare(
     `UPDATE deliveries SET status = 'sending', claim_token = ?,
        claim_expires_at = ?, updated_at = ?
-      WHERE id = ? AND ((status = 'scheduled' AND scheduled_at <= ?)
+      WHERE id = ? AND post_id=? AND destination_id=? AND updated_at IS ?
+        AND ((status = 'scheduled' AND scheduled_at <= ?)
         OR (status = 'retry_wait' AND error='HTTP 429' AND next_attempt_at <= ?)
        ) AND COALESCE(attempts,0)<? AND COALESCE(attempts,0)=?`
   ).bind(claimToken, new Date(Date.now() + 30 * 60 * 1000).toISOString(), ts,
-    delivery.id, ts, ts, MAX_RETRIES, delivery.attempts || 0).run();
+    delivery.id, delivery.post_id, delivery.destination_id, delivery.updated_at??null, ts, ts, MAX_RETRIES, delivery.attempts || 0).run();
   if ((claim?.meta?.changes ?? 0) !== 1) return false;
   const update = (fields) => {
     const keys = Object.keys(fields);
@@ -824,13 +825,15 @@ export async function runDueDeliveries(env) {
   // lama tanpa user_id yang pemilik workspace-nya nonaktif.
   // Retry lama tanpa bukti penolakan eksplisit harus diperiksa manual.
   const legacy="status='retry_wait' AND coalesce(error,'')!='HTTP 429' AND (next_attempt_at IS NULL OR next_attempt_at<=?)";
+  // Both statements see the same bounded set before the delivery transition.
+  const legacyBatch=`SELECT id FROM deliveries WHERE ${legacy} ORDER BY next_attempt_at,id LIMIT 50`;
   await env.DB.batch([
     env.DB.prepare(`UPDATE posts SET status='action_required',updated_at=? WHERE status!='cancelled'
-      AND id IN (SELECT post_id FROM deliveries WHERE ${legacy})`).bind(ts,ts),
+      AND id IN (SELECT post_id FROM deliveries WHERE id IN (${legacyBatch}))`).bind(ts,ts),
     env.DB.prepare(`UPDATE deliveries SET status='unknown',error='Periksa hasil di platform',
       claim_token=NULL,claim_expires_at=NULL,
       updated_at=CASE WHEN provider_message_id IS NOT NULL AND published_at=updated_at THEN updated_at ELSE ? END
-      WHERE ${legacy}`).bind(ts,ts)
+      WHERE id IN (${legacyBatch})`).bind(ts,ts)
   ]);
   const { results } = await env.DB.prepare(
     `SELECT d.* FROM deliveries d
@@ -841,6 +844,7 @@ export async function runDueDeliveries(env) {
         OR (d.status = 'retry_wait' AND d.error='HTTP 429' AND d.next_attempt_at <= ?)
        ) AND COALESCE(d.attempts,0)<?
        AND COALESCE(u.status, 'active') != 'disabled'
+     ORDER BY CASE WHEN d.status='retry_wait' THEN d.next_attempt_at ELSE d.scheduled_at END,d.id
      LIMIT 50`,
   ).bind(ts, ts, MAX_RETRIES).all();
   let attempted = 0;
