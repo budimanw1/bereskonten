@@ -1,3 +1,4 @@
+import { monitorTask } from './operations.js';
 import { merchantConfig, merchantQr } from './merchant-qr.js';
 import { referralPage } from './referral-ledger.js';
 import { dispatchHooks } from './hook-dispatch.js';
@@ -3140,11 +3141,17 @@ const observed = withObservability(handleRequest, { recordMode: 'throw' });
 
 export default {
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(runDueDeliveries(env));
-    ctx.waitUntil(dispatchHooks(env).catch(() => null));
-    if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() === 0) ctx.waitUntil(pruneExpiredIdempotency(env).catch(() => null)); ctx.waitUntil(expireBillingInvoices(env).catch(() => null)); ctx.waitUntil(migratePlaintextTokens(env).catch(() => null)); ctx.waitUntil(pruneErrorLogs(env).catch(() => null));
-    if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() % 5 === 0) {
-      ctx.waitUntil(pollAutomations(env).catch(() => null)); ctx.waitUntil(maybeSendErrorAlert(env).catch(() => null));
+    const minute=new Date(event.scheduledTime || Date.now()).getUTCMinutes();
+    const run=(name,fn,rethrow=false)=>ctx.waitUntil(monitorTask(name,()=>fn(env),env,{rethrow}));
+    run('deliveries',runDueDeliveries,true);
+    run('hooks',dispatchHooks);
+    if (minute===0) run('idempotency',pruneExpiredIdempotency);
+    run('invoices',expireBillingInvoices);
+    run('tokens',migratePlaintextTokens);
+    run('logs',pruneErrorLogs);
+    if (minute%5===0) {
+      run('poll',pollAutomations);
+      run('alerts',maybeSendErrorAlert);
     }
   },
   async fetch(request, env, ctx) {

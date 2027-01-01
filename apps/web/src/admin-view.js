@@ -12,7 +12,7 @@ import { adminUserClient } from './admin-user.js';
 const groups = [
   ['Operasional',[['summary','Ringkasan','dash'],['users','Pengguna','members'],['workspace','Workspace','coffee']]],
   ['Bisnis',[['revenue','Revenue','chart'],['voucher','Voucher','gift'],['plans','Pengaturan paket','card']]],
-  ['Pemantauan',[['errors','Error','alert'],['platform','Platform','link'],['audit','Audit log','list']]]
+  ['Pemantauan',[['operations','Layanan dan antrean','list'],['errors','Error','alert'],['platform','Platform','link'],['audit','Audit log','list']]]
 ];
 const rupiah = n => 'Rp'+n.toLocaleString('id-ID');
 
@@ -38,7 +38,7 @@ export function adminView() {
       <div class="between"><div><p class="bk-help">Super admin</p><h1 id="title" class="bk-title" tabindex="-1">Ringkasan</h1></div>
         <button id="reload" class="bk-button">Muat ulang</button></div>
       <noscript>Aktifkan JavaScript untuk memuat data admin.</noscript>
-      <p role="status" id="notice"></p>
+      <p role="status" id="notice" aria-atomic="true"></p>
       <div id="filters"></div><div id="output" class="stack" role="region" aria-labelledby="title" tabindex="-1"></div>
     </main>
     <template id="prices">

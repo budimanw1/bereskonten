@@ -554,7 +554,7 @@ export async function pruneErrorLogs(env = {}, { retentionDays: override, now = 
 //   ERROR_ALERT_COOLDOWN_MINUTES jeda minimum antar alert (default 60)
 //   ERROR_ALERT_WEBHOOK_URL      tujuan POST JSON alert (secret; tidak
 //                                pernah diekspos di readiness/log)
-// Payload alert hanya hitungan + kode/route teratas, tanpa pesan error,
+// Payload alert hanya agregat dan waktu. Kode/route eksternal null, tanpa pesan error,
 // tanpa user, tanpa PII. Tanpa webhook, alert hanya dicatat sebagai log
 // terstruktur level error (event error_alert) untuk Workers Logs.
 
@@ -577,17 +577,25 @@ export function observabilityReadiness(env = {}) {
   return { ...observabilityStatus(env), alert: alertConfig(env) };
 }
 
+// The protected admin snapshot needs the same window, without route/code details.
+export async function alertWindow(env,now,config=alertConfig(env)) {
+  const since=new Date(now-config.window_minutes*60000).toISOString();
+  const row=await env.DB.prepare(
+    `SELECT COUNT(*) AS n, MAX(created_at) AS latest_at FROM error_logs
+      WHERE created_at >= ? AND status >= 500`,
+  ).bind(since).first();
+  if (!Number.isSafeInteger(row?.n)) throw new Error('Alert window unavailable');
+  const latest=Date.parse(row.latest_at);
+  return {since,count:row.n,latest_at:Number.isFinite(latest)?new Date(latest).toISOString():null,alert:row.n>=config.threshold};
+}
+
 export async function evaluateErrorAlert(env = {}, { now = Date.now() } = {}) {
   const cfg = alertConfig(env);
   const since = new Date(now - cfg.window_minutes * 60_000).toISOString();
   const base = { alert: false, count: 0, ...cfg, since, latest_at: null, top_code: null, top_route: null };
   if (!(await errorLogTableExists(env))) return base;
-  const row = await env.DB.prepare(
-    `SELECT COUNT(*) AS n, MAX(created_at) AS latest_at FROM error_logs
-      WHERE created_at >= ? AND status >= 500`,
-  ).bind(since).first();
-  const count = Number(row?.n || 0);
-  const out = { ...base, count, latest_at: row?.latest_at || null, alert: count >= cfg.threshold };
+  const out = { ...base,...await alertWindow(env,now,cfg) };
+  const count=out.count;
   if (count > 0) {
     const top = await env.DB.prepare(
       `SELECT COALESCE(code,'unknown') AS code, COALESCE(route,'unknown') AS route, COUNT(*) AS n
@@ -616,18 +624,13 @@ export async function maybeSendErrorAlert(env = {}, {
   if (!evaluation.alert) return { ...evaluation, sent: false, skipped: 'below_threshold' };
   try {
     await ensureAlertState(env);
-    const state = await env.DB.prepare(
-      'SELECT last_alert_at FROM error_alert_state WHERE id = 1',
-    ).first();
-    const last = state?.last_alert_at ? Date.parse(state.last_alert_at) : 0;
-    if (last && now - last < evaluation.cooldown_minutes * 60_000) {
-      return { ...evaluation, sent: false, skipped: 'cooldown' };
-    }
-    // Klaim slot alert dulu (anti alert ganda dari cron bersamaan).
-    await env.DB.prepare(
-      `INSERT INTO error_alert_state (id, last_alert_at) VALUES (1, ?)
-       ON CONFLICT(id) DO UPDATE SET last_alert_at = excluded.last_alert_at`,
-    ).bind(new Date(now).toISOString()).run();
+    // Atomic cooldown claim, including concurrent cron invocations.
+    const slot=await env.DB.prepare(
+      `INSERT INTO error_alert_state (id,last_alert_at) VALUES (1,?)
+       ON CONFLICT(id) DO UPDATE SET last_alert_at=excluded.last_alert_at
+       WHERE last_alert_at IS NULL OR last_alert_at<=?`,
+    ).bind(new Date(now).toISOString(),new Date(now-evaluation.cooldown_minutes*60000).toISOString()).run();
+    if (slot.meta?.changes!==1) return {...evaluation,sent:false,skipped:'cooldown'};
   } catch {
     return { ...evaluation, sent: false, skipped: 'state_failed' };
   }
@@ -635,8 +638,9 @@ export async function maybeSendErrorAlert(env = {}, {
     event: 'error_alert', service: 'bereskonten-api',
     count: evaluation.count, threshold: evaluation.threshold,
     window_minutes: evaluation.window_minutes, since: evaluation.since,
-    latest_at: evaluation.latest_at, top_code: evaluation.top_code,
-    top_route: evaluation.top_route,
+    latest_at: evaluation.latest_at,
+    // Keep the payload keys without shipping paths or provider-generated labels.
+    top_code: null, top_route: null,
   };
   logEvent(env, { level: 'error', event: 'error_alert', context: payload }, { sink });
   if (!evaluation.webhook_configured || typeof fetchImpl !== 'function') {
@@ -644,10 +648,11 @@ export async function maybeSendErrorAlert(env = {}, {
   }
   try {
     const res = await fetchImpl(env.ERROR_ALERT_WEBHOOK_URL, {
-      method: 'POST',
+      method: 'POST', redirect:'manual', signal:AbortSignal.timeout(5000),
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(payload),
     });
+    res?.body?.cancel?.()?.catch(()=>{});
     return { ...evaluation, sent: Boolean(res?.ok), skipped: res?.ok ? null : 'webhook_rejected' };
   } catch {
     return { ...evaluation, sent: false, skipped: 'webhook_failed' };

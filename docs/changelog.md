@@ -2,6 +2,31 @@
 
 ## 2 Januari 2027
 
+- Pemantauan layanan dan antrean lintas modul, paket bukti platform,
+  dan panduan verifikasi rilis (PR #44): panel super admin
+  `/admin#operations` hanya untuk sesi super admin (kunci API ditolak)
+  menampilkan agregat publikasi, webhook 30 hari, otomasi komentar,
+  delapan tugas cron, ambang error server, dan indikator konfigurasi
+  tanpa membuka email, ID akun, URL tujuan, token, atau isi pesan;
+  modul yang belum dapat dibaca dibedakan dari nol dan aksesnya
+  diaudit sebagai `admin.operations.view`. Delapan tugas cron kini
+  terpantau: kegagalan dicatat dengan label tetap tanpa pesan mentah
+  penyedia, hasil parsial (polling, webhook, notifikasi) dicatat
+  terpisah tanpa status HTTP buatan, dan pencatatan D1 dibatasi satu
+  baris per tugas per 5 menit agar kegagalan persisten tidak
+  membanjiri `error_logs`. Klaim slot notifikasi error kini atomik
+  untuk cron bersamaan, payload eksternal tidak lagi membawa kode
+  atau route teratas (field dipertahankan sebagai null), pengiriman
+  dibatasi timeout 5 detik tanpa mengikuti redirect. Ditambah paket
+  bukti per platform, templat bukti privat, dan runbook verifikasi
+  rilis/pemulihan insiden; semuanya berstatus awal belum dikumpulkan
+  atau belum dijalankan dan tidak mengajukan review apa pun. Harga,
+  nominal, perhitungan, dan hak paket tidak berubah. Batas jujur:
+  bukti akun/izin/rekaman platform belum dikumpulkan, tujuan
+  notifikasi eksternal dan `WEBHOOK_ALLOWED_ORIGINS` serta QR
+  merchant produksi belum dipasang, review platform belum diajukan,
+  dan verifikasi WCAG/responsif browser nyata belum selesai.
+
 - Operasi webhook, kesiapan demo platform, dan panduan Workers
   Builds (PR #43): panel Integrasi menampilkan ringkasan antrean
   webhook 30 hari (menunggu, antre ulang, diproses, gagal,

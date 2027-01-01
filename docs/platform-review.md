@@ -2,6 +2,8 @@
 
 Panduan internal. Semua kotak sengaja kosong. Tidak ada persetujuan atau bukti yang diasumsikan. Buat salinan privat per platform. Jangan mengirim formulir atau memasukkan kredensial ke Git.
 
+Gunakan [paket bukti per platform](review-evidence.md) untuk menentukan akun, izin dan urutan demonstrasi, lalu salin [lembar bukti](evidence-template.md) ke lokasi privat. Status awal seluruh bukti adalah **belum tersedia**.
+
 ## Gerbang sebelum demo
 
 - [ ] Catat platform, versi aplikasi atau commit, lingkungan terisolasi, tanggal, zona waktu dan penanggung jawab.

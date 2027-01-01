@@ -1,3 +1,4 @@
+import { operationsClient } from './admin-operations.js';
 export const adminClient = String.raw`
 const $ = id=>document.getElementById(id);
 const out = $('output'), filters = $('filters'), notice = $('notice');
@@ -7,7 +8,7 @@ const actions = {
   'admin.user.extend_trial':'Perpanjang trial','admin.user.change_plan':'Ubah paket',
   'admin.user.disable':'Nonaktifkan akun','admin.user.enable':'Aktifkan akun',
   'admin.users.list':'Daftar pengguna','admin.user.view':'Detail pengguna',
-  'admin.audit.list':'Baca audit log','admin.summary.view':'Baca ringkasan'
+  'admin.audit.list':'Baca audit log','admin.summary.view':'Baca ringkasan','admin.operations.view':'Baca layanan dan antrean'
 };
 const labels = {active:'Aktif',disabled:'Nonaktif',published:'Tayang',scheduled:'Terjadwal',draft:'Draf',
   failed:'Gagal',pending:'Menunggu',action_required:'Perlu tindakan',cancelled:'Dibatalkan',
@@ -68,6 +69,7 @@ function bars(title,source,map={}) {
     return el('div','bar',el('div','between',name,el('strong','',amount(value))),bar);
   }));
 }
+${operationsClient}
 function summary(data) {
   const {users:u,workspaces:w,accounts:a,posts:p,deliveries:d,revenue:r,vouchers:v,errors:e} = data;
   notice.textContent = 'Diperbarui '+date(data.generated_at);
@@ -202,14 +204,14 @@ async function loadPage(focus=false) {
   const apply = filters.querySelector('[type=submit]');
   if (apply) apply.disabled=true;
   try {
-    const result=await api(params?(page==='users'?'users':'audit-logs')+'?'+new URLSearchParams(params):'summary');
+    const result=await api(page==='operations'?'summary?view=operations':params?(page==='users'?'users':'audit-logs')+'?'+new URLSearchParams(params):'summary');
     if (seq!==revision) return;
     notice.textContent='';
     if (params && result.total_pages>0 && result.page>result.total_pages && params.page!==result.total_pages) {
       params.page=result.total_pages;
       return loadPage(focus);
     }
-    out.replaceChildren(...(params?[list(result)]:summary(result.data)));
+    out.replaceChildren(...(page==='operations'?operationsView(result.data):params?[list(result)]:summary(result.data)));
     if (params) notice.textContent=amount(result.total)+' hasil'+(page==='audit'?' · Urutan terbaru · Isi alasan dan data mentah disembunyikan.':'');
   } catch(err) {
     if (seq!==revision) return;

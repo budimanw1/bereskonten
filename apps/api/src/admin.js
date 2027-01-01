@@ -8,6 +8,7 @@
 // account_type publik (kreator/freelancer/agency) tidak memberi akses ini.
 // Setiap pembacaan dan aksi dicatat ke admin_audit_logs dengan pelaku,
 // target, nilai sebelum/sesudah, alasan (wajib untuk aksi), dan waktu.
+import { operationsSnapshot } from './operations.js';
 import { currentUser } from './google-auth.js';
 
 const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1041,7 +1042,7 @@ export async function handleAdminRequest(env, {
     }
     return json({ error: { code: 'not_found', message: 'Endpoint admin tidak ditemukan' } }, 404);
   }
-  if (path === '/v1/admin/summary') return handleAdminSummary(env, { user, authMethod, now });
+  if (path === '/v1/admin/summary') return handleAdminSummary(env, { user, authMethod, now, operations:query?.view==='operations' });
   if (path === '/v1/admin/users') return handleAdminUsers(env, { user, authMethod, query, now });
   const detailMatch = /^\/v1\/admin\/users\/([^/]+)$/.exec(path || '');
   if (detailMatch) {
@@ -1371,14 +1372,15 @@ export async function handleAdminAuditLogs(env, {
 
 // GET /v1/admin/summary — gerbang requireSuperAdmin di entry sudah jalan;
 // di sini role dicek lagi dari database sebagai pertahanan berlapis.
-export async function handleAdminSummary(env, { user, authMethod = 'session', now = Date.now() } = {}) {
+export async function handleAdminSummary(env, { user, authMethod = 'session', now = Date.now(), operations=false } = {}) {
   const gate = await requireSuperAdmin(env,
     new Request('https://bereskonten.invalid/v1/admin/summary'),
     { user, authMethod });
   if (!gate.ok) return gate.response;
-  const data = await getAdminSummary(env, { now });
+  if (operations && authMethod!=='session') return json({error:{code:'session_required',message:'Masuk sebagai super admin.'}},403);
+  const data = operations ? await operationsSnapshot(env,now) : await getAdminSummary(env, { now });
   await recordAdminAudit(env, {
-    actor: user, action: 'admin.summary.view', authMethod, now,
+    actor: user, action: operations ? 'admin.operations.view' : 'admin.summary.view', authMethod, now,
   });
   return json({ data });
 }
