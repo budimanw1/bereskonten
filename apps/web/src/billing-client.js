@@ -77,7 +77,8 @@ export const billingClient = `
   function cost() {
     const plan = selection(), months = period();
     get('apply').disabled = working || !voucher() || !plan;
-    get('create').disabled = working || !plan || (!!voucher() && !quote);
+    const qrReady = document.getElementById('bi')?.dataset.qrReady==='1';
+    get('create').disabled = working || !plan || !qrReady || (!!voucher() && !quote);
     if (!plan) return;
     const full = Number(plan.dataset.rate)*months, subtotal = Number(plan.dataset['m'+months]);
     const dl = element('dl');
@@ -86,7 +87,8 @@ export const billingClient = `
     if (quote) dl.append(line('Voucher','−'+money(quote.discount_idr)));
     dl.append(line('Sebelum kode unik',money(quote?.final_base_amount_idr ?? subtotal)));
     get('cost').replaceChildren(dl);
-    get('create').textContent = 'Buat invoice QRIS';
+    get('create').textContent = document.getElementById('bi')?.dataset.qrReady==='1'
+      ? 'Buat invoice QRIS' : 'QR merchant belum tersedia';
   }
   function resetQuote() {
     quote = null;
@@ -278,8 +280,10 @@ export const billingClient = `
         }
       };
       total.append(copy);
-      const qr=element('div','Memuat QR merchant…','bi-merchant');
-      qr.setAttribute('role','status');
+      const qr=element('div',null,'bi-merchant');
+      const loading=element('p','Memuat QR merchant…');
+      loading.setAttribute('role','status');
+      qr.append(loading);
       detail.append(element('strong','Bayar sebelum '+date(row.expires_at)),qr);
       showMerchant(row,qr);
       const help = element('a','Buka bantuan di tab baru');
@@ -363,7 +367,15 @@ export const billingClient = `
   get('back').onclick = ()=>{confirmMode(false);get('cancel').focus();};
   get('void').onclick = ()=>updateInvoice(true);
   get('close').onclick = ()=>dialog.close();
-  dialog.addEventListener('cancel',e=>{ if (cancelling) e.preventDefault(); });
+  dialog.addEventListener('cancel',e=>{
+    if (cancelling) { e.preventDefault(); return; }
+    if (!get('confirm').hidden) { e.preventDefault(); confirmMode(false); get('cancel').focus(); }
+  });
+  // Timer bisa membeku di tab background/bfcache: saat kembali terlihat,
+  // status invoice pending dicek ulang ke server sebelum QR bisa dipindai.
+  const recheck=()=>{ if (dialog.open && active?.status==='pending' && !cancelling) updateInvoice(); };
+  addEventListener('pageshow',e=>{ if (e.persisted) recheck(); });
+  document.addEventListener('visibilitychange',()=>{ if (!document.hidden) recheck(); });
   dialog.addEventListener('close',()=>{
     ++detailRequest;
     clearTimeout(timer);

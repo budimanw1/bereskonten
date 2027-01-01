@@ -60,7 +60,7 @@ const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'fac
 const MAX_RETRIES = 3;
 const RETRY_DELAYS_MS = [30_000, 120_000, 600_000];
 const ENDPOINTS = [
-  'GET /v1/referrals/events',
+  'GET /v1/referrals/events', 'GET /v1/webhooks', 'POST /v1/webhooks', 'DELETE /v1/webhooks/{id}',
   'GET /health', 'GET /health/ready', 'GET /v1/api-keys', 'POST /v1/api-keys', 'DELETE /v1/api-keys/{id}', 'GET /v1/errors', 'GET /v1/errors/summary', 'GET /v1/admin/summary', 'GET /v1/admin/users', 'GET /v1/admin/users/{id}', 'POST /v1/admin/users/{id}/extend-trial', 'PATCH /v1/admin/users/{id}/plan', 'POST /v1/admin/users/{id}/disable', 'POST /v1/admin/users/{id}/enable', 'PATCH /v1/admin/users/{id}/status', 'GET /v1/admin/audit-logs', 'GET /v1/media', 'POST /v1/media', 'GET /v1/media/{id}', 'DELETE /v1/media/{id}', 'POST /v1/media/from-url', 'GET /v1/openapi.json', 'GET /v1/me', 'GET /v1/accounts',
   'GET /v1/destinations', 'POST /v1/destinations', 'GET /v1/destinations/{id}', 'DELETE /v1/destinations/{id}', 'POST /v1/destinations/{id}/test',
   'GET /v1/posts', 'POST /v1/posts', 'GET /v1/posts/{id}', 'PATCH /v1/posts/{id}', 'DELETE /v1/posts/{id}',
@@ -1551,11 +1551,11 @@ async function handleRequestInner(request, env) {
           { name: 'list_api_keys', description: 'Daftar API key sendiri scope expiry last used revoked tanpa secret', inputSchema: { type: 'object', properties: {} } },
           { name: 'revoke_api_key', description: 'Cabut API key sendiri', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'insights_summary', description: 'Ringkasan statistik', inputSchema: { type: 'object', properties: {} } },
-          { name: 'create_qris_invoice', description: 'Buat invoice paket QRIS nominal unik (starter Rp9.900, basic Rp14.900, pro Rp19.900, agency Rp99.000 per bulan; months 1/3/6/12 diskon 0/7/10/17%). Paket aktif otomatis setelah pembayaran QRIS tepat nominal terkonfirmasi listener; gagal jujur bila secret listener belum dipasang', inputSchema: { type: 'object', properties: { plan: { type: 'string', enum: ['starter','basic','pro','agency'] }, months: { type: 'number', enum: [1,3,6,12] }, expires_in_minutes: { type: 'number' } }, required: ['plan'] } },
+          { name: 'create_qris_invoice', description: 'Buat invoice paket QRIS nominal unik (starter Rp9.900, basic Rp14.900, pro Rp19.900, agency Rp99.000 per bulan; months 1/3/6/12 diskon 0/7/10/17%). Paket aktif otomatis setelah pembayaran QRIS tepat nominal terkonfirmasi listener; QR merchant hanya tampil di detail invoice dashboard, jangan bayar bila QR tidak tampil atau nama merchant berbeda; gagal jujur bila secret listener atau QR merchant belum dipasang', inputSchema: { type: 'object', properties: { plan: { type: 'string', enum: ['starter','basic','pro','agency'] }, months: { type: 'number', enum: [1,3,6,12] }, expires_in_minutes: { type: 'number' } }, required: ['plan'] } },
           { name: 'list_qris_invoices', description: 'Daftar invoice QRIS milik pemilik API key (filter status pending/paid/expired)', inputSchema: { type: 'object', properties: { status: { type: 'string' }, limit: { type: 'number' } } } },
           { name: 'get_qris_invoice', description: 'Detail satu invoice QRIS milik pemilik API key', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'validate_voucher', description: 'Pratinjau diskon voucher untuk paket dan periode tanpa reservasi kuota', inputSchema: { type: 'object', properties: { code: { type: 'string' }, plan: { type: 'string' }, months: { type: 'number' } }, required: ['code','plan'] } },
-          { name: 'create_billing_invoice', description: 'Buat invoice QRIS paket dengan voucher opsional; nominal unik dan aktivasi otomatis setelah listener mengonfirmasi pembayaran tepat', inputSchema: { type: 'object', properties: { plan: { type: 'string', enum: ['starter','basic','pro','agency'] }, months: { type: 'number', enum: [1,3,6,12] }, voucher_code: { type: 'string' }, expires_in_minutes: { type: 'number' } }, required: ['plan'] } },
+          { name: 'create_billing_invoice', description: 'Buat invoice QRIS paket dengan voucher opsional; nominal unik dan aktivasi otomatis setelah listener mengonfirmasi pembayaran tepat; QR merchant hanya tampil di detail invoice dashboard dan invoice ditolak bila QR resmi belum dipasang', inputSchema: { type: 'object', properties: { plan: { type: 'string', enum: ['starter','basic','pro','agency'] }, months: { type: 'number', enum: [1,3,6,12] }, voucher_code: { type: 'string' }, expires_in_minutes: { type: 'number' } }, required: ['plan'] } },
           { name: 'list_billing_invoices', description: 'Daftar invoice billing milik pemilik API key termasuk diskon voucher dan status cancelled', inputSchema: { type: 'object', properties: { status: { type: 'string' }, limit: { type: 'number' } } } },
           { name: 'get_billing_invoice', description: 'Detail invoice billing milik pemilik API key', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'cancel_billing_invoice', description: 'Batalkan invoice billing pending milik pemilik API key dan bebaskan kuota voucher', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
@@ -2251,6 +2251,12 @@ async function handleRequestInner(request, env) {
       }
       const body = method === 'GET' || method === 'DELETE' ? {} : (path === '/v1/posts/import-csv' && (request.headers.get('content-type') || '').includes('csv') ? { csv: await request.text() } : await request.json().catch(() => ({})));
 
+      // Invoice tidak dibuat bila QR merchant resmi belum terpasang:
+      // invoice pending tanpa cara bayar hanya mengunci kode unik.
+      if (method === 'POST' && (path === '/v1/billing/qris-invoices' || path === '/v1/billing/invoices')
+          && !merchantConfig(env)) {
+        return fail(503, 'merchant_qr_unavailable', 'QR merchant resmi belum tersedia, invoice tidak dibuat. Jangan bayar ke QR dari sumber lain.');
+      }
       if (isQrisBillingPath(path)) {
         return handleQrisBillingRequest(env, { userId: apiUserId, method, path, body, query: Object.fromEntries(url.searchParams) });
       }
@@ -2982,9 +2988,13 @@ async function handleRequestInner(request, env) {
           return json({ ...publicPost(fresh), deliveries: results });
         }
         if (action === 'cancel' && method === 'POST') {
+          if (!['draft', 'scheduled', 'action_required', 'partially_published'].includes(post.status)) {
+            return fail(409, 'post_not_cancellable', 'Post yang sudah tayang, gagal, atau dibatalkan tidak bisa dibatalkan lagi.');
+          }
           await env.DB.prepare("UPDATE deliveries SET status = 'cancelled', claim_token = NULL, claim_expires_at = NULL, updated_at = ? WHERE post_id = ? AND status IN ('scheduled', 'retry_wait', 'action_required')")
             .bind(now(), post.id).run();
-          await env.DB.prepare("UPDATE posts SET status = 'cancelled', updated_at = ? WHERE id = ?").bind(now(), post.id).run();
+          const cancelledPost = await env.DB.prepare("UPDATE posts SET status = 'cancelled', updated_at = ? WHERE id = ? AND status IN ('draft', 'scheduled', 'action_required', 'partially_published')").bind(now(), post.id).run();
+          if ((cancelledPost?.meta?.changes ?? 0) !== 1) return fail(409, 'post_not_cancellable', 'Status post sudah berubah.');
           const fresh = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(post.id).first();
           return json(publicPost(fresh));
         }
@@ -3131,7 +3141,7 @@ const observed = withObservability(handleRequest, { recordMode: 'throw' });
 export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(runDueDeliveries(env));
-    ctx.waitUntil(dispatchHooks(env));
+    ctx.waitUntil(dispatchHooks(env).catch(() => null));
     if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() === 0) ctx.waitUntil(pruneExpiredIdempotency(env).catch(() => null)); ctx.waitUntil(expireBillingInvoices(env).catch(() => null)); ctx.waitUntil(migratePlaintextTokens(env).catch(() => null)); ctx.waitUntil(pruneErrorLogs(env).catch(() => null));
     if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() % 5 === 0) {
       ctx.waitUntil(pollAutomations(env).catch(() => null)); ctx.waitUntil(maybeSendErrorAlert(env).catch(() => null));

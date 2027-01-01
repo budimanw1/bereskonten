@@ -1,4 +1,4 @@
-import { encryptTokenValue } from '../../../packages/shared/src/security.js';
+import { encryptTokenValue, isEncryptedToken } from '../../../packages/shared/src/security.js';
 import { validatePublicHttpsUrl } from './http-security.js';
 import { ensurePostSchema } from './calendar.js';
 
@@ -21,8 +21,11 @@ export function approvedTarget(env, address) {
 }
 
 export function canSend(env, address) {
-  try { approvedTarget(env,address); return !!env.TOKEN_ENCRYPTION_KEY; }
-  catch { return false; }
+  try {
+    approvedTarget(env,address);
+    const raw=String(env.TOKEN_ENCRYPTION_KEY||'').trim().replace(/\s+/g,'').replace(/-/g,'+').replace(/_/g,'/');
+    return atob(raw+'='.repeat((4-raw.length%4)%4)).length===32;
+  } catch { return false; }
 }
 
 export const signingContext = (owner,id) => ({context:'webhook:v1:'+owner+':'+id});
@@ -48,12 +51,15 @@ export async function ensureOutbox(db) {
       http_status INTEGER, outcome TEXT NOT NULL, PRIMARY KEY(job_id,attempt))`),
     db.prepare('CREATE INDEX IF NOT EXISTS hook_recent ON hook_attempts(user_id,finished_at DESC)'),
     db.prepare('CREATE INDEX IF NOT EXISTS hook_retention ON hook_attempts(finished_at)'),
-    db.prepare(`CREATE TRIGGER IF NOT EXISTS hook_cleanup AFTER DELETE ON webhooks BEGIN
+    // Rekonfigurasi tidak lagi membatalkan semua antrean: saveEvents
+    // memindahkan job queued yang event-nya masih dilanggani ke revision
+    // baru dan hanya membatalkan yang event-nya dicabut. Trigger lama
+    // dari versi sebelumnya dibuang di sini (migrasi definisi).
+    db.prepare('DROP TRIGGER IF EXISTS hook_reconfigured'),
+    db.prepare('DROP TRIGGER IF EXISTS hook_cleanup'),
+    db.prepare(`CREATE TRIGGER hook_cleanup AFTER DELETE ON webhooks BEGIN
       DELETE FROM hook_subscriptions WHERE hook_id=OLD.id AND user_id=OLD.user_id;
       UPDATE hook_jobs SET state='cancelled' WHERE hook_id=OLD.id AND state IN ('queued','sending');
-    END`),
-    db.prepare(`CREATE TRIGGER IF NOT EXISTS hook_reconfigured AFTER UPDATE OF revision ON hook_subscriptions BEGIN
-      UPDATE hook_jobs SET state='cancelled' WHERE hook_id=OLD.hook_id AND state IN ('queued','sending');
     END`)
   ]);
 }
@@ -71,18 +77,24 @@ export async function saveEvents(env, owner, input) {
     WHERE w.id=? AND w.user_id=?`).bind(input.id,owner).first();
   if (!row) return reject('not_found',404);
   if ((row.revision || '')!==input.revision) return reject('stale',409);
-  let key = '';
+  // Unsubscribe tidak menghancurkan secret: subscribe lagi bisa memakai
+  // kunci yang sama tanpa memasukkan ulang.
+  let key = row.signing_key || '';
   if (events.length) {
     if (!canSend(env,row.url)) return reject('target_not_approved',403);
-    key = row.signing_key;
     if (input.secret) {
       if (typeof input.secret!=='string' || !/^[a-f0-9]{64}$/.test(input.secret)) return reject('invalid_signing_key');
-      key = await encryptTokenValue(env,input.secret,signingContext(owner,input.id));
+      try { key = await encryptTokenValue(env,input.secret,signingContext(owner,input.id)); }
+      catch { return reject('signing_key_unavailable',503); }
     }
-    if (!key) return reject('signing_key_required');
+    if (!key || !isEncryptedToken(key)) return reject('signing_key_required');
     await ensurePostSchema(env);
     // CSV imports insert scheduled posts directly. Other paths transition from draft.
-    const capture = (name, operation, condition) => db.prepare(`CREATE TRIGGER IF NOT EXISTS hook_post_${name}
+    // Definisi trigger dibuat ulang setiap aktivasi (dalam satu batch
+    // atomik) supaya database lama tidak mempertahankan definisi usang.
+    // json_valid/json_type menjaga events korup tidak memblokir update
+    // status post; cap queued per user mencegah banjir antrean global.
+    const capture = (name, operation, condition) => db.prepare(`CREATE TRIGGER hook_post_${name}
       AFTER ${operation} ON posts WHEN NEW.user_id IS NOT NULL AND (${condition})
       BEGIN
         INSERT INTO hook_jobs(id,hook_id,user_id,revision,event,post_id,occurred_at,due)
@@ -90,24 +102,44 @@ export async function saveEvents(env, owner, input) {
                strftime('%Y-%m-%dT%H:%M:%fZ','now'),CAST(strftime('%s','now') AS INTEGER)*1000
           FROM hook_subscriptions s
          WHERE s.user_id=NEW.user_id AND s.signing_key!=''
-           AND EXISTS (SELECT 1 FROM json_each(s.events) WHERE value='post.'||NEW.status);
+           AND json_valid(s.events) AND json_type(s.events)='array'
+           AND EXISTS (SELECT 1 FROM json_each(s.events) WHERE value='post.'||NEW.status)
+           AND (SELECT COUNT(*) FROM hook_jobs q WHERE q.user_id=s.user_id AND q.state='queued')<1000;
       END`);
     await db.batch([
+      db.prepare('DROP TRIGGER IF EXISTS hook_post_transition'),
       capture('transition','UPDATE OF status','OLD.status IS NOT NEW.status'),
+      db.prepare('DROP TRIGGER IF EXISTS hook_post_created'),
       capture('created','INSERT',"NEW.status='scheduled'"),
-      db.prepare(`CREATE TRIGGER IF NOT EXISTS hook_post_removed AFTER DELETE ON posts BEGIN
+      db.prepare('DROP TRIGGER IF EXISTS hook_post_removed'),
+      db.prepare(`CREATE TRIGGER hook_post_removed AFTER DELETE ON posts BEGIN
         UPDATE hook_jobs SET state='cancelled' WHERE user_id=OLD.user_id AND post_id=OLD.id AND state IN ('queued','sending');
       END`)
     ]);
   }
   const revision = crypto.randomUUID();
-  const saved = await db.prepare(`INSERT INTO hook_subscriptions(hook_id,user_id,events,signing_key,revision,updated_at)
-    SELECT id,user_id,?,?,?,? FROM webhooks WHERE id=? AND user_id=? AND url=?
-    ON CONFLICT(hook_id) DO UPDATE SET events=excluded.events,signing_key=excluded.signing_key,
-      revision=excluded.revision,updated_at=excluded.updated_at
-    WHERE hook_subscriptions.user_id=excluded.user_id AND hook_subscriptions.revision=?`)
-    .bind(JSON.stringify(events),key,revision,new Date().toISOString(),input.id,owner,row.url,input.revision).run();
-  if (saved.meta?.changes!==1) return reject('stale',409);
+  const marks = events.map(()=>'?').join(',');
+  // Satu batch: upsert CAS revision, lalu pindahkan job queued yang
+  // event-nya masih dilanggani ke revision baru dan batalkan sisanya.
+  // Kedua update job bersyarat revision baru benar-benar tersimpan,
+  // jadi penyimpanan yang kalah balapan (stale) tidak menyentuh antrean.
+  const results = await db.batch([
+    db.prepare(`INSERT INTO hook_subscriptions(hook_id,user_id,events,signing_key,revision,updated_at)
+      SELECT id,user_id,?,?,?,? FROM webhooks WHERE id=? AND user_id=? AND url=?
+      ON CONFLICT(hook_id) DO UPDATE SET events=excluded.events,signing_key=excluded.signing_key,
+        revision=excluded.revision,updated_at=excluded.updated_at
+      WHERE hook_subscriptions.user_id=excluded.user_id AND hook_subscriptions.revision=?`)
+      .bind(JSON.stringify(events),key,revision,new Date().toISOString(),input.id,owner,row.url,input.revision),
+    db.prepare(`UPDATE hook_jobs SET revision=?
+      WHERE hook_id=? AND user_id=? AND state='queued' ${events.length?`AND event IN (${marks})`:'AND 0'}
+        AND EXISTS (SELECT 1 FROM hook_subscriptions s WHERE s.hook_id=? AND s.revision=?)`)
+      .bind(revision,input.id,owner,...events,input.id,revision),
+    db.prepare(`UPDATE hook_jobs SET state='cancelled'
+      WHERE hook_id=? AND user_id=? AND state='queued' ${events.length?`AND event NOT IN (${marks})`:''}
+        AND EXISTS (SELECT 1 FROM hook_subscriptions s WHERE s.hook_id=? AND s.revision=?)`)
+      .bind(input.id,owner,...events,input.id,revision)
+  ]);
+  if (results[0].meta?.changes!==1) return reject('stale',409);
   return Response.json({ok:true,events,revision});
 }
 

@@ -330,7 +330,7 @@ export function affiliateView(page) {
       .referral-log a{display:inline-flex;align-items:center;min-height:2.75rem;white-space:normal}
       .referral-log a:focus-visible{outline:3px solid var(--color-bk-focus,currentColor);outline-offset:3px}
     </style>
-    ${block('user','Program afiliasi',`<p>Aturan komisi belum tersedia. Catatan ini hanya menunjukkan undangan workspace yang kamu kirim dan telah diterima. Penerimaan undangan tidak membuktikan pembelian atau hak komisi.</p>
+    ${block('user','Catatan undangan',`<p>Aturan komisi belum tersedia. Catatan ini hanya menunjukkan undangan workspace yang kamu kirim dan telah diterima. Penerimaan undangan tidak membuktikan pembelian atau hak komisi.</p>
       <a href="/dashboard/members">Kelola undangan anggota</a>`)}
     ${block('chart','Riwayat undangan',content+`<nav aria-label="Halaman riwayat">
       ${page?.previous?`<a href="${path}">Kembali ke catatan terbaru</a>`:''}

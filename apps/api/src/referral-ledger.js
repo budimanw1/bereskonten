@@ -1,4 +1,9 @@
 // Evidence only. An accepted invitation is not a sale, conversion or commission.
+// Aturan atribusi: satu event per pasangan pengundang-penerima, hanya
+// penerimaan sejak program catatan ini rilis (1 Jan 2027). Undangan lama
+// tidak di-backfill dan pasangan yang sama tidak bisa di-farm lewat
+// banyak workspace atau undangan ulang. Ini tetap bukan dasar komisi.
+export const ATTRIBUTION_START = '2027-01-01T00:00:00.000Z';
 const schema = new WeakMap();
 async function install(db) {
   await db.batch([
@@ -32,12 +37,24 @@ export async function reconcileInvitations(db, owner, source=null) {
       AND (NULLIF(sender.google_sub,'') IS NULL OR sender.google_sub<>COALESCE(recipient.google_sub,''))
       AND (NULLIF(sender.google_email,'') IS NULL OR lower(trim(sender.google_email)) NOT IN
         (lower(trim(i.email)),lower(trim(recipient.email)),lower(trim(COALESCE(recipient.google_email,'')))))
+      AND i.accepted_at>=?
       AND NOT EXISTS (SELECT 1 FROM referral_events seen WHERE seen.source_id=i.id)
+      AND NOT EXISTS (SELECT 1 FROM referral_events pair
+        JOIN workspace_invites old ON old.id=pair.source_id
+        WHERE old.invited_by=i.invited_by AND old.accepted_by=i.accepted_by)
+      AND NOT EXISTS (SELECT 1 FROM workspace_invites earlier
+        WHERE earlier.invited_by=i.invited_by AND earlier.accepted_by=i.accepted_by
+          AND earlier.status='accepted' AND earlier.accepted_at>=?
+          AND (earlier.accepted_at<i.accepted_at
+            OR (earlier.accepted_at=i.accepted_at AND earlier.id<i.id)))
     ORDER BY i.accepted_at,i.id ON CONFLICT(source_id) DO NOTHING`)
-    .bind(new Date().toISOString(),owner,source,source).run();
+    .bind(new Date().toISOString(),owner,source,source,ATTRIBUTION_START,ATTRIBUTION_START).run();
 }
 
 export async function referralPage(db,owner,before='') {
+  if (before && !/^[a-f0-9]{32}$/.test(before)) {
+    return { source:'workspace_invites', pricing:'unpriced', data:[], next:null, previous:false, invalid_cursor:true };
+  }
   await reconcileInvitations(db,owner);
   const rows = await db.prepare(`SELECT e.event_id,e.event,e.status,e.occurred_at,e.recorded_at
     FROM referral_events e JOIN workspace_invites i ON i.id=e.source_id

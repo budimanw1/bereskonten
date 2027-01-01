@@ -11,7 +11,7 @@ const groups = [
   ['panduan','Asisten AI',['ai','contoh-prompt','agent','n8n']],
   ['panduan','Bantuan',['checklist','batasan','keamanan','bantuan']],
   ['platform','Platform',['instagram','facebook','threads','tiktok','youtube','linkedin','pinterest','telegram','x','discord']],
-  ['developer','REST API',['api','api-reference','api/posts','api/ideas','api/media','api/feed','api/inbox','api/profile','api/connect-links','api/komentar-statistik','api/webhook','api/error','api/rate-limit']],
+  ['developer','REST API',['api','api-reference','api/posts','api/ideas','api/media','api/feed','api/inbox','api/profile','api/connect-links','api/komentar-statistik','api/webhook','api/atribusi','api/error','api/rate-limit']],
   ['developer','MCP dan versi',['mcp','changelog']]
 ];
 const topics = groups.flatMap(([,group,ids])=>ids.map(id=>({id,group})));

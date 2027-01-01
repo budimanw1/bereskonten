@@ -38,7 +38,7 @@ function status(user) {
 }
 
 export function billingView(user={},qrReady=false) {
-  return `<style>${billingStyles}</style><div class="bk-ui bk-stack" id="bi">
+  return `<style>${billingStyles}</style><div class="bk-ui bk-stack" id="bi" data-qr-ready="${qrReady ? '1' : '0'}">
     <noscript>Aktifkan JavaScript untuk melihat paket, membuat invoice, dan memeriksa pembayaran.</noscript>
     ${status(user)}
     <form id="bi-order" class="bk-card" method="post">

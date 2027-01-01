@@ -56,7 +56,9 @@ export async function dashboardHooks(env, request, user) {
     ]);
     return reply({
       data:hooks.results.map(({id,url,created_at,events,revision})=>({
-        id,host:maskedHost(url),created_at,events:JSON.parse(events||'[]'),revision:revision||'',ready:canSend(env,url)
+        id,host:maskedHost(url),created_at,
+        events:(()=>{try{const v=JSON.parse(events||'[]');return Array.isArray(v)?v.filter(e=>Object.hasOwn(hookEvents,e)):[];}catch{return[];}})(),
+        revision:revision||'',ready:canSend(env,url)
       })),
       choices:hookEvents,history:history.results,attempts:await deliveryHistory(db,user.id)
     });

@@ -15,30 +15,82 @@ async function sign(secret,time,body) {
   return 'v1='+Array.from(new Uint8Array(mac),n=>n.toString(16).padStart(2,'0')).join('');
 }
 
+// Kondisi sementara (akun nonaktif, origin belum disetujui operator,
+// kunci enkripsi belum tersedia/salah, secret gagal dekripsi) tidak
+// membunuh job: klaim dikembalikan dan job dicoba lagi 5 menit kemudian,
+// paling lama 24 jam sejak peristiwa. Hanya event tak dikenal atau
+// format secret rusak yang terminal 'blocked'.
+async function deferOrBlock(db,id,lease,occurredAt) {
+  const fresh = Date.parse(occurredAt||'') > Date.now()-86400000;
+  await db.prepare(fresh
+    ? `UPDATE hook_jobs SET state='queued',due=?,claims=MAX(claims-1,0),lease=NULL,lease_until=NULL
+       WHERE id=? AND lease=? AND state='sending'`
+    : `UPDATE hook_jobs SET state='blocked',lease=NULL,lease_until=NULL
+       WHERE id=? AND lease=? AND state='sending'`)
+    .bind(...(fresh?[Date.now()+300000,id,lease]:[id,lease])).run();
+}
+
 async function deliver(env,id) {
   const db = env.DB;
   const lease = crypto.randomUUID(), now = Date.now();
   const claimed = await db.prepare(`UPDATE hook_jobs SET state='sending',lease=?,lease_until=?,claims=claims+1
     WHERE id=? AND state='queued' AND due<=? AND claims<=?`).bind(lease,now+60000,id,now,delays.length).run();
   if (!claimed.meta?.changes) return;
-  const row = await db.prepare(`SELECT j.*,s.signing_key,w.url FROM hook_jobs j
-    JOIN hook_subscriptions s ON s.hook_id=j.hook_id AND s.user_id=j.user_id AND s.revision=j.revision
-    JOIN webhooks w ON w.id=j.hook_id AND w.user_id=j.user_id
-    JOIN users u ON u.id=j.user_id AND COALESCE(u.status,'')!='disabled'
-    WHERE j.id=? AND j.lease=? AND j.state='sending'`).bind(id,lease).first();
+  const job = await db.prepare('SELECT * FROM hook_jobs WHERE id=? AND lease=? AND state=\'sending\'')
+    .bind(id,lease).first().catch(()=>null);
+  if (!job) return;
+  if (!Object.hasOwn(hookEvents,job.event)) {
+    await db.prepare("UPDATE hook_jobs SET state='blocked',lease=NULL,lease_until=NULL WHERE id=? AND lease=? AND state='sending'")
+      .bind(id,lease).run();
+    return;
+  }
+  const row = await db.prepare(`SELECT j.*,s.signing_key,s.events,s.revision AS sub_revision,w.url,
+      COALESCE(u.status,'') AS user_status FROM hook_jobs j
+    LEFT JOIN hook_subscriptions s ON s.hook_id=j.hook_id AND s.user_id=j.user_id
+    LEFT JOIN webhooks w ON w.id=j.hook_id AND w.user_id=j.user_id
+    LEFT JOIN users u ON u.id=j.user_id
+    WHERE j.id=? AND j.lease=? AND j.state='sending'`).bind(id,lease).first().catch(()=>null);
+  if (!row || !row.url || !row.sub_revision) {
+    // Webhook/subscription sudah dicabut: tidak ada tujuan yang sah.
+    await db.prepare("UPDATE hook_jobs SET state='cancelled',lease=NULL,lease_until=NULL WHERE id=? AND lease=? AND state='sending'")
+      .bind(id,lease).run();
+    return;
+  }
+  if (row.sub_revision!==job.revision) {
+    // Rekonfigurasi saat job sending: pindahkan ke revision baru bila
+    // event masih dilanggani, batalkan bila sudah dicabut.
+    let subscribed=false;
+    try { const v=JSON.parse(row.events||'[]'); subscribed=Array.isArray(v)&&v.includes(job.event); } catch {}
+    await db.prepare(subscribed
+      ? `UPDATE hook_jobs SET state='queued',revision=?,due=?,claims=MAX(claims-1,0),lease=NULL,lease_until=NULL
+         WHERE id=? AND lease=? AND state='sending'`
+      : `UPDATE hook_jobs SET state='cancelled',lease=NULL,lease_until=NULL
+         WHERE id=? AND lease=? AND state='sending'`)
+      .bind(...(subscribed?[row.sub_revision,Date.now(),id,lease]:[id,lease])).run();
+    return;
+  }
+  if (row.user_status==='disabled' || !isEncryptedToken(row.signing_key)) {
+    await deferOrBlock(db,id,lease,job.occurred_at);
+    return;
+  }
   let url, secret;
   try {
-    if (!row || !Object.hasOwn(hookEvents,row.event) || !isEncryptedToken(row.signing_key)) throw new Error();
     url = approvedTarget(env,row.url);
     secret = await decryptToken(env,row.signing_key,signingContext(row.user_id,row.hook_id));
-    if (!/^[a-f0-9]{64}$/.test(secret)) throw new Error();
   } catch {
-    await db.prepare("UPDATE hook_jobs SET state='blocked' WHERE id=? AND lease=? AND state='sending'").bind(id,lease).run();
+    await deferOrBlock(db,id,lease,job.occurred_at);
+    return;
+  }
+  if (!/^[a-f0-9]{64}$/.test(secret)) {
+    await db.prepare("UPDATE hook_jobs SET state='blocked',lease=NULL,lease_until=NULL WHERE id=? AND lease=? AND state='sending'")
+      .bind(id,lease).run();
     return;
   }
   const body = JSON.stringify({version:1,id,type:row.event,occurred_at:row.occurred_at,data:{post_id:row.post_id}});
   const time = String(Math.floor(Date.now()/1000));
-  const signature = await sign(secret,time,body);
+  let signature;
+  try { signature = await sign(secret,time,body); }
+  catch { await deferOrBlock(db,id,lease,job.occurred_at); return; }
   const active = await db.prepare("SELECT 1 FROM hook_jobs WHERE id=? AND lease=? AND state='sending' AND lease_until>?")
     .bind(id,lease,Date.now()+6000).first();
   if (!active) return;
@@ -82,9 +134,12 @@ export async function dispatchHooks(env) {
     db.prepare('DELETE FROM hook_attempts WHERE rowid IN (SELECT rowid FROM hook_attempts WHERE finished_at<? LIMIT 200)').bind(cutoff),
     db.prepare('DELETE FROM hook_jobs WHERE id IN (SELECT id FROM hook_jobs WHERE occurred_at<? LIMIT 200)').bind(cutoff)
   ]);
-  const jobs=await db.prepare(`SELECT id FROM hook_jobs WHERE state='queued' AND due<=? AND occurred_at>=?
-    ORDER BY due,id LIMIT 6`).bind(now,cutoff).all();
-  for (let i=0;i<jobs.results.length;i+=3) {
-    await Promise.allSettled(jobs.results.slice(i,i+3).map(job=>deliver(env,job.id)));
+  // Round-robin per user supaya satu user tidak memonopoli antrean global.
+  const jobs=await db.prepare(`SELECT id FROM (
+      SELECT id,due,ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY due,id) AS rn
+      FROM hook_jobs WHERE state='queued' AND due<=? AND occurred_at>=?
+    ) ORDER BY rn,due,id LIMIT 18`).bind(now,cutoff).all();
+  for (let i=0;i<jobs.results.length;i+=6) {
+    await Promise.allSettled(jobs.results.slice(i,i+6).map(job=>deliver(env,job.id)));
   }
 }
