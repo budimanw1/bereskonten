@@ -357,7 +357,7 @@ function publicBillingInvoice(row, env) {
     payment_instructions:
       `Bayar QRIS tepat Rp${Number(row.amount_idr).toLocaleString('id-ID')} ` +
       `(termasuk kode unik ${row.unique_code}) sebelum ${row.expires_at}. ` +
-      'Nominal harus persis sama; nominal berbeda tidak terkonfirmasi otomatis.',
+      'Nominal harus persis sama; nominal berbeda tidak terkonfirmasi otomatis. QR merchant hanya tampil di detail invoice dashboard; jika QR tidak tampil atau nama merchant berbeda, jangan bayar.',
   };
 }
 
@@ -367,7 +367,7 @@ const INVOICE_SELECT = `
     LEFT JOIN billing_voucher_redemptions r
       ON r.invoice_id = i.id AND r.status IN ('reserved', 'redeemed')`;
 
-async function fetchInvoiceRow(env, userId, id) {
+export async function fetchInvoiceRow(env, userId, id) {
   return env.DB.prepare(`${INVOICE_SELECT} WHERE i.id = ? AND i.user_id = ?`)
     .bind(String(id || ''), userId).first();
 }

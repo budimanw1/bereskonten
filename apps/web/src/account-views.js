@@ -307,9 +307,34 @@ export function mcpView() {
     <div class="row wrap"><a href="/docs/mcp">Panduan MCP</a><a href="/dashboard/api-key">Kelola API key</a></div>`);
 }
 
-export function affiliateView() {
-  return block('user','Program afiliasi',`<p>Tautan rujukan pribadi dan ketentuan komisi belum tersedia di dasbor.</p>
-    <p>Jika ingin mengajak rekan mengelola konten, gunakan undangan ruang kerja. Undangan ini tidak melacak komisi.</p>
-    <div class="lineup"><a href="/dashboard/members">Kelola anggota</a><a href="/dashboard/billing">Lihat langganan</a></div>`)
-    + block('chart','Rujukan kamu','<p>Data konversi dan saldo komisi belum tersedia. Jumlahnya belum dapat ditampilkan.</p>');
+export function affiliateView(page) {
+  const date = value => Number.isFinite(Date.parse(value))
+    ? new Date(value).toLocaleString('id-ID',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Jakarta'})+' WIB'
+    : 'Waktu tidak tersedia';
+  const path='/dashboard/affiliate';
+  const content = !page
+    ? `<p role="alert">Riwayat belum dapat dimuat. <a href="${path}">Coba lagi</a></p>`
+    : !page.data.length
+      ? '<p>Belum ada penerimaan undangan yang dapat ditampilkan di halaman ini.</p>'
+      : `<ul class="bk-stack">${page.data.map(row=>`<li>
+        <strong>Undangan workspace diterima</strong>
+        <p><time datetime="${esc(row.occurred_at)}">${esc(date(row.occurred_at))}</time> · Belum dinilai</p>
+        <small>ID peristiwa ${esc(row.event_id)}</small>
+      </li>`).join('')}</ul>`;
+  return `<div class="bk-ui bk-stack referral-log">
+    <style>
+      .referral-log{max-width:44rem;min-width:0;overflow-wrap:anywhere}
+      .referral-log li{padding-block:.75rem;border-block-end:1px solid var(--color-bk-line)}
+      .referral-log ul{padding:0;list-style:none}
+      .referral-log nav{display:flex;flex-wrap:wrap;gap:1rem}
+      .referral-log a{display:inline-flex;align-items:center;min-height:2.75rem;white-space:normal}
+      .referral-log a:focus-visible{outline:3px solid var(--color-bk-focus,currentColor);outline-offset:3px}
+    </style>
+    ${block('user','Catatan undangan',`<p>Aturan komisi belum tersedia. Catatan ini hanya menunjukkan undangan workspace yang kamu kirim dan telah diterima. Penerimaan undangan tidak membuktikan pembelian atau hak komisi.</p>
+      <a href="/dashboard/members">Kelola undangan anggota</a>`)}
+    ${block('chart','Riwayat undangan',content+`<nav aria-label="Halaman riwayat">
+      ${page?.previous?`<a href="${path}">Kembali ke catatan terbaru</a>`:''}
+      ${page?.next?`<a href="${path}?before=${encodeURIComponent(page.next)}">Catatan sebelumnya</a>`:''}
+    </nav>`)}
+  </div>`;
 }

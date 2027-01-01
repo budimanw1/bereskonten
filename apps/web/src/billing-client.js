@@ -77,7 +77,8 @@ export const billingClient = `
   function cost() {
     const plan = selection(), months = period();
     get('apply').disabled = working || !voucher() || !plan;
-    get('create').disabled = working || !plan || (!!voucher() && !quote);
+    const qrReady = document.getElementById('bi')?.dataset.qrReady==='1';
+    get('create').disabled = working || !plan || !qrReady || (!!voucher() && !quote);
     if (!plan) return;
     const full = Number(plan.dataset.rate)*months, subtotal = Number(plan.dataset['m'+months]);
     const dl = element('dl');
@@ -86,7 +87,8 @@ export const billingClient = `
     if (quote) dl.append(line('Voucher','−'+money(quote.discount_idr)));
     dl.append(line('Sebelum kode unik',money(quote?.final_base_amount_idr ?? subtotal)));
     get('cost').replaceChildren(dl);
-    get('create').textContent = 'Buat invoice QRIS';
+    get('create').textContent = document.getElementById('bi')?.dataset.qrReady==='1'
+      ? 'Buat invoice QRIS' : 'QR merchant belum tersedia';
   }
   function resetQuote() {
     quote = null;
@@ -219,6 +221,28 @@ export const billingClient = `
     get('confirm').hidden = !show;
     if (show) get('back').focus();
   }
+  async function showMerchant(row,host) {
+    const current=()=>host.isConnected && active===row && dialog.open && Date.parse(row.expires_at)>Date.now();
+    const unavailable='QR merchant belum tersedia untuk invoice ini. Jangan bayar dulu. Cek status invoice atau buka bantuan.';
+    try {
+      const {data}=await request('/dashboard/billing/merchant-qr?invoice_id='+encodeURIComponent(row.id));
+      if (!current()) return;
+      if (data.id!==row.id || data.amount_idr!==row.amount_idr || data.expires_at!==row.expires_at ||
+          !data.merchant || !data.src?.startsWith('data:image/png;base64,')) throw new Error();
+      const image=element('img');
+      image.alt='QRIS statis untuk '+data.merchant;
+      image.src=data.src;
+      await image.decode();
+      if (!current()) return;
+      const steps=element('ol');
+      steps.append(element('li','Pindai QRIS. Jika nama merchant di aplikasi pembayaran berbeda, batalkan.'),
+        element('li','Masukkan '+money(row.amount_idr)+' persis, termasuk kode unik.'),
+        element('li','Setelah membayar, cek status invoice. Jangan bayar dua kali.'));
+      host.replaceChildren(element('strong','Merchant · '+data.merchant),image,steps);
+    } catch (e) {
+      if (current()) host.textContent=e.publicMessage || unavailable;
+    }
+  }
   function renderInvoice(row) {
     clearTimeout(timer);
     active = row;
@@ -256,11 +280,12 @@ export const billingClient = `
         }
       };
       total.append(copy);
-      const steps = element('ol');
-      steps.append(element('li','Pindai QRIS resmi BeresKonten dan periksa nama merchant. Gambar QR tidak tersedia di halaman ini.'),
-        element('li','Masukkan '+money(row.amount_idr)+' persis, termasuk kode unik.'),
-        element('li','Setelah membayar, cek status invoice. Jangan bayar dua kali.'));
-      detail.append(element('strong','Bayar sebelum '+date(row.expires_at)),steps);
+      const qr=element('div',null,'bi-merchant');
+      const loading=element('p','Memuat QR merchant…');
+      loading.setAttribute('role','status');
+      qr.append(loading);
+      detail.append(element('strong','Bayar sebelum '+date(row.expires_at)),qr);
+      showMerchant(row,qr);
       const help = element('a','Buka bantuan di tab baru');
       help.href = '/docs/bantuan';
       help.target = '_blank';
@@ -342,11 +367,20 @@ export const billingClient = `
   get('back').onclick = ()=>{confirmMode(false);get('cancel').focus();};
   get('void').onclick = ()=>updateInvoice(true);
   get('close').onclick = ()=>dialog.close();
-  dialog.addEventListener('cancel',e=>{ if (cancelling) e.preventDefault(); });
+  dialog.addEventListener('cancel',e=>{
+    if (cancelling) { e.preventDefault(); return; }
+    if (!get('confirm').hidden) { e.preventDefault(); confirmMode(false); get('cancel').focus(); }
+  });
+  // Timer bisa membeku di tab background/bfcache: saat kembali terlihat,
+  // status invoice pending dicek ulang ke server sebelum QR bisa dipindai.
+  const recheck=()=>{ if (dialog.open && active?.status==='pending' && !cancelling) updateInvoice(); };
+  addEventListener('pageshow',e=>{ if (e.persisted) recheck(); });
+  document.addEventListener('visibilitychange',()=>{ if (!document.hidden) recheck(); });
   dialog.addEventListener('close',()=>{
     ++detailRequest;
     clearTimeout(timer);
     get('detail').removeAttribute('aria-busy');
+    get('detail').replaceChildren();
     active = null;
     (opener?.isConnected?opener:get('history')).focus();
   });

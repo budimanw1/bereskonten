@@ -1,0 +1,166 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { approvedTarget } from '../apps/api/src/hook-subscriptions.js';
+import { nextAttempt } from '../apps/api/src/hook-dispatch.js';
+import { merchantConfig, payable } from '../apps/api/src/merchant-qr.js';
+import { reconcileInvitations } from '../apps/api/src/referral-ledger.js';
+
+test('Outbound origin approval is explicit, exact and HTTPS-only',()=>{
+  const origin='https://events.example.org';
+  const env={WEBHOOK_ALLOWED_ORIGINS:origin};
+  assert.equal(approvedTarget(env,origin+'/sink'),origin+'/sink');
+  assert.throws(()=>approvedTarget({},origin));
+  for (const url of [origin+'.example.com',origin+':8443',origin+'/#fragment','http://events.example.org','https://127.0.0.1']) {
+    assert.throws(()=>approvedTarget(env,url));
+  }
+});
+
+test('Only transient outcomes receive a bounded delay',()=>{
+  for (const status of [null,408,425,429,500,503]) {
+    assert.deepEqual([1,2,3].map(n=>nextAttempt(n,status)),[60000,300000,null]);
+  }
+  for (const status of [200,204,301,307,400,401,403,404]) assert.equal(nextAttempt(1,status),null);
+});
+
+test('Receipt metadata and partial configuration never produce an image',()=>{
+  assert.equal(merchantConfig({}),null);
+  assert.equal(merchantConfig({merchant_id:'fixture',QRIS_MERCHANT_DISPLAY_NAME:'fixture'}),null);
+  assert.equal(merchantConfig({QRIS_MERCHANT_DISPLAY_NAME:'fixture',QRIS_MERCHANT_QR_PNG_BASE64:'invalid'}),null);
+  assert.equal(payable(null,0),false);
+  assert.equal(payable({status:'paid'},0),false);
+});
+
+test('Attribution rejects a missing owner before accessing storage',async()=>{
+  await assert.rejects(reconcileInvitations(null,null),/owner_required/);
+});
+
+import { DatabaseSync } from 'node:sqlite';
+import { saveEvents, canSend, ensureOutbox } from '../apps/api/src/hook-subscriptions.js';
+import { dispatchHooks } from '../apps/api/src/hook-dispatch.js';
+import { referralPage } from '../apps/api/src/referral-ledger.js';
+import { validPngBase64 } from '../apps/api/src/merchant-qr.js';
+
+// Shim D1 minimal di atas SQLite bawaan Node, termasuk batch.
+function makeDb() {
+  const db = new DatabaseSync(':memory:');
+  const DB = {
+    prepare(sql) {
+      return {
+        _sql: sql, _binds: [],
+        bind(...args) { this._binds = args; return this; },
+        async run() {
+          const info = db.prepare(sql).run(...this._binds.map((v) => v ?? null));
+          return { success: true, meta: { changes: Number(info.changes) } };
+        },
+        async first() { return db.prepare(sql).get(...this._binds.map((v) => v ?? null)) ?? null; },
+        async all() { return { results: db.prepare(sql).all(...this._binds.map((v) => v ?? null)) }; },
+      };
+    },
+    async batch(stmts) {
+      const out = [];
+      db.exec('BEGIN');
+      try {
+        for (const stmt of stmts) out.push(await stmt.run());
+        db.exec('COMMIT');
+      } catch (e) { db.exec('ROLLBACK'); throw e; }
+      return out;
+    },
+  };
+  return { DB, _db: db };
+}
+const ENC_KEY = Buffer.from(new Uint8Array(32).fill(7)).toString('base64');
+const SECRET = 'a'.repeat(64);
+
+test('canSend menolak kunci enkripsi yang bukan base64 32 byte', () => {
+  const origin = 'https://events.example.org';
+  assert.equal(canSend({ WEBHOOK_ALLOWED_ORIGINS: origin, TOKEN_ENCRYPTION_KEY: 'pendek' }, origin), false);
+  assert.equal(canSend({ WEBHOOK_ALLOWED_ORIGINS: origin, TOKEN_ENCRYPTION_KEY: ENC_KEY }, origin), true);
+});
+
+test('PNG palsu tanpa IDAT/CRC benar ditolak, PNG valid diterima', () => {
+  const valid = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=';
+  assert.equal(validPngBase64(valid), true);
+  const fake = Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    Buffer.from('xxxxIHDR' + '\x00'.repeat(21) + 'sampah' + '\x00\x00\x00\x00IEND\xaeB`\x82', 'latin1'),
+  ]).toString('base64');
+  assert.equal(validPngBase64(fake), false);
+  assert.equal(merchantConfig({ QRIS_MERCHANT_DISPLAY_NAME: 'Toko', QRIS_MERCHANT_QR_PNG_BASE64: fake }), null);
+  assert.ok(merchantConfig({ QRIS_MERCHANT_DISPLAY_NAME: 'Toko', QRIS_MERCHANT_QR_PNG_BASE64: valid }));
+  const now = Date.now();
+  const row = { status: 'pending', currency: 'IDR', expires_at: new Date(now + 600000).toISOString(),
+    unique_code: 7, base_amount_idr: 9900, amount_idr: 9907 };
+  assert.equal(payable(row, now), true);
+  assert.equal(payable({ ...row, base_amount_idr: 0, amount_idr: 7 }, now), false);
+});
+
+test('webhook: trigger menangkap transisi, rekonfigurasi mempertahankan antrean, akun nonaktif menunda', async () => {
+  const env = { ...makeDb(), WEBHOOK_ALLOWED_ORIGINS: 'https://events.example.org', TOKEN_ENCRYPTION_KEY: ENC_KEY };
+  const db = env._db;
+  db.exec(`CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT, status TEXT);
+    CREATE TABLE webhooks (id TEXT PRIMARY KEY, url TEXT, user_id TEXT, created_at TEXT);
+    INSERT INTO users VALUES ('u1','u1@example.test','active');
+    INSERT INTO webhooks VALUES ('h1','https://events.example.org/sink','u1','2027-01-01');`);
+  await ensureOutbox(env.DB);
+  const saved = await (await saveEvents(env, 'u1',
+    { id: 'h1', revision: '', events: ['post.scheduled', 'post.published'], secret: SECRET })).json();
+  assert.equal(saved.ok, true);
+  // Post terjadwal langsung (jalur CSV) dan transisi status tertangkap.
+  db.exec(`INSERT INTO posts (id,user_id,status) VALUES ('p1','u1','scheduled');
+           INSERT INTO posts (id,user_id,status) VALUES ('p2','u1','draft');
+           UPDATE posts SET status='published' WHERE id='p2';`);
+  let jobs = db.prepare('SELECT event,state,revision FROM hook_jobs ORDER BY event').all();
+  assert.deepEqual(jobs.map((j) => j.event), ['post.published', 'post.scheduled']);
+  // Events korup tidak memblokir update status post.
+  db.exec(`INSERT INTO hook_subscriptions VALUES ('h-bad','u1','NOTJSON','x','r-bad','2027-01-01');
+           UPDATE posts SET status='failed' WHERE id='p1';`);
+  // Rekonfigurasi: scheduled dicabut -> job-nya batal; published tetap antre revision baru.
+  const saved2 = await (await saveEvents(env, 'u1',
+    { id: 'h1', revision: saved.revision, events: ['post.published'] })).json();
+  assert.equal(saved2.ok, true);
+  jobs = db.prepare('SELECT event,state,revision FROM hook_jobs ORDER BY event').all();
+  assert.equal(jobs.find((j) => j.event === 'post.scheduled').state, 'cancelled');
+  const published = jobs.find((j) => j.event === 'post.published');
+  assert.equal(published.state, 'queued');
+  assert.equal(published.revision, saved2.revision);
+  // Unsubscribe tidak menghancurkan secret tersimpan.
+  const saved3 = await (await saveEvents(env, 'u1',
+    { id: 'h1', revision: saved2.revision, events: [] })).json();
+  assert.equal(saved3.ok, true);
+  assert.match(db.prepare("SELECT signing_key FROM hook_subscriptions WHERE hook_id='h1'").get().signing_key, /^enc:v1:/);
+  // Subscribe lagi tanpa secret baru, lalu akun nonaktif: job ditunda, bukan blocked.
+  const saved4 = await (await saveEvents(env, 'u1',
+    { id: 'h1', revision: saved3.revision, events: ['post.published'] })).json();
+  assert.equal(saved4.ok, true);
+  db.exec(`UPDATE hook_jobs SET state='queued',revision='${saved4.revision}',due=0,claims=0 WHERE event='post.published';
+           UPDATE users SET status='disabled' WHERE id='u1';`);
+  await dispatchHooks(env);
+  const deferred = db.prepare("SELECT state,claims,due FROM hook_jobs WHERE event='post.published'").get();
+  assert.equal(deferred.state, 'queued');
+  assert.equal(deferred.claims, 0);
+  assert.ok(deferred.due > Date.now());
+});
+
+test('ledger: satu event per pasangan, undangan lama tidak di-backfill', async () => {
+  const env = makeDb();
+  const db = env._db;
+  db.exec(`CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT, google_sub TEXT, google_email TEXT);
+    CREATE TABLE workspace_invites (id TEXT PRIMARY KEY, workspace_id TEXT, email TEXT, invited_by TEXT,
+      accepted_by TEXT, status TEXT, created_at TEXT, expires_at TEXT, accepted_at TEXT);
+    CREATE TABLE workspace_members (workspace_id TEXT, user_id TEXT, email TEXT);
+    INSERT INTO users VALUES ('sender','sender@example.test',NULL,NULL),
+      ('recv','recv@example.test',NULL,NULL),('old','old@example.test',NULL,NULL);
+    INSERT INTO workspace_members VALUES ('w1','recv','recv@example.test'),('w2','recv','recv@example.test'),
+      ('w1','old','old@example.test');
+    INSERT INTO workspace_invites VALUES
+      ('i1','w1','recv@example.test','sender','recv','accepted','2027-01-02','2027-01-09','2027-01-03'),
+      ('i2','w2','recv@example.test','sender','recv','accepted','2027-01-04','2027-01-11','2027-01-05'),
+      ('i3','w1','old@example.test','sender','old','accepted','2026-12-20','2026-12-27','2026-12-21');`);
+  const page = await referralPage(env.DB, 'sender');
+  assert.equal(page.data.length, 1);
+  assert.equal(page.data[0].status, 'unpriced');
+  const again = await referralPage(env.DB, 'sender');
+  assert.equal(again.data.length, 1);
+  assert.equal((await referralPage(env.DB, 'recv')).data.length, 0);
+  assert.equal((await referralPage(env.DB, 'sender', 'bukan-cursor')).invalid_cursor, true);
+});

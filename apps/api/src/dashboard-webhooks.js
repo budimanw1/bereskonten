@@ -1,3 +1,4 @@
+import { ensureOutbox, saveEvents, hookEvents, deliveryHistory, canSend } from './hook-subscriptions.js';
 import { validatePublicHttpsUrl, trustedOrigin } from './http-security.js';
 import { removeWebhook } from './remove-webhook.js';
 
@@ -31,6 +32,7 @@ async function ensureHookSchemaOnce(db) {
           );
         END`))
   ]);
+  await ensureOutbox(db);
 }
 
 export function maskedHost(value) {
@@ -47,12 +49,18 @@ export async function dashboardHooks(env, request, user) {
   if (request.method === 'GET') {
     await ensureHookSchema(db);
     const [hooks,history] = await db.batch([
-      db.prepare('SELECT id,url,created_at FROM webhooks WHERE user_id=? ORDER BY created_at DESC,id LIMIT 100').bind(user.id),
+      db.prepare(`SELECT w.id,w.url,w.created_at,s.events,s.revision
+        FROM webhooks w LEFT JOIN hook_subscriptions s ON w.id=s.hook_id AND w.user_id=s.user_id
+        WHERE w.user_id=? ORDER BY w.created_at DESC,w.id LIMIT 100`).bind(user.id),
       db.prepare('SELECT hook_id,action,occurred_at FROM webhook_activity WHERE user_id=? ORDER BY seq DESC LIMIT 50').bind(user.id)
     ]);
     return reply({
-      data:hooks.results.map(({id,url,created_at})=>({id,host:maskedHost(url),created_at})),
-      history:history.results
+      data:hooks.results.map(({id,url,created_at,events,revision})=>({
+        id,host:maskedHost(url),created_at,
+        events:(()=>{try{const v=JSON.parse(events||'[]');return Array.isArray(v)?v.filter(e=>Object.hasOwn(hookEvents,e)):[];}catch{return[];}})(),
+        revision:revision||'',ready:canSend(env,url)
+      })),
+      choices:hookEvents,history:history.results,attempts:await deliveryHistory(db,user.id)
     });
   }
   if (request.method !== 'POST') return reply({error:'method_not_allowed'},405);
@@ -63,6 +71,10 @@ export async function dashboardHooks(env, request, user) {
     return reply({error:'csrf_failed'},403);
   }
   const body = await request.json().catch(()=>null);
+  if (body?.action === 'events') {
+    await ensureHookSchema(db);
+    return saveEvents(env,user.id,body);
+  }
   if (body?.action === 'remove' && typeof body.id === 'string' && body.id.length <= 128 && !body.id.includes('/')) {
     await ensureHookSchema(db);
     return reply(await removeWebhook(db,user.id,body.id));

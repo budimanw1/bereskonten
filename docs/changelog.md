@@ -2,6 +2,31 @@
 
 ## 1 Januari 2027
 
+- Webhook peristiwa, catatan undangan, dan QR merchant (PR #42):
+  webhook keluar memilih enam peristiwa status post per tujuan
+  (termasuk impor CSV terjadwal) dengan sesi + CSRF, origin HTTPS
+  eksplisit dari operator, secret HMAC terenkripsi terikat pemilik
+  dan tujuan, outbox D1 dengan lease dan ID stabil, timeout 5 detik,
+  maksimal tiga upaya, dan riwayat 50 upaya nyata tanpa body, URL
+  lengkap, atau tanda tangan. Tujuan lama tetap pasif. Rekonfigurasi
+  memindahkan antrean yang masih dilanggani, kondisi sementara
+  (akun nonaktif, origin/kunci belum siap) menunda job sampai 24 jam
+  alih-alih memblokir permanen, dan events korup tidak memblokir
+  update status post. Ledger atribusi append-only dari undangan
+  workspace yang diterima, satu event per pasangan
+  pengundang-penerima sejak 1 Januari 2027, status `unpriced`,
+  hanya pengundang yang bisa membaca lewat Afiliasi dan
+  `GET /v1/referrals/events`; bukan bukti penjualan atau komisi.
+  Gambar QRIS statis merchant dari konfigurasi operator tampil hanya
+  untuk pemilik invoice pending yang masih berlaku dengan nominal
+  konsisten, format PNG divalidasi chunk dan CRC, dan invoice tidak
+  dibuat bila QR resmi belum terpasang. Harga, nominal, perhitungan,
+  dan hak paket tidak berubah. Batas jujur: `WEBHOOK_ALLOWED_ORIGINS`
+  dan QR merchant produksi belum dipasang, aturan komisi dan sumber
+  referral pemasaran belum ada, isi QR tetap wajib diverifikasi
+  operator terhadap akun listener, dan verifikasi WCAG/responsif
+  browser nyata belum selesai.
+
 - Keamanan respons privat dan webhook (PR #41): respons sensitif,
   redirect, callback OAuth, dan error 5xx memakai `private, no-store`;
   aset publik hanya boleh di-cache bila handler menyatakan `public`

@@ -87,5 +87,11 @@ html:has(#bi dialog[open]){overflow:hidden}
   #bi #bi-list li{grid-template-columns:minmax(0,1fr)}
   #bi #bi-list button{justify-self:stretch}
 }
+#bi .bi-merchant{display:grid;grid-template-columns:minmax(0,1fr);gap:.75rem;overflow-wrap:anywhere}
+#bi .bi-merchant img{display:block;width:min(100%,17rem);height:auto;box-sizing:border-box;padding:.75rem;background:white;justify-self:center;filter:none}
+#bi .bi-merchant ol{padding-inline-start:1.5rem;margin:0}
+#bi dialog :is(button,a){min-height:2.75rem;white-space:normal;overflow-wrap:anywhere}
+#bi dialog a{display:inline-flex;align-items:center}
+#bi dialog :focus-visible{outline:3px solid var(--color-bk-focus,currentColor);outline-offset:3px}
 @media (any-pointer:coarse){#bi :is(.bk-button,.bk-input){min-height:2.75rem}}
 `;

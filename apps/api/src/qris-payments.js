@@ -181,7 +181,7 @@ function publicInvoice(row, env) {
     payment_instructions:
       `Bayar QRIS tepat Rp${Number(row.amount_idr).toLocaleString('id-ID')} ` +
       `(termasuk kode unik ${row.unique_code}) sebelum ${row.expires_at}. ` +
-      'Nominal harus persis sama; nominal berbeda tidak terkonfirmasi otomatis.',
+      'Nominal harus persis sama; nominal berbeda tidak terkonfirmasi otomatis. QR merchant hanya tampil di detail invoice dashboard; jika QR tidak tampil atau nama merchant berbeda, jangan bayar.',
   };
 }
 

@@ -37,8 +37,8 @@ function status(user) {
   </section>`;
 }
 
-export function billingView(user={}) {
-  return `<style>${billingStyles}</style><div class="bk-ui bk-stack" id="bi">
+export function billingView(user={},qrReady=false) {
+  return `<style>${billingStyles}</style><div class="bk-ui bk-stack" id="bi" data-qr-ready="${qrReady ? '1' : '0'}">
     <noscript>Aktifkan JavaScript untuk melihat paket, membuat invoice, dan memeriksa pembayaran.</noscript>
     ${status(user)}
     <form id="bi-order" class="bk-card" method="post">
@@ -62,7 +62,7 @@ export function billingView(user={}) {
         <div class="bi-box">
           <h3>Ringkasan biaya</h3>
           <div id="bi-cost" aria-live="polite">Pilih paket untuk melihat biaya.</div>
-          <p>Pastikan kamu sudah memiliki QRIS resmi BeresKonten sebelum membuat invoice. Gambar QR tidak tersedia di sini. <a href="/docs/bantuan">Panduan pembayaran</a></p>
+          <p>${qrReady ? 'Periksa QRIS dan nama merchant di detail invoice. Jika QR tidak tersedia atau nama berbeda, jangan bayar.' : 'QR merchant belum tersedia di sini. Tunda pembayaran dan buka panduan sebelum membuat invoice.'} <a href="/docs/bantuan">Panduan pembayaran</a></p>
           <p>Kode unik ${price(QRIS_UNIQUE_CODE_MIN)}–${price(QRIS_UNIQUE_CODE_MAX)} ditambahkan saat invoice dibuat. Bayar sesuai nominal akhir di invoice.</p>
           <button class="bk-button bk-button--primary" id="bi-create" type="submit" disabled>Buat invoice QRIS</button>
           <p role="alert" id="bi-error"></p>
