@@ -748,12 +748,12 @@ export async function attemptDelivery(env, delivery) {
     const active=await env.DB.prepare("SELECT 1 FROM deliveries WHERE id=? AND status='sending' AND claim_token=? AND claim_expires_at>?").bind(delivery.id,claimToken,now()).first();
     if (!active) return false;
     const result = await sendToPlatform(env, destination, post, text);
-    if (!result?.provider_message_id || ['undefined','null'].includes(result.provider_message_id)) throw new Error('Konfirmasi belum tersedia');
+    if (!result?.provider_message_id || ['undefined','null','false','0','NaN'].includes(String(result.provider_message_id).trim())) throw new Error('Konfirmasi belum tersedia');
     confirmed=true;
     const time=now();
     const saved=await update({status:'published',error:null,provider_message_id:result.provider_message_id,published_at:time});
     // A late receipt after quarantine belongs only to this exact attempt. Do not send again.
-    if (saved.meta?.changes===0 && ['facebook','instagram','threads','telegram'].includes(destination.platform)) {
+    if (saved.meta?.changes===0 && ['facebook','instagram','threads','telegram','youtube','linkedin','pinterest'].includes(destination.platform)) {
       await env.DB.prepare(`UPDATE deliveries SET provider_message_id=?,published_at=?,updated_at=?
         WHERE id=? AND post_id=? AND destination_id=? AND status='unknown' AND attempts=?
         AND claim_token IS NULL AND provider_message_id IS NULL AND published_at IS NULL`)
@@ -823,11 +823,14 @@ export async function runDueDeliveries(env) {
   // Delivery milik akun nonaktif dilewati cron (ditahan), termasuk post
   // lama tanpa user_id yang pemilik workspace-nya nonaktif.
   // Retry lama tanpa bukti penolakan eksplisit harus diperiksa manual.
-  const legacy="status='retry_wait' AND coalesce(error,'')!='HTTP 429' AND next_attempt_at<=?";
+  const legacy="status='retry_wait' AND coalesce(error,'')!='HTTP 429' AND (next_attempt_at IS NULL OR next_attempt_at<=?)";
   await env.DB.batch([
     env.DB.prepare(`UPDATE posts SET status='action_required',updated_at=? WHERE status!='cancelled'
       AND id IN (SELECT post_id FROM deliveries WHERE ${legacy})`).bind(ts,ts),
-    env.DB.prepare(`UPDATE deliveries SET status='unknown',error='Periksa hasil di platform',updated_at=? WHERE ${legacy}`).bind(ts,ts)
+    env.DB.prepare(`UPDATE deliveries SET status='unknown',error='Periksa hasil di platform',
+      claim_token=NULL,claim_expires_at=NULL,
+      updated_at=CASE WHEN provider_message_id IS NOT NULL AND published_at=updated_at THEN updated_at ELSE ? END
+      WHERE ${legacy}`).bind(ts,ts)
   ]);
   const { results } = await env.DB.prepare(
     `SELECT d.* FROM deliveries d
@@ -1324,9 +1327,9 @@ async function handleRequestInner(request, env) {
         for (const r of statusRows) { counts.total += r.n; if (counts[r.status] !== undefined) counts[r.status] = r.n; }
         const perPage = 20;
         const queueView = url.searchParams.get('view') === 'history' ? 'history' : 'scheduled';
-        const queueStatuses = queueView === 'history' ? ['published','failed','cancelled'] : ['scheduled','publishing','draft','action_required','retry_wait','pending'];
+        const queueStatuses = queueView === 'history' ? ['published','partially_published','failed','cancelled'] : ['scheduled','publishing','draft','action_required','retry_wait','pending'];
         const queueCounts = { scheduled: 0, history: 0 };
-        for (const r of statusRows) queueCounts[['published','failed','cancelled'].includes(r.status) ? 'history' : 'scheduled'] += r.n;
+        for (const r of statusRows) queueCounts[['published','partially_published','failed','cancelled'].includes(r.status) ? 'history' : 'scheduled'] += r.n;
         const number = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10) || 1);
         const pagesCount = Math.max(1, Math.ceil(queueCounts[queueView] / perPage));
         const { results: posts } = await env.DB.prepare(`SELECT * FROM posts WHERE (user_id = ? OR workspace_id IN (${ph})) AND status IN (${queueStatuses.map(() => '?').join(',')}) ORDER BY COALESCE(scheduled_at, created_at) ${queueView === 'history' ? 'DESC' : 'ASC'} LIMIT ? OFFSET ?`).bind(...scope, ...queueStatuses, perPage, (number - 1) * perPage).all().catch(() => ({ results: [] }));
@@ -2240,7 +2243,7 @@ async function handleRequestInner(request, env) {
             if (!validHold(adminBody,action)) return fail(400,'invalid_hold','Konfirmasi diperlukan.');
             try {
               const limit=await enforceRateLimit(env,request,{limit:5,windowSeconds:60,
-                route:'admin.operations.quarantine',apiKeyId:user.id,failClosed:true});
+                route:'admin.operations.'+action,apiKeyId:user.id,failClosed:true});
               if (limit) return limit;
               await ensureAdminSchema(env);
               const resolve=action==='reconcile'?reconcile:quarantine;

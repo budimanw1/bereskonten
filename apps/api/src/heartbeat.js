@@ -71,7 +71,7 @@ export async function pulses(db,now) {
 export function probeState(rows,now) {
   if (!rows || rows.length!==taskNames.length) return 'unavailable';
   if (rows.some(row=>row.overdue || row.stuck)) return 'late';
-  if (rows.some(row=>!Number.isFinite(row.started) || row.started>now || row.success==null)) return 'unavailable';
+  if (rows.some(row=>!Number.isFinite(row.started) || row.started>now || row.success==null || row.success>now || (row.failure!=null && row.failure>now))) return 'unavailable';
   return rows.some(row=>row.lastFailed || ['partial','failure'].includes(row.state))?'degraded':'current';
 }
 

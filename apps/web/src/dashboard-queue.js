@@ -27,7 +27,7 @@ function postRow(post, labels, time, history) {
   const when = published ? 'Tayang' : post.scheduled_at ? 'Jadwal' : 'Dibuat';
   const valid = stamp && Number.isFinite(Date.parse(stamp));
   const tone = post.status === 'published' ? 'success' :
-    ['failed','action_required'].includes(post.status) ? 'danger' : 'neutral';
+    ['failed','action_required','partially_published'].includes(post.status) ? 'danger' : 'neutral';
   const caption = String(post.text || '').trim();
   const content = caption.length > 180
     ? `<details><summary><span class="q-preview">${esc(Array.from(caption).slice(0,150).join(''))}… </span><span class="q-more">Selengkapnya</span><span class="q-less">Ringkas</span></summary><p>${esc(caption)}</p></details>`

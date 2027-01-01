@@ -21,11 +21,14 @@ function recoveryControl(kind,title,item,review=false) {
       if (!saved.ok) throw new Error();
       if (revision!==ticket) return;
       await loadPage(true);
-      if (page==='operations' && revision===ticket+1) notice.textContent='Keputusan tercatat. Tidak ada kiriman ulang. '+notice.textContent;
+      if (page==='operations' && revision===ticket+1) {
+        notice.textContent='Keputusan tercatat. Tidak ada kiriman ulang. '+notice.textContent;
+        notice.tabIndex=-1; notice.focus();
+      }
     } catch(err) {
       if (revision!==ticket) return;
       feedback.textContent=err instanceof AdminError?err.message:'Hasil belum diketahui. Muat ulang dan periksa Audit log.';
-      control.disabled=false;
+      if (!(err instanceof AdminError && err.status===409)) control.disabled=false;
       feedback.tabIndex=-1;
       feedback.focus();
     } finally { holding=false; }

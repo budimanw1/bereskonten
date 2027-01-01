@@ -124,6 +124,11 @@ export async function evaluateOperations(env) {
       checks.push(Promise.resolve({kind:'cron',count:failed.length}));
     }
   }
+  checks.push((async()=>{
+    const reviews=await reviewList(env.DB);
+    if (!reviews || reviews.some(r=>!r.items)) throw new Error('reviews_unavailable');
+    return {kind:'reconcile',count:reviews.reduce((n,r)=>n+r.items.length,0)};
+  })());
   const reports=await Promise.allSettled(checks);
   const available=reports.filter(r=>r.status==='fulfilled').map(r=>r.value);
   results.push(...await Promise.all(available.map(({kind,count})=>notifyIncident(env,kind,

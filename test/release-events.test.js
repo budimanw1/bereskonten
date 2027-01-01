@@ -387,7 +387,7 @@ test('quarantine requires a session and explicit same-origin JSON intent after t
   }
 });
 
-import { transition, cooldown } from '../scripts/watch-policy.mjs';
+import { transition, cooldown, retryAfter } from '../scripts/watch-policy.mjs';
 import { probeState, cronProbe, taskNames } from '../apps/api/src/heartbeat.js';
 import { reconcile, reviewList } from '../apps/api/src/incident-recovery.js';
 
@@ -403,11 +403,22 @@ test('external watch distinguishes missing telemetry, deduplicates and needs pos
   const lost=transition(first,'late',20);
   assert.equal(lost.event,'alert');
   assert.equal(transition(lost,'unavailable',30).event,null);
-  assert.equal(transition(lost,'late',20+cooldown).event,'alert');
+  const retry=transition(lost,'late',20+retryAfter);
+  assert.equal(retry.event,'alert');
+  assert.equal(retry.id,lost.id);
+  assert.equal(retry.at,lost.at);
   assert.equal(transition(lost,'ok',10),null);
-  const recovered=transition(lost,'ok',40);
+  // Recovery cannot replace an unconfirmed alert; it is sent first.
+  const stillAlert=transition(lost,'ok',20+retryAfter);
+  assert.equal(stillAlert.event,'alert');
+  assert.equal(stillAlert.id,lost.id);
+  const recovered=transition({...stillAlert,pending:false},'ok',40+retryAfter);
   assert.equal(recovered.event,'resolved');
+  assert.notEqual(recovered.id,lost.id);
   assert.equal(transition({...recovered,pending:false},'ok',50+cooldown).event,null);
+  const delivered={...lost,pending:false};
+  assert.equal(transition(delivered,'late',20+retryAfter).event,null);
+  assert.equal(transition(delivered,'late',20+cooldown).event,'alert');
 });
 
 test('reconciliation uses matching receipts only and never reopens an unknown send',async()=>{
@@ -422,9 +433,11 @@ test('reconciliation uses matching receipts only and never reopens an unknown se
     INSERT INTO posts VALUES('p','scheduled',NULL);
     CREATE TABLE destinations(id PRIMARY KEY,platform);
     INSERT INTO destinations VALUES('d','telegram');
-    CREATE TABLE deliveries(id PRIMARY KEY,status,attempts,updated_at,provider_message_id,published_at,destination_id,post_id,error);
-    INSERT INTO deliveries VALUES('x','unknown',1,'2027-01-01',NULL,NULL,'d','p',NULL);
-    INSERT INTO deliveries VALUES('y','published',1,'2027-01-01',NULL,NULL,'d','p',NULL);`);
+    CREATE TABLE deliveries(id PRIMARY KEY,status,attempts,updated_at,provider_message_id,published_at,destination_id,post_id,error,reported_manually INTEGER DEFAULT 0);
+    INSERT INTO deliveries VALUES('x','unknown',1,'2027-01-01',NULL,NULL,'d','p',NULL,0);
+    INSERT INTO deliveries VALUES('y','published',1,'2027-01-01',NULL,NULL,'d','p',NULL,0);`);
+  // Reconcile must not depend on a prior snapshot creating its table.
+  assert.equal(await reconcile(DB,'admin',{kind:'hooks',confirm:'reconcile',ref:'0'.repeat(64),decision:'retain'}),false);
   const request=async kind=>{
     const [item]=(await reviewList(DB)).find(s=>s.kind===kind).items;
     return {kind,confirm:'reconcile',ref:item.ref,decision:item.verified?'accept':'retain'};
@@ -443,8 +456,9 @@ test('reconciliation uses matching receipts only and never reopens an unknown se
   assert.equal(db.prepare('SELECT status FROM posts').get().status,'action_required');
   assert.equal(await reconcile(DB,'admin',post),false);
   db.exec("UPDATE deliveries SET provider_message_id='receipt',published_at=updated_at WHERE id='x'");
+  db.exec("INSERT INTO deliveries VALUES('z','failed',1,'2027-01-01',NULL,NULL,'d','p',NULL,0)");
   assert.equal(await reconcile(DB,'admin',await request('deliveries')),true);
-  assert.equal(db.prepare('SELECT status FROM posts').get().status,'published');
+  assert.equal(db.prepare('SELECT status FROM posts').get().status,'partially_published');
   assert.equal(db.prepare('SELECT count(*) n FROM admin_audit_logs').get().n,3);
   db.close();
 });

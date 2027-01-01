@@ -234,8 +234,9 @@ async function claimRun(env, automation, comment) {
 
 async function finishRun(env, runId, status, error = null, receipt = false) {
   // A late rejection must not reopen a quarantined DM for another send.
-  await env.DB.prepare("UPDATE automation_runs SET status = ?, error = ? WHERE id = ? AND (status='processing' OR (status='unknown' AND ?=1))")
-    .bind(status, error, runId, status==='sent' && receipt ? 1 : 0).run().catch(() => {});
+  const result=await env.DB.prepare("UPDATE automation_runs SET status = ?, error = ? WHERE id = ? AND (status='processing' OR (status='unknown' AND ?=1))")
+    .bind(status, error, runId, status==='sent' && receipt ? 1 : 0).run().catch(() => null);
+  return result?.meta?.changes===1;
 }
 
 // Akun nonaktif (super admin) menahan DM automation, sama seperti post
@@ -311,8 +312,8 @@ export async function processComment(env, comment, sendDm, replyComment = null) 
         try { await replyComment(rule, comment, rule.public_reply_text); publicStatus = 'sent'; }
         catch (e) { publicStatus = 'gagal, periksa izin dan komentar'; }
       }
-      await finishRun(env, runId, 'sent', publicStatus && publicStatus !== 'sent' ? 'DM terkirim; balasan publik ' + publicStatus : null, !!receipt);
-      outcomes.push({ automation_id: rule.id, status: 'sent', public_reply: publicStatus });
+      const recorded=await finishRun(env, runId, 'sent', publicStatus && publicStatus !== 'sent' ? 'DM terkirim; balasan publik ' + publicStatus : null, !!receipt);
+      outcomes.push({ automation_id: rule.id, status: recorded?'sent':'unknown', public_reply: publicStatus });
     } catch (err) {
       const refused=err.code==='needs_reauth' || (err.status>=400 && err.status<500 && ![408,425].includes(err.status));
       const status=refused?'failed':'unknown';

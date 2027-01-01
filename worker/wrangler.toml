@@ -33,6 +33,7 @@ database_id = "5045ac45-cfe2-478a-8a85-3569a95d8139"
 #   wrangler secret put PINTEREST_CLIENT_ID
 #   wrangler secret put PINTEREST_CLIENT_SECRET
 #   wrangler secret put THREADS_ACCESS_TOKEN
+#   wrangler secret put CRON_PROBE_SECRET  # pengawas eksternal, belum diaktifkan
 
 [vars]
 # Pinterest masih Trial: API base sandbox adalah var biasa (bukan secret),

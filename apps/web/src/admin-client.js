@@ -108,7 +108,7 @@ function summary(data) {
   }
 }
 
-class AdminError extends Error {}
+class AdminError extends Error { constructor(message,status){super(message);this.status=status;} }
 async function api(path,body,method='GET') {
   const res = await fetch('/v1/admin/'+path,{method,credentials:'same-origin',mode:'same-origin',
     cache:'no-store',redirect:'error',signal:AbortSignal.timeout(30000),
@@ -118,10 +118,10 @@ async function api(path,body,method='GET') {
       403:'Akses ditolak. Periksa izin super admin.',404:'Data tidak ditemukan.',429:'Terlalu banyak permintaan. Coba lagi nanti.'};
     if (res.status===403) {
       const denied=await res.json().catch(()=>null);
-      if (denied?.error?.code==='cannot_disable_self') throw new AdminError('Kamu tidak dapat menonaktifkan akun sendiri.');
+      if (denied?.error?.code==='cannot_disable_self') throw new AdminError('Kamu tidak dapat menonaktifkan akun sendiri.',res.status);
     }
-    if (res.status===409 && path.startsWith('operations/')) throw new AdminError('Status sudah berubah. Muat ulang sebelum melanjutkan.');
-    if (messages[res.status]) throw new AdminError(messages[res.status]);
+    if (res.status===409 && path.startsWith('operations/')) throw new AdminError('Status sudah berubah. Muat ulang sebelum melanjutkan.',res.status);
+    if (messages[res.status]) throw new AdminError(messages[res.status],res.status);
     throw new Error();
   }
   return res.json();

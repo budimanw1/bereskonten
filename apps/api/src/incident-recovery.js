@@ -94,9 +94,9 @@ export async function quarantine(db,actor,input,now=Date.now()) {
 export const parentStatus=`CASE
   WHEN EXISTS(SELECT 1 FROM deliveries WHERE post_id=posts.id AND status='unknown') THEN 'action_required'
   WHEN NOT EXISTS(SELECT 1 FROM deliveries WHERE post_id=posts.id AND status IS NOT 'published') THEN 'published'
-  WHEN EXISTS(SELECT 1 FROM deliveries WHERE post_id=posts.id AND status='published') THEN 'partially_published'
-  WHEN EXISTS(SELECT 1 FROM deliveries WHERE post_id=posts.id AND status='action_required') THEN 'action_required'
+  WHEN EXISTS(SELECT 1 FROM deliveries WHERE post_id=posts.id AND status IN ('action_required','needs_reauth')) THEN 'action_required'
   WHEN EXISTS(SELECT 1 FROM deliveries WHERE post_id=posts.id AND status IN ('scheduled','retry_wait','sending')) THEN 'scheduled'
+  WHEN EXISTS(SELECT 1 FROM deliveries WHERE post_id=posts.id AND status='published') THEN 'partially_published'
   ELSE 'failed' END`;
 function parentUpdate(db,deliveryId,audit,now) {
   return db.prepare(`UPDATE posts SET status=${parentStatus},updated_at=?
@@ -108,11 +108,11 @@ function parentUpdate(db,deliveryId,audit,now) {
 const reviewSources={
   deliveries:{stamp:'updated_at',attempt:'coalesce(attempts,0)',state:'status',
     proof:`attempts>0 AND published_at=updated_at AND published_at IS NOT NULL AND julianday(published_at) IS NOT NULL
-      AND trim(coalesce(provider_message_id,'')) NOT IN ('','null','undefined')
-      AND EXISTS(SELECT 1 FROM destinations d WHERE d.id=q.destination_id
-        AND d.platform IN ('facebook','instagram','threads','telegram'))`,
+      AND julianday(published_at)<=julianday('now','+5 minutes')
+      AND coalesce(reported_manually,0)=0
+      AND trim(coalesce(provider_message_id,'')) NOT IN ('','null','undefined','false','0','NaN')`,
     apply:"status='published',error=NULL"},
-  hooks:{stamp:'occurred_at',attempt:'claims',state:'state',
+  hooks:{stamp:'occurred_at',attempt:'coalesce(claims,0)',state:'state',
     proof:`EXISTS(SELECT 1 FROM hook_attempts a WHERE a.job_id=q.id AND a.user_id=q.user_id
       AND a.hook_id=q.hook_id AND a.event=q.event AND a.attempt=q.claims
       AND a.outcome='delivered' AND a.http_status BETWEEN 200 AND 299)`,
@@ -133,10 +133,13 @@ async function reviews(db,kind) {
     ref:await reference('review:'+kind+':'+row.verified,row)})));
 }
 
-export async function reviewList(db) {
+async function ensureReviewSchema(db) {
   await db.prepare(`CREATE TABLE IF NOT EXISTS operations_reviews(
     audit TEXT PRIMARY KEY,kind TEXT NOT NULL,item TEXT NOT NULL,attempt INTEGER NOT NULL,
     stamp TEXT,verified INTEGER NOT NULL,UNIQUE(kind,item,attempt,stamp,verified))`).run();
+}
+export async function reviewList(db) {
+  await ensureReviewSchema(db);
   return Promise.all(sourcesList.map(async kind=>{
     try {
       const rows=await reviews(db,kind);
@@ -150,6 +153,7 @@ export async function reviewList(db) {
 // A later receipt changes the fingerprint, so it can be considered separately.
 export async function reconcile(db,actor,input,now=Date.now()) {
   if (!actor || !validHold(input,'reconcile')) return false;
+  await ensureReviewSchema(db);
   const kind=input.kind, source=reviewSources[kind];
   const row=(await reviews(db,kind)).find(r=>r.ref===input.ref);
   if (!row || input.decision!==(row.verified?'accept':'retain')) return false;
