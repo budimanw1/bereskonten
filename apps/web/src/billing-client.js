@@ -368,6 +368,7 @@ export const billingClient = `
     ++detailRequest;
     clearTimeout(timer);
     get('detail').removeAttribute('aria-busy');
+    get('detail').replaceChildren();
     active = null;
     (opener?.isConnected?opener:get('history')).focus();
   });

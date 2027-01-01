@@ -1,4 +1,4 @@
-import { merchantQr } from './merchant-qr.js';
+import { merchantConfig, merchantQr } from './merchant-qr.js';
 import { referralPage } from './referral-ledger.js';
 import { dispatchHooks } from './hook-dispatch.js';
 import { safeKeyName } from '../../../packages/shared/src/key-metadata.js';
@@ -1712,7 +1712,7 @@ async function handleRequestInner(request, env) {
         const dashUser = await currentUser(env, request);
         if (!dashUser) return new Response(null, { status: 302, headers: { location: '/login' } });
       }
-      if (path === '/dashboard/billing') return new Response(shellPage({ title: 'Langganan', active: 'billing', user: request.__bkUser, body: billingView(request.__bkUser) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      if (path === '/dashboard/billing') return new Response(shellPage({ title: 'Langganan', active: 'billing', user: request.__bkUser, body: billingView(request.__bkUser, qrisListenerConfigured(env) && !!merchantConfig(env)) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
       if (path === '/dashboard/affiliate') return new Response(shellPage({ title: 'Afiliasi', active: 'affiliate', user: request.__bkUser, body: affiliateView(await loadAttributions(env,request.__bkUser.id,url).catch(()=>null)) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
       if (path === '/dashboard/accounts/disconnect' && method === 'POST') {
         const form = await request.formData();
