@@ -54,14 +54,14 @@ export async function dashboardHooks(env, request, user) {
     const operations=await queueSnapshot(env,user.id,cursor||'');
     if (cursor) return reply({operations});
     const [hooks,history] = await db.batch([
-      db.prepare(`SELECT w.id,w.url,w.created_at,s.events,s.revision
+      db.prepare(`SELECT w.id,w.url,w.created_at,s.events,s.revision, CASE WHEN length(s.signing_key)>0 THEN 1 ELSE 0 END AS has_key
         FROM webhooks w LEFT JOIN hook_subscriptions s ON w.id=s.hook_id AND w.user_id=s.user_id
         WHERE w.user_id=? ORDER BY w.created_at DESC,w.id LIMIT 100`).bind(user.id),
       db.prepare('SELECT hook_id,action,occurred_at FROM webhook_activity WHERE user_id=? ORDER BY seq DESC LIMIT 50').bind(user.id)
     ]);
     return reply({
-      data:hooks.results.map(({id,url,created_at,events,revision})=>({
-        id,host:maskedHost(url),created_at,
+      data:hooks.results.map(({id,url,created_at,events,revision,has_key})=>({
+        id,host:maskedHost(url),created_at,hasKey:!!has_key,
         events:(()=>{try{const v=JSON.parse(events||'[]');return Array.isArray(v)?v.filter(e=>Object.hasOwn(hookEvents,e)):[];}catch{return[];}})(),
         revision:revision||'',ready:canSend(env,url)
       })),

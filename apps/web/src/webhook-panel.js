@@ -107,7 +107,7 @@ export const webhookPanel = `
     note.textContent=row.ready?'Gunakan 64 karakter heksadesimal acak (0–9, a–f) yang sama di penerima. Kosongkan pilihan untuk menjeda. Kunci terenkripsi tetap tersimpan hingga tujuan dicabut.':'Pengiriman diblokir. Minta pengelola memeriksa izin origin HTTPS dan konfigurasi enkripsi.';
     const label=document.createElement('label'), key=document.createElement('input');
     label.className='bk-field';
-    label.textContent=row.events.length?'Kunci tanda tangan baru (kosongkan untuk mempertahankan)':'Kunci tanda tangan (wajib saat mengaktifkan)';
+    label.textContent=row.hasKey?'Kunci tanda tangan baru (kosongkan untuk mempertahankan)':'Kunci tanda tangan (wajib saat mengaktifkan)';
     key.type='password';
     key.autocomplete='off';
     key.className='bk-input';
@@ -129,7 +129,7 @@ export const webhookPanel = `
       e.preventDefault();
       if (pending) return;
       const selected=row.ready?Array.from(group.querySelectorAll('input:checked'),c=>c.value):[];
-      if (selected.length && !key.value && !row.events.length) {
+      if (selected.length && !key.value && !row.hasKey) {
         key.required=true; key.reportValidity(); return;
       }
       if (!confirm('Simpan pilihan untuk '+row.host+' (ID '+row.id.slice(0,8)+')? Antrean untuk pilihan yang dihapus dan pemulihan manual akan dibatalkan.')) return;
@@ -205,7 +205,7 @@ export const webhookPanel = `
     for (const a of data.attempts) {
       const result=(outcomes[a.outcome] || 'Tidak diketahui')+(a.http_status?' · HTTP '+a.http_status:'');
       const retry=a.state==='queued' && a.claims===a.attempt?' · Dijadwalkan ulang '+date(new Date(a.due).toISOString()):'';
-      attempts.append(item((data.choices[a.event] || a.event)+' · Tujuan '+a.hook_id.slice(0,8)+' · Event '+a.job_id.slice(0,8)+' · Upaya '+a.attempt+' · '+result+' · '+date(a.started_at)+' – '+date(a.finished_at)+retry));
+      attempts.append(item((data.choices[a.event] || a.event)+' · Tujuan '+a.hook_id.slice(0,8)+' · ID '+a.job_id+' · Upaya '+a.attempt+' · '+result+' · '+date(a.started_at)+' – '+date(a.finished_at)+retry));
     }
     if (!data.attempts.length) attempts.append(item('Belum ada upaya pengiriman yang tercatat.'));
     events=data.history;
