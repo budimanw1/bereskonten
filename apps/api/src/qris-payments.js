@@ -133,9 +133,10 @@ export async function ensureQrisSchema(env) {
     created_at TEXT, updated_at TEXT)`).run();
   const cols = await env.DB.prepare('PRAGMA table_info(users)').all().catch(() => ({ results: [] }));
   const have = new Set((cols.results || []).map((c) => c.name));
-  for (const name of ['plan', 'plan_expires_at']) {
+  for (const [name, type] of [['plan','TEXT'],['plan_expires_at','TEXT'],
+      ['is_admin','INTEGER DEFAULT 0'],['status',"TEXT NOT NULL DEFAULT 'active'"]]) {
     if (!have.has(name)) {
-      await env.DB.prepare(`ALTER TABLE users ADD COLUMN ${name} TEXT`).run().catch(() => {});
+      await env.DB.prepare(`ALTER TABLE users ADD COLUMN ${name} ${type}`).run().catch(() => {});
       have.add(name);
     }
   }
@@ -198,6 +199,11 @@ function randomUnusedCode(used) {
 
 export async function createQrisInvoice(env, userId, input = {}, now) {
   if (!userId) throw fail(403, 'api_key_not_bound_to_user', 'Invoice hanya bisa dibuat untuk user yang terautentikasi');
+  await ensureQrisSchema(env).catch(() => {});
+  const ownerRow = await env.DB.prepare('SELECT is_admin, status FROM users WHERE id = ?').bind(userId).first().catch(() => null);
+  if (Number(ownerRow?.is_admin) === 1 && ownerRow?.status !== 'disabled') {
+    throw fail(409, 'owner_permanent_plan', 'Akun pemilik adalah Agency permanen tanpa pembayaran; invoice tidak diperlukan');
+  }
   if (!qrisListenerConfigured(env)) throw fail(503, 'qris_listener_not_configured', NOT_CONFIGURED_MESSAGE);
   const plan = String(input.plan || '').trim().toLowerCase();
   if (!QRIS_PLAN_PRICES_IDR[plan]) {
@@ -471,9 +477,10 @@ function addMonthsClamped(ms, months) {
 // berlaku segera dari sekarang (sisa paket lama tidak ditumpuk).
 async function activatePlan(env, invoice, nowMs, userCols) {
   const user = await env.DB.prepare(
-    'SELECT id, plan, plan_expires_at FROM users WHERE id = ?'
+    'SELECT id, plan, plan_expires_at, is_admin, status FROM users WHERE id = ?'
   ).bind(invoice.user_id).first();
   if (!user) return null;
+  if (Number(user.is_admin) === 1 && user.status !== 'disabled') return null; // pemilik permanen, jangan timpa expiry
   const currentExpiry = user.plan_expires_at ? Date.parse(user.plan_expires_at) : NaN;
   const startMs = user.plan === invoice.plan && Number.isFinite(currentExpiry) && currentExpiry > nowMs
     ? currentExpiry

@@ -250,6 +250,15 @@ export function effectivePlan(userOrPlan, now) {
     ? { plan: userOrPlan }
     : userOrPlan;
   const stored = normalizePlan(row.plan);
+  // Pemilik/super admin: Agency permanen tanpa pembayaran dan tanpa trial.
+  // Hanya users.is_admin dari database; account_type/mode tidak memberi ini.
+  if (Number(row.is_admin) === 1 && row.status !== 'disabled') {
+    return {
+      plan: 'agency', plan_label: 'Agency · Pemilik permanen',
+      limits: PLAN_LIMITS.agency, trial_active: false, trial_ends_at: null,
+      plan_expires_at: null, downgraded: false, source: 'owner', permanent: true,
+    };
+  }
   const trialEndsAt = row.trial_ends_at || null;
   const trialActive = !!trialEndsAt && toEpochMs(trialEndsAt, NaN) > toEpochMs(now);
   // plan_expires_at (pembayaran QRIS): paket berbayar yang expiry-nya
@@ -278,6 +287,7 @@ export function effectivePlan(userOrPlan, now) {
     plan_expires_at: planExpiresAt,
     downgraded,
     source,
+    permanent: false,
   };
 }
 
@@ -354,7 +364,7 @@ export async function reservePostQuota(env, userId, increment = 1, now) {
   const inc = Math.max(1, Math.floor(Number(increment) || 1));
   const nowMs = toEpochMs(now);
   const user = await env.DB.prepare(
-    'SELECT plan, trial_ends_at, plan_expires_at FROM users WHERE id = ?'
+    'SELECT plan, trial_ends_at, plan_expires_at, is_admin, status FROM users WHERE id = ?'
   ).bind(userId).first().catch(() => null);
   const eff = effectivePlan(user, nowMs);
   const limit = eff.limits.posts_per_month;

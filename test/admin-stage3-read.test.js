@@ -123,10 +123,11 @@ test('ringkasan: trial berakhir dalam 7 hari terhitung inklusif', async () => {
   const env = makeEnv();
   seed(env);
   const summary = await getAdminSummary(env, { now: NOW });
-  // Boss 3 hari dan Ani tepat 7 hari; Budi berbayar trial-nya 2 hari tetap
-  // trial berjalan, Dodi 8 hari tidak masuk, Citra sudah lewat.
-  assert.equal(summary.users.trial_active, 4);
-  assert.equal(summary.users.trial_ending_7d, 3);
+  // Boss pemilik permanen tidak dihitung trial. Ani tepat 7 hari dan Budi
+  // 2 hari masuk; Dodi 8 hari tidak, Citra sudah lewat.
+  assert.equal(summary.users.trial_active, 3);
+  assert.equal(summary.users.trial_ending_7d, 2);
+  assert.equal(summary.users.owner_permanent, 1);
 });
 
 test('daftar user: pagination, search, filter paket/status, sorting allowlist', async () => {
@@ -153,7 +154,7 @@ test('daftar user: pagination, search, filter paket/status, sorting allowlist', 
   assert.deepEqual(literal.data.map((u) => u.id), ['u-dodi']);
 
   const trial = await listAdminUsers(env, { plan: 'trial', sort: 'name', order: 'asc' }, { now: NOW });
-  assert.deepEqual(trial.data.map((u) => u.id), ['u-ani', 'u-admin', 'u-dodi']);
+  assert.deepEqual(trial.data.map((u) => u.id), ['u-ani', 'u-dodi']); // pemilik Agency permanen, bukan trial
   const disabledFree = await listAdminUsers(env,
     { plan: 'free', status: 'disabled' }, { now: NOW });
   assert.deepEqual(disabledFree.data.map((u) => u.id), ['u-citra']);

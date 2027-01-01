@@ -2,6 +2,17 @@
 
 ## 2 Januari 2027
 
+- Paket pemilik permanen: akun pemilik/super admin aktif (`users.is_admin`)
+  kini selalu Agency permanen tanpa trial, tanpa tanggal berakhir, dan
+  tanpa pembayaran. Baris lama ternormalisasi idempoten hanya untuk
+  super admin, kuota akun/post memakai batas Agency, halaman Langganan
+  menampilkan "Agency · Pemilik permanen" dan menyembunyikan formulir
+  invoice, pembuatan invoice pemilik ditolak jujur, dan aksi admin tidak
+  bisa memberi trial atau menurunkan paket pemilik. Ringkasan admin
+  menghitung pemilik terpisah dari trial dan paket berbayar. User lain
+  tidak berubah: trial dan harga paket tetap sama, review platform
+  tidak diajukan, dan tidak ada pembayaran.
+
 - Pengamanan rilis dan pemulihan D1, kesiapan pengawas independen,
   bukti platform, dan kapasitas (PR #47): peran dan status aktif
   super admin diperiksa ulang di dalam transaksi karantina dan

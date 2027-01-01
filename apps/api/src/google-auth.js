@@ -62,7 +62,7 @@ export async function ensureAuthTables(env) {
   // Migrasi aman kolom auth email: tambah hanya yang belum ada.
   const cols = await env.DB.prepare('PRAGMA table_info(users)').all().catch(() => ({ results: [] }));
   const have = new Set((cols.results || []).map((c) => c.name));
-  for (const [name, type] of [['password_hash','TEXT'],['email_verified_at','TEXT'],['verify_token_hash','TEXT'],['verify_token_expires_at','TEXT'],['account_type','TEXT'],['onboarded_at','TEXT'],['mode',"TEXT NOT NULL DEFAULT 'creator'"],['timezone',"TEXT NOT NULL DEFAULT 'Asia/Jakarta'"],['preferences_json','TEXT'],['google_sub','TEXT'],['google_email','TEXT'],['google_connected_at','TEXT'],['status',"TEXT NOT NULL DEFAULT 'active'"],['disabled_at','TEXT']]) {
+  for (const [name, type] of [['password_hash','TEXT'],['email_verified_at','TEXT'],['verify_token_hash','TEXT'],['verify_token_expires_at','TEXT'],['account_type','TEXT'],['onboarded_at','TEXT'],['mode',"TEXT NOT NULL DEFAULT 'creator'"],['timezone',"TEXT NOT NULL DEFAULT 'Asia/Jakarta'"],['preferences_json','TEXT'],['google_sub','TEXT'],['google_email','TEXT'],['google_connected_at','TEXT'],['status',"TEXT NOT NULL DEFAULT 'active'"],['disabled_at','TEXT'],['is_admin','INTEGER DEFAULT 0'],['plan','TEXT'],['plan_expires_at','TEXT']]) {
     if (!have.has(name)) await env.DB.prepare(`ALTER TABLE users ADD COLUMN ${name} ${type}`).run().catch(() => {});
   }
 }
@@ -239,7 +239,7 @@ export async function currentUser(env, request) {
   try {
     await ensureAuthTables(env);
     const storageId = await sessionStorageId(sessionId);
-    const query = `SELECT u.id, u.email, u.name, u.picture, u.provider, u.trial_ends_at, u.email_verified_at, u.account_type, u.onboarded_at, u.created_at, u.mode, u.timezone, u.google_email, u.google_connected_at, u.status, (u.password_hash IS NOT NULL) AS has_password,
+    const query = `SELECT u.id, u.email, u.name, u.picture, u.provider, u.trial_ends_at, u.email_verified_at, u.account_type, u.onboarded_at, u.created_at, u.mode, u.timezone, u.google_email, u.google_connected_at, u.status, u.is_admin, u.plan, u.plan_expires_at, (u.password_hash IS NOT NULL) AS has_password,
               s.expires_at AS session_expires_at
        FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?`;
     let row = await env.DB.prepare(query).bind(storageId).first();
@@ -262,8 +262,12 @@ export async function currentUser(env, request) {
       await env.DB.prepare('DELETE FROM sessions WHERE id IN (?, ?)').bind(storageId, sessionId).run().catch(() => {});
       return null;
     }
-    const trialMs = row.trial_ends_at ? new Date(row.trial_ends_at).getTime() - Date.now() : 0;
-    return Object.defineProperties({ ...row, trial_days_left: Math.max(0, Math.ceil(trialMs / 86400000)), trial_active: trialMs > 0 }, {
+    const ownerPermanent = Number(row.is_admin) === 1;
+    const trialMs = !ownerPermanent && row.trial_ends_at ? new Date(row.trial_ends_at).getTime() - Date.now() : 0;
+    const planFields = ownerPermanent
+      ? { plan: 'agency', plan_label: 'Agency · Pemilik permanen', plan_expires_at: null, trial_ends_at: null, permanent: true, plan_source: 'owner' }
+      : { permanent: false };
+    return Object.defineProperties({ ...row, ...planFields, trial_days_left: Math.max(0, Math.ceil(trialMs / 86400000)), trial_active: trialMs > 0 }, {
       session_id: {value:sessionId}, session_storage_id: {value:storageId}
     });
   } catch (e) { return null; }
@@ -281,9 +285,11 @@ export async function destroySession(env, request) {
 
 export function userProfileHtml(user) {
   if (!user) return '';
-  const trial = user.trial_active
-    ? `Pro Trial · sisa <b>${user.trial_days_left} hari</b>`
-    : 'Pro Trial sudah berakhir';
+  const trial = user.permanent
+    ? 'Agency · Pemilik permanen'
+    : user.trial_active
+      ? `Pro Trial · sisa <b>${user.trial_days_left} hari</b>`
+      : 'Pro Trial sudah berakhir';
   const pic = user.picture ? `<img src="${esc(user.picture)}" alt="Foto profil ${esc(user.name || user.email)}" width="40" height="40" style="border-radius:50%;object-fit:cover;flex:none">` : '';
   return `<div style="display:flex;align-items:center;gap:12px;background:#fff;border:1px solid #e1e6ef;border-radius:16px;padding:12px 16px;margin:0 0 16px;font:14px system-ui;color:#1C2C50">${pic}<div style="min-width:0"><b>${esc(user.name || user.email)}</b><br><span style="color:#47566e">${esc(user.email)}</span><br><span style="color:#bc215b">${trial}</span></div><a href="/auth/logout" style="margin-left:auto;font-weight:650;color:#bc215b;display:inline-flex;align-items:center;min-height:44px;padding:0 8px">Keluar</a></div>`;
 }

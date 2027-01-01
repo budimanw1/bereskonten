@@ -45,7 +45,8 @@ export async function ensureProfileSchema(env) {
     ['preferences_json', 'TEXT'],
     ['google_sub', 'TEXT'],
     ['google_email', 'TEXT'],
-    ['google_connected_at', 'TEXT'],
+    ['google_connected_at', 'TEXT'], ['is_admin', 'INTEGER DEFAULT 0'],
+    ['plan', 'TEXT'], ['plan_expires_at', 'TEXT'], ['status', "TEXT NOT NULL DEFAULT 'active'"],
   ]) await addColumn(env, 'users', name, type);
   await addColumn(env, 'workspaces', 'posting_times_seeded', 'INTEGER NOT NULL DEFAULT 0');
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS workspace_posting_times (
@@ -92,7 +93,7 @@ export async function getProfile(env, userId) {
   await ensureProfileSchema(env);
   const row = await env.DB.prepare(
     `SELECT id, email, name, picture, provider, account_type, mode, timezone, preferences_json,
-            password_hash, email_verified_at, google_email, google_connected_at, trial_ends_at, created_at
+            password_hash, email_verified_at, google_email, google_connected_at, trial_ends_at, created_at, is_admin, plan, plan_expires_at, status
        FROM users WHERE id = ?`
   ).bind(userId).first();
   if (!row) throw fail(404, 'user_not_found', 'User tidak ditemukan');
@@ -107,7 +108,10 @@ export async function getProfile(env, userId) {
     google_connected: Boolean(row.google_connected_at || row.provider === 'google'),
     google_email: row.google_email || (row.provider === 'google' ? row.email : null),
     google_connected_at: row.google_connected_at || null,
-    trial_ends_at: row.trial_ends_at || null, created_at: row.created_at || null,
+    ...(Number(row.is_admin) === 1 && row.status !== 'disabled'
+      ? { plan: 'agency', plan_label: 'Agency · Pemilik permanen', plan_expires_at: null, trial_ends_at: null, trial_active: false, permanent: true, plan_source: 'owner' }
+      : { plan: row.plan || null, plan_expires_at: row.plan_expires_at || null, trial_ends_at: row.trial_ends_at || null, permanent: false }),
+    created_at: row.created_at || null,
   };
 }
 

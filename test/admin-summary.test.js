@@ -54,9 +54,9 @@ async function seed(env) {
     CREATE TABLE error_logs (id TEXT PRIMARY KEY, code TEXT, message TEXT, created_at TEXT);
   `);
   const user = db.prepare('INSERT INTO users VALUES (?,?,?,?,?,?,?,?,?)');
-  // Super admin lewat users.is_admin; trial aktif.
+  // Super admin/pemilik: Agency permanen, trial lama dinormalisasi.
   user.run('u-admin', 'boss@example.test', 'Boss', 'google', null, null, iso(NOW + 5 * DAY), 1, iso(NOW - 40 * DAY));
-  // Super admin lewat is_admin; paket berbayar aktif.
+  // Super admin kedua: juga pemilik permanen, bukan paket berbayar.
   user.run('u-super2', 'super2@example.test', 'Super2', 'email', 'pro', iso(NOW + 20 * DAY), null, 1, iso(NOW - 3 * DAY));
   // User biasa paket kedaluwarsa -> free; baru daftar.
   user.run('u-free', 'free@example.test', 'Free', 'email', 'starter', iso(NOW - DAY), iso(NOW - DAY), 0, iso(NOW - DAY));
@@ -95,10 +95,11 @@ test('ringkasan super admin: user, workspace, akun, post, revenue, voucher, erro
   assert.equal(s.users.total, 3);
   assert.equal(s.users.new_7d, 2);
   assert.equal(s.users.new_30d, 2);
-  assert.equal(s.users.trial_active, 1);
-  assert.equal(s.users.paid_active, 1);
+  assert.equal(s.users.trial_active, 0);
+  assert.equal(s.users.paid_active, 0);
+  assert.equal(s.users.owner_permanent, 2);
   assert.equal(s.users.free, 1);
-  assert.deepEqual(s.users.by_plan, { pro_trial: 1, pro: 1, free: 1 });
+  assert.deepEqual(s.users.by_plan, { agency: 2, free: 1 });
   assert.deepEqual(s.users.by_provider, { email: 2, google: 1 });
   assert.deepEqual(s.workspaces, { total: 1, members: 2 });
   assert.deepEqual(s.accounts, { total: 3, by_platform: { instagram: 2, tiktok: 1 } });

@@ -25,6 +25,8 @@ export async function ensureAccountSchema(env) {
     ['connections', 'external_id', 'TEXT'], ['connections', 'user_id', 'TEXT'],
     ['connections', 'workspace_id', 'TEXT'], ['connections', 'updated_at', 'TEXT'],
     ['users', 'plan', 'TEXT'], ['users', 'plan_expires_at', 'TEXT'],
+    ['users', 'is_admin', 'INTEGER DEFAULT 0'], ['users', 'trial_ends_at', 'TEXT'],
+    ['users', 'status', "TEXT NOT NULL DEFAULT 'active'"],
   ]) {
     try { await env.DB.prepare(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`).run(); } catch (e) {}
   }
@@ -94,8 +96,11 @@ async function claimLegacyRows(env) {
 export async function planForUser(env, userId) {
   await ensureAccountSchema(env).catch(() => {});
   const row = userId
-    ? await env.DB.prepare('SELECT plan, trial_ends_at, plan_expires_at FROM users WHERE id = ?').bind(userId).first().catch(() => null)
+    ? await env.DB.prepare('SELECT plan, trial_ends_at, plan_expires_at, is_admin, status FROM users WHERE id = ?').bind(userId).first().catch(() => null)
     : null;
+  if (Number(row?.is_admin) === 1 && row?.status !== 'disabled') {
+    return { plan: 'agency', plan_label: 'Agency · Pemilik permanen', account_limit: PLAN_ACCOUNT_LIMITS.agency, trial_active: false, permanent: true, source: 'owner' };
+  }
   const trialActive = !!(row?.trial_ends_at && new Date(row.trial_ends_at).getTime() > Date.now());
   const paid = String(row?.plan || '').toLowerCase();
   // plan_expires_at terisi dan sudah lewat = paket berbayar berakhir
@@ -181,6 +186,8 @@ export async function listAccounts(env, user, { platform, page, limit, search, s
     plan: plan.plan,
     plan_label: plan.plan_label,
     trial_active: plan.trial_active,
+    permanent: !!plan.permanent,
+    plan_source: plan.source || null,
     limit_reached: active >= plan.account_limit,
   };
 
