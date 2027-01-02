@@ -1,5 +1,6 @@
-// Backend inbox + otomatisasi komentar BeresKonten (Facebook & Instagram).
-// Aturan kata kunci komentar -> DM berisi tautan ke pengomentar, anti-spam
+// Backend inbox + otomatisasi komentar BeresKonten (Facebook, Instagram, TikTok).
+// Meta memakai DM; TikTok memakai balasan publik Business API karena DM
+// otomatis tidak dibuka API resmi. Anti-spam
 // sekali per pengguna per postingan per aturan, semua hasil tercatat.
 // Pemicu: webhook Meta (/webhooks/meta) atau polling manual runAutomations.
 import { ensureMainWorkspace } from './workspaces.js';
@@ -76,6 +77,9 @@ const publicAutomation = (a) => ({
   name: a.name || null, dm_text: a.reply, reply: a.reply, link_url: a.link_url || null,
   public_reply_text: a.public_reply_text || null,
   post_id: a.post_id || null, enabled: Boolean(a.enabled),
+  action: (a.platform || 'instagram') === 'tiktok' ? 'public_reply' : 'dm',
+  execution_note: (a.platform || 'instagram') === 'tiktok'
+    ? 'Balasan publik lewat TikTok Business Accounts API; DM otomatis tidak tersedia.' : null,
   created_at: a.created_at, updated_at: a.updated_at || null,
 });
 
@@ -85,8 +89,8 @@ function cleanAutomation(input, existing = {}) {
   const reply = String(input.dm_text ?? input.reply ?? existing.reply ?? '').trim();
   if (!reply || reply.length > 1000) throw fail(400, 'invalid_reply', 'dm_text/reply wajib 1-1000 karakter');
   const platform = String(input.platform ?? existing.platform ?? 'instagram').toLowerCase();
-  if (!['facebook', 'instagram'].includes(platform)) {
-    throw fail(400, 'invalid_platform', 'platform harus facebook atau instagram');
+  if (!['facebook', 'instagram', 'tiktok'].includes(platform)) {
+    throw fail(400, 'invalid_platform', 'platform harus facebook, instagram, atau tiktok');
   }
   const matchType = String(input.match_type ?? existing.match_type ?? 'contains').toLowerCase();
   if (!['contains', 'exact', 'word'].includes(matchType)) {
@@ -129,6 +133,9 @@ export async function listAutomations(env, userId, workspaceId) {
 }
 
 async function validateDestination(env, userId, workspace, fields) {
+  if (fields.platform === 'tiktok' && !fields.destination_id) {
+    throw fail(400, 'destination_required', 'Aturan TikTok wajib memilih akun TikTok tujuan');
+  }
   if (!fields.destination_id) return;
   const dest = await env.DB.prepare('SELECT * FROM destinations WHERE id = ?').bind(fields.destination_id).first().catch(() => null);
   if (!dest) throw fail(404, 'destination_not_found', 'Akun tujuan tidak ditemukan');

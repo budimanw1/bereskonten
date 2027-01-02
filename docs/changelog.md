@@ -2,6 +2,26 @@
 
 ## 2 Januari 2027
 
+- TikTok dibuat lebih unggul dari parity dasar: `platform-posts`,
+  `history`, `posts`, satu post, dan media per post menandai asal
+  eksternal atau BeresKonten, dedupe, engagement rate, serta filter
+  tanggal/akun. `best-times` dihitung dari riwayat video resmi dengan
+  skor log, jumlah sampel, dan confidence; audience share tidak
+  dikarang. Sinkronisasi insight menyimpan riwayat snapshot 400 hari
+  dan delta. Aturan otomasi TikTok memakai balasan publik Business API
+  dengan klaim anti-duplikat. Lookup kreator menjawab 503 jujur sampai
+  akses TikTok One disetujui Partner Manager. OpenAPI 189 operasi,
+  MCP 177 tools.
+
+- Integrasi TikTok Business Accounts API v1.3 disiapkan terpisah dari
+  Content Posting: OAuth Business per akun TikTok, token terenkripsi,
+  komentar list/reply/like/hide/delete, webhook comment.update bertanda
+  tangan dan idempoten, insight akun/video, serta demografi follower.
+  Tanpa TIKTOK_BUSINESS_APP_ID dan TIKTOK_BUSINESS_APP_SECRET, status
+  menjawab belum dikonfigurasi dan tidak ada data karangan. OpenAPI 182
+  operasi, MCP 173 tools. Akses Accounts API tetap menunggu persetujuan
+  TikTok dan key dipasang belakangan.
+
 - Compose TikTok sesuai audit resmi: creator-info tampil per akun,
   privasi dipilih tanpa bawaan, toggle komentar/Duet/Stitch, disclosure
   komersial, Music Usage Confirmation, label AI, batas caption, cover,

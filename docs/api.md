@@ -225,7 +225,7 @@ curl "localhost:3210/v1/shopee/products/<id>/stats?days=30" -H "Authorization: B
 
 ## MCP, role workspace, dan header keamanan
 
-- MCP menyediakan 164 tools; daftar lengkap ada di `docs/mcp-tools.md`.
+- MCP menyediakan 177 tools; daftar lengkap ada di `docs/mcp-tools.md`.
 - Role workspace: owner semua izin; admin operasional termasuk undang/hapus
   member dan otomasi, tetapi tidak billing, hapus workspace, atau kelola
   admin lain; member membaca serta membuat/mengubah/menerbitkan post, ide,
@@ -260,7 +260,7 @@ Pembuatan, daftar, dan penonaktifan voucher hanya untuk API key scope
 `admin`: `POST|GET /v1/billing/vouchers` dan
 `DELETE /v1/billing/vouchers/{code}`. MCP menyediakan
 `validate_voucher`, `create_billing_invoice`, `list_billing_invoices`,
-`get_billing_invoice`, dan `cancel_billing_invoice`; total 164 tools.
+`get_billing_invoice`, dan `cancel_billing_invoice`; total 177 tools.
 
 ## Monitoring error
 
@@ -475,8 +475,17 @@ satu video MP4/MOV/WebM atau carousel foto berurutan, `post_mode`
 DIRECT_POST/MEDIA_UPLOAD, `auto_add_music`, disclosure
 `brand_content_toggle`/`brand_organic_toggle`, dan
 `video_cover_timestamp_ms`. Retry hanya aman setelah publish status
-resmi FAILED. Katalog musik, komentar, demografi, dan sisa kuota tidak
-dibuka scope kreator saat ini; endpoint terkait menyatakan batas itu.
+resmi FAILED. Katalog musik dan sisa kuota tidak dibuka scope kreator saat ini.
+Komentar dan demografi memakai TikTok Business Accounts API terpisah
+di bawah `/v1/accounts/{id}/tiktok-business/`: status, comments,
+comments/reply, comments/like, comments/hide, comments/delete,
+insights/account, insights/videos, audience, dan webhook/subscribe.
+OAuth Business dimulai dari `/auth/tiktok-business/start?destination_id=...`
+dengan callback `/auth/tiktok-business/callback`; webhook masuk ke
+`/webhooks/tiktok-business`. Tanpa `TIKTOK_BUSINESS_APP_ID` dan
+`TIKTOK_BUSINESS_APP_SECRET`, status dan operasi Business menjawab
+503 `tiktok_business_not_configured`. Token Business terenkripsi dan
+tidak dicampur dengan token Content Posting.
 Compose menampilkan creator-info resmi per akun. Privasi wajib dipilih
 pemilik dari `privacy_level_options`; tidak ada pilihan bawaan. Toggle
 komentar, Duet, dan Stitch mengikuti batas creator-info. Disclosure
@@ -485,6 +494,22 @@ video `video_cover_timestamp_ms`, cover foto `photo_cover_index`, mode
 draf/direct, dan `music_usage_confirmed: true` wajib untuk jadwal atau
 terbit. Judul foto maksimal 90, deskripsi foto 4000, dan caption video
 2200 karakter. Sandbox tetap dibatasi TikTok sampai audit lolos.
+
+Exact-path TikTok tambahan: `GET /v1/platform-posts`,
+`GET /v1/accounts/{id}/history`, `GET /v1/accounts/{id}/posts`,
+`GET /v1/accounts/{id}/posts/{postId}`,
+`GET /v1/accounts/{id}/posts/{postId}/media`, dan
+`GET /v1/accounts/{id}/best-times`. Platform-posts membaca riwayat
+video resmi, menandai `external` untuk post yang dibuat di luar
+BeresKonten, dedupe terhadap delivery BeresKonten, dan menyediakan
+engagement rate serta filter akun/tanggal. Best-times dihitung dari
+riwayat resmi dengan skor log views/engagement, sampel, dan confidence;
+aktivitas follower tidak dikarang. Lookup
+`GET /v1/tiktok/creators/lookup` menjawab 503
+`TTO_PARTNER_ACCESS_REQUIRED` sampai akses TikTok One disetujui.
+Sinkronisasi insight menyimpan snapshot historis 400 hari dan delta.
+Aturan otomasi `platform: "tiktok"` wajib memilih akun dan memakai
+balasan publik Business API, bukan DM otomatis.
 
 Delivery TikTok berstatus `publishing` setelah publish_id diterima.
 Cron memeriksa publish status resmi berkala dengan jeda per delivery:
