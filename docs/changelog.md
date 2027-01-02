@@ -25,6 +25,11 @@
   di browser ini/kedaluwarsa, sesi tidak cocok, otorisasi ditolak
   platform, atau akun gagal disimpan — tanpa menampilkan state/code.
   Harga tidak berubah, review tidak diajukan, dan tidak ada pembayaran.
+- Referensi API publik interaktif (PR #55): halaman `/docs/api-reference`
+  membaca `GET /v1/openapi.json` saat dibuka, dengan pencarian, filter
+  kelompok dan metode, detail parameter/skema/respons, dan contoh cURL
+  berpenanda tanpa input atau penyimpanan API key. Jumlah operasi
+  mengikuti spesifikasi live.
 - Penyetaraan API tahap post (PR #56): sembilan operasi post setara
   bentuk Tebar — buat post menerima `content`, `targets[]` dengan konten
   per akun, dan `media_ids`/`media_urls` (satu media; lebih dari satu
