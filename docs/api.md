@@ -46,7 +46,30 @@ curl -X POST localhost:3210/v1/posts/<id>/publish-now -H "Authorization: Bearer 
 
 curl "localhost:3210/v1/posts?status=scheduled" -H "Authorization: Bearer $KEY"
 curl -X POST localhost:3210/v1/posts/<id>/cancel -H "Authorization: Bearer $KEY" -d '{}'
+
+# Bentuk setara Tebar: content + targets + media_ids, counts, cancel per akun
+curl -X POST localhost:3210/v1/posts -H "Authorization: Bearer $KEY" \
+  -d '{"content":"Halo","targets":[{"account_id":"<id>","content":"Varian"}],"media_ids":["<media-id>"],"scheduled_at":"2026-12-30T12:00:00+07:00"}'
+curl localhost:3210/v1/posts/counts -H "Authorization: Bearer $KEY"
+curl -X POST localhost:3210/v1/posts/cancel-scheduled -H "Authorization: Bearer $KEY" -d '{"account_id":"<id>"}'
+curl -X POST localhost:3210/v1/posts/<id>/retry -H "Authorization: Bearer $KEY" -d '{}'
+curl -X POST localhost:3210/v1/posts/<id>/remove -H "Authorization: Bearer $KEY" -d '{}'
+curl -X DELETE "localhost:3210/v1/posts/<id>?account_ids=<id>" -H "Authorization: Bearer $KEY"
 ```
+
+Daftar post mendukung `status`/`exclude_status` (termasuk kosakata
+`canceled`/`partial`/`publishing`), `account_id`, `sort=newest|scheduled`,
+`from`/`to` maksimal 45 hari, serta `limit` + `cursor` dengan
+`next_cursor`. `GET /v1/posts/counts` membalas `{total, by_account}`
+untuk post terjadwal. `DELETE /v1/posts/{id}` membatalkan draf/post
+terjadwal (dengan `account_ids` hanya akun terpilih); post selesai
+dihapus dari riwayat lewat `POST /v1/posts/{id}/remove` (204).
+`PATCH` menerima draf/terjadwal/gagal/sebagian tayang; mengedit post
+gagal mengirim ulang target yang gagal. Retry menolak delivery
+`sending`/`unknown` agar tidak dobel. Batas jujur: satu post memakai
+satu `media_url`, jadi banyak media atau media berbeda per target
+ditolak `422 multiple_media_not_supported`; `targets[].options` selain
+`title`/`link_url`/`alt_text` dan `idea_id` ditolak, bukan diabaikan.
 
 `Idempotency-Key` yang sama dengan isi sama mengembalikan post yang sama; isi berbeda ditolak `409`.
 
@@ -123,7 +146,7 @@ curl "localhost:3210/v1/shopee/products/<id>/stats?days=30" -H "Authorization: B
 
 ## MCP, role workspace, dan header keamanan
 
-- MCP menyediakan 127 tools; daftar lengkap ada di `docs/mcp-tools.md`.
+- MCP menyediakan 130 tools; daftar lengkap ada di `docs/mcp-tools.md`.
 - Role workspace: owner semua izin; admin operasional termasuk undang/hapus
   member dan otomasi, tetapi tidak billing, hapus workspace, atau kelola
   admin lain; member membaca serta membuat/mengubah/menerbitkan post, ide,
@@ -158,7 +181,7 @@ Pembuatan, daftar, dan penonaktifan voucher hanya untuk API key scope
 `admin`: `POST|GET /v1/billing/vouchers` dan
 `DELETE /v1/billing/vouchers/{code}`. MCP menyediakan
 `validate_voucher`, `create_billing_invoice`, `list_billing_invoices`,
-`get_billing_invoice`, dan `cancel_billing_invoice`; total 127 tools.
+`get_billing_invoice`, dan `cancel_billing_invoice`; total 130 tools.
 
 ## Monitoring error
 

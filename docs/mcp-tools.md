@@ -1,6 +1,6 @@
 # Tool MCP BeresKonten
 
-Server MCP BeresKonten menyediakan **127 tools** pada `POST /mcp`.
+Server MCP BeresKonten menyediakan **130 tools** pada `POST /mcp`.
 
 `tools/list` dapat dibaca untuk discovery. `tools/call` wajib memakai API key BeresKonten milik pengguna dengan scope yang sesuai; secret tidak pernah ditampilkan oleh tool status.
 
@@ -73,7 +73,10 @@ Server MCP BeresKonten menyediakan **127 tools** pada `POST /mcp`.
 - `delete_link` — Hapus link
 - `delete_webhook` — Hapus webhook
 - `list_profiles` — Daftar profil/workspace
-- `posts_count` — Jumlah post per status
+- `posts_count` — Jumlah post terjadwal total dan per akun
+- `cancel_scheduled_posts` — Keluarkan satu akun dari post terjadwalnya
+- `retry_post` — Coba lagi target post yang gagal dan aman diulang
+- `remove_post` — Hapus post selesai dari riwayat
 - `sync_threads_account` — Sinkronkan akun Threads terhubung jadi tujuan posting
 - `threads_profile` — Profil akun Threads terhubung
 - `list_threads_posts` — Daftar post Threads akun terhubung
