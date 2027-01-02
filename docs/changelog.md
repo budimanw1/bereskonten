@@ -2,6 +2,21 @@
 
 ## 2 Januari 2027
 
+- Penyetaraan API tahap post (PR #56): sembilan operasi post setara
+  bentuk Tebar — buat post menerima `content`, `targets[]` dengan konten
+  per akun, dan `media_ids`/`media_urls` (satu media; lebih dari satu
+  ditolak jujur), daftar post mendukung filter status/akun/rentang,
+  sort, limit dan cursor, `GET /v1/posts/counts` membalas total dan
+  per akun terjadwal, `POST /v1/posts/cancel-scheduled` mengeluarkan
+  satu akun dari post terjadwalnya, `PATCH` menerima
+  draf/terjadwal/gagal dan mengedit gagal mengirim ulang target gagal,
+  `DELETE` membatalkan draf/terjadwal termasuk per `account_ids`,
+  `POST /v1/posts/{id}/retry` mencoba lagi target gagal yang aman, dan
+  `POST /v1/posts/{id}/remove` menghapus post selesai dari riwayat.
+  Delivery `sending`/`unknown` tidak pernah di-retry atau dihapus, dan
+  `claim_token` tidak lagi tampil di respons. Tiga tool MCP baru
+  membuat total 130 tools. Harga tidak berubah, review tidak diajukan,
+  dan tidak ada pembayaran.
 - Penyetaraan API tahap media (PR #54): dua belas operasi media kini ada
   di REST/OpenAPI — `GET /v1/media`, `POST /v1/media` (multipart atau JSON
   `{url}`), `POST /v1/media/upload`, `POST /v1/media/from-url`,

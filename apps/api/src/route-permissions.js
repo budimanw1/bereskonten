@@ -31,8 +31,8 @@ export function permissionForRoute(method, path) {
   if (/^\/v1\/shopee\//.test(path)) return write ? 'links:manage' : 'workspace:read';
   if (/^\/v1\/posts/.test(path) || /^\/v1\/deliveries/.test(path) || path === '/v1/pinterest/affiliate-pins') {
     if (!write) return 'posts:read';
-    if (m === 'DELETE') return 'posts:delete';
-    if (/\/(publish-now|schedule|cancel|retry|mark-done)$/.test(path)) return 'posts:publish';
+    if (m === 'DELETE' || /\/remove$/.test(path)) return 'posts:delete';
+    if (/\/(publish-now|schedule|cancel|retry|mark-done)$/.test(path) || path === '/v1/posts/cancel-scheduled') return 'posts:publish';
     if (m === 'PATCH') return 'posts:update';
     return 'posts:create';
   }
@@ -47,7 +47,7 @@ export function permissionForRoute(method, path) {
 
 export const RESOURCE_TABLES = [
   [/^\/dashboard\/accounts\/disconnect$/, 'destinations'],
-  [/^\/v1\/posts\/([^/]+)/, 'posts'],
+  [/^\/v1\/posts\/(?!counts$|cancel-scheduled$|import-csv$)([^/]+)/, 'posts'],
   [/^\/v1\/destinations\/([^/]+)/, 'destinations'],
   [/^\/v1\/accounts\/([^/]+)/, 'destinations'],
   [/^\/v1\/ideas\/([^/]+)/, 'ideas'],

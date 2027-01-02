@@ -61,6 +61,8 @@ import { permissionForRoute, RESOURCE_TABLES } from './route-permissions.js';
 import { canWorkspaceRole } from '../../../packages/shared/src/backend-hardening.js';
 import { CONNECT_PLATFORMS, createConnectLink, listConnectLinks, revokeConnectLink, resolveConnectToken, startConnectAttempt, connectContext, claimConnectAttempt, completeConnectAttempt, failConnectAttempt, connectPage, CONNECT_COOKIE_CLEAR, ensureConnectLinkSchema, listRedirectOrigins, createRedirectOrigin, deleteRedirectOrigin, getConnectSettings, updateConnectSettings, connectRedirectUrl, normalizeConnectPlatform } from './connect-links.js';
 import { buildOpenApi } from './openapi.js';
+import { normalizePostInput, mapPostStatusFilter, scheduledPostCounts, cancelScheduledForAccount, REMOVABLE_POST_STATUSES } from './posts-api.js';
+import { parseLimit, decodeCursor, encodeCursor } from './api-contract.js';
 const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'facebook', 'x', 'pinterest', 'linkedin', 'discord'];
 const MAX_RETRIES = deliveryLimit;
 const RETRY_DELAYS_MS = [30_000, 120_000, 600_000];
@@ -68,8 +70,8 @@ const ENDPOINTS = [
   'GET /v1/referrals/events', 'GET /v1/webhooks', 'POST /v1/webhooks', 'DELETE /v1/webhooks/{id}',
   'GET /health', 'GET /health/ready', 'GET /v1/api-keys', 'POST /v1/api-keys', 'DELETE /v1/api-keys/{id}', 'GET /v1/errors', 'GET /v1/errors/summary', 'GET /v1/admin/summary', 'GET /v1/admin/users', 'GET /v1/admin/users/{id}', 'POST /v1/admin/users/{id}/extend-trial', 'PATCH /v1/admin/users/{id}/plan', 'POST /v1/admin/users/{id}/disable', 'POST /v1/admin/users/{id}/enable', 'PATCH /v1/admin/users/{id}/status', 'GET /v1/admin/audit-logs', 'GET /v1/media', 'POST /v1/media', 'POST /v1/media/upload', 'POST /v1/media/from-url', 'GET /v1/media/usage', 'POST /v1/media/bulk-delete', 'POST /v1/media/uploads', 'PUT /v1/media/{id}/parts/{part}', 'POST /v1/media/{id}/complete', 'GET /v1/media/{id}', 'PATCH /v1/media/{id}', 'DELETE /v1/media/{id}', 'GET /v1/openapi.json', 'GET /v1/me', 'GET /v1/accounts',
   'GET /v1/destinations', 'POST /v1/destinations', 'GET /v1/destinations/{id}', 'DELETE /v1/destinations/{id}', 'POST /v1/destinations/{id}/test',
-  'GET /v1/posts', 'POST /v1/posts', 'GET /v1/posts/{id}', 'PATCH /v1/posts/{id}', 'DELETE /v1/posts/{id}',
-  'POST /v1/posts/{id}/schedule', 'POST /v1/posts/{id}/publish-now', 'POST /v1/posts/{id}/cancel',
+  'GET /v1/posts', 'POST /v1/posts', 'GET /v1/posts/counts', 'POST /v1/posts/cancel-scheduled', 'GET /v1/posts/{id}', 'PATCH /v1/posts/{id}', 'DELETE /v1/posts/{id}',
+  'POST /v1/posts/{id}/schedule', 'POST /v1/posts/{id}/publish-now', 'POST /v1/posts/{id}/cancel', 'POST /v1/posts/{id}/retry', 'POST /v1/posts/{id}/remove',
   'GET /v1/deliveries', 'POST /v1/deliveries/{id}/retry', 'POST /v1/deliveries/{id}/mark-done',
   'POST /v1/billing/qris-invoices', 'GET /v1/billing/qris-invoices', 'GET /v1/billing/qris-invoices/{id}', 'POST /webhooks/qris-listener', 'POST /v1/billing/vouchers/validate', 'POST /v1/billing/invoices', 'GET /v1/billing/invoices', 'GET /v1/billing/invoices/{id}', 'POST /v1/billing/invoices/{id}/cancel', 'GET /v1/billing/vouchers', 'POST /v1/billing/vouchers', 'DELETE /v1/billing/vouchers/{code}',
   'POST /v1/pinterest/affiliate-pins', 'GET /v1/shopee/products', 'POST /v1/shopee/products', 'GET /v1/shopee/products/{id}', 'PATCH /v1/shopee/products/{id}', 'DELETE /v1/shopee/products/{id}', 'GET /v1/shopee/products/{id}/stats', 'POST /v1/shopee/products/{id}/to-post', 'POST /v1/shopee/products/import-offer', 'GET /v1/shopee/credentials', 'PUT /v1/shopee/credentials', 'DELETE /v1/shopee/credentials', 'GET /v1/shopee/product-offers', 'POST /v1/shopee/generate-short-link', 'GET /v1/shopee/conversion-report', 'GET /v1/insights/summary', 'GET /v1/workspaces', 'POST /v1/workspaces', 'GET /v1/workspaces/{id}/members', 'POST /v1/workspaces/{id}/invites', 'GET /v1/connect-links', 'POST /v1/connect-links', 'DELETE /v1/connect-links/{id}', 'GET /v1/ideas', 'POST /v1/ideas', 'PATCH /v1/ideas/{id}', 'DELETE /v1/ideas/{id}', 'POST /v1/ideas/{id}/move', 'POST /v1/ideas/{id}/to-post', 'GET /v1/idea-columns', 'POST /v1/idea-columns', 'PATCH /v1/idea-columns/{id}', 'DELETE /v1/idea-columns/{id}', 'GET /v1/calendar', 'POST /v1/posts/import-csv', 'GET /v1/links', 'POST /v1/links', 'PATCH /v1/links/{id}', 'DELETE /v1/links/{id}', 'GET /v1/links/{id}/stats', 'GET /l/{slug}',
@@ -210,8 +212,17 @@ function publicDestination(d) {
     capability: AUTOMATIC_PLATFORMS.includes(d.platform) ? 'automatic' : 'action_needed',
   };
 }
+function publicDelivery(d) {
+  const { claim_token, claim_expires_at, ...rest } = d || {};
+  return rest;
+}
 function publicPost(p) {
-  return { ...p, destination_ids: JSON.parse(p.destination_ids), caption_variants: JSON.parse(p.caption_variants || '{}') };
+  const destinationIds = JSON.parse(p.destination_ids || '[]');
+  const variants = JSON.parse(p.caption_variants || '{}');
+  return { ...p, content: p.text ?? null, profile_id: p.workspace_id || null,
+    destination_ids: destinationIds, caption_variants: variants,
+    targets: destinationIds.map((id) => ({ account_id: id, content: variants[id] ?? null })),
+    media: p.media_url ? [{ url: p.media_url }] : [] };
 }
 
 async function sha256(text) {
@@ -1535,8 +1546,8 @@ async function handleRequestInner(request, env) {
           { name: 'list_accounts', description: 'Daftar akun sosial terhubung dengan pagination dan filter platform, pencarian nama/username, dan status (active/needs_reauth)', inputSchema: { type: 'object', properties: { platform: { type: 'string' }, page: { type: 'number' }, limit: { type: 'number' }, search: { type: 'string' }, status: { type: 'string', enum: ['active', 'needs_reauth'] } } } },
           { name: 'sync_meta_accounts', description: 'Sinkronkan Fanspage dan Instagram dari koneksi Meta jadi tujuan posting', inputSchema: { type: 'object', properties: {} } },
           { name: 'list_destinations', description: 'Daftar tujuan posting, saring dengan platform (threads/instagram/facebook/tiktok)', inputSchema: { type: 'object', properties: { platform: { type: 'string' } } } },
-          { name: 'list_posts', description: 'Daftar post', inputSchema: { type: 'object', properties: {} } },
-          { name: 'create_post', description: 'Buat post ke tujuan terpilih (Threads teks/gambar, Instagram wajib media_url). scheduled_at ISO benar-benar menjadwalkan, publish_now terbit sekarang', inputSchema: { type: 'object', properties: { text: { type: 'string' }, title: { type: 'string' }, media_url: { type: 'string' }, link_url: { type: 'string' }, alt_text: { type: 'string' }, scheduled_at: { type: 'string' }, publish_now: { type: 'boolean' }, destination_ids: { type: 'array', items: { type: 'string' } } }, required: ['text','destination_ids'] } },
+          { name: 'list_posts', description: 'Daftar post dengan filter status, exclude_status, account_id, sort, from/to, limit, cursor', inputSchema: { type: 'object', properties: { status: { type: 'string' }, exclude_status: { type: 'string' }, account_id: { type: 'string' }, sort: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, limit: { type: 'number' }, cursor: { type: 'string' } } } },
+          { name: 'create_post', description: 'Buat post ke tujuan terpilih (Threads teks/gambar, Instagram wajib media_url). scheduled_at ISO benar-benar menjadwalkan, publish_now terbit sekarang', inputSchema: { type: 'object', properties: { text: { type: 'string' }, title: { type: 'string' }, media_url: { type: 'string' }, link_url: { type: 'string' }, alt_text: { type: 'string' }, scheduled_at: { type: 'string' }, publish_now: { type: 'boolean' }, destination_ids: { type: 'array', items: { type: 'string' } }, content: { type: 'string' }, targets: { type: 'array', items: { type: 'object' } }, media_ids: { type: 'array', items: { type: 'string' } }, media_urls: { type: 'array', items: { type: 'string' } } } } },
           { name: 'publish_post', description: 'Terbitkan post sekarang', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'list_comments', description: 'Daftar komentar; platform facebook/instagram/threads (Threads butuh post_id)', inputSchema: { type: 'object', properties: { platform: { type: 'string' }, post_id: { type: 'string' }, media_id: { type: 'string' }, destination_id: { type: 'string' }, limit: { type: 'number' } } } },
           { name: 'list_ideas', description: 'Papan ide per workspace: kolom Ideas/In progress/Ready + kolom sendiri beserta idenya', inputSchema: { type: 'object', properties: { workspace_id: { type: 'string' } } } },
@@ -1598,7 +1609,10 @@ async function handleRequestInner(request, env) {
           { name: 'delete_link', description: 'Hapus link', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'delete_webhook', description: 'Hapus webhook', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'list_profiles', description: 'Daftar profil/workspace', inputSchema: { type: 'object', properties: {} } },
-          { name: 'posts_count', description: 'Jumlah post per status', inputSchema: { type: 'object', properties: {} } },
+          { name: 'posts_count', description: 'Jumlah post terjadwal total dan per akun', inputSchema: { type: 'object', properties: {} } },
+          { name: 'cancel_scheduled_posts', description: 'Keluarkan satu akun dari semua post terjadwalnya (maks 500, has_more berarti panggil lagi)', inputSchema: { type: 'object', properties: { account_id: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' } }, required: ['account_id'] } },
+          { name: 'retry_post', description: 'Coba lagi target post yang gagal dan aman diulang; unknown/sending ditolak', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
+          { name: 'remove_post', description: 'Hapus post selesai dari riwayat BeresKonten; post di platform tetap ada', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
 
           { name: 'sync_threads_account', description: 'Sinkronkan akun Threads terhubung jadi tujuan posting', inputSchema: { type: 'object', properties: {} } },
           { name: 'threads_profile', description: 'Profil akun Threads terhubung', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
@@ -1676,6 +1690,8 @@ async function handleRequestInner(request, env) {
           if (name === 'invite_workspace_member') route = ['POST', `/v1/workspaces/${encodeURIComponent(args.workspace_id || 'main')}/invites`];
           if (name === 'revoke_connect_link') route = ['DELETE', `/v1/connect-links/${encodeURIComponent(args.id || '')}`];
           if (name === 'publish_post') route = ['POST', `/v1/posts/${encodeURIComponent(args.id || '')}/publish-now`]; if (name === 'schedule_post') route = ['POST', `/v1/posts/${encodeURIComponent(args.id || '')}/schedule`]; if (name === 'get_post_status') route = ['GET', `/v1/posts/${encodeURIComponent(args.id || '')}`]; if (name === 'cancel_scheduled') route = ['POST', `/v1/posts/${encodeURIComponent(args.id || '')}/cancel`]; if (name === 'get_post') route = ['GET', `/v1/posts/${encodeURIComponent(args.id || '')}`]; if (name === 'update_post') route = ['PATCH', `/v1/posts/${encodeURIComponent(args.id || '')}`]; if (name === 'retry_delivery') route = ['POST', `/v1/deliveries/${encodeURIComponent(args.id || '')}/retry`]; if (name === 'account_insights') route = ['GET', `/v1/accounts/${encodeURIComponent(args.id || '')}/insights`]; if (name === 'check_api_quota') route = ['GET', `/v1/accounts/${encodeURIComponent(args.id || '')}/quota`]; if (name === 'disconnect_account') route = ['DELETE', `/v1/accounts/${encodeURIComponent(args.id || '')}`]; if (name === 'delete_idea') route = ['DELETE', `/v1/ideas/${encodeURIComponent(args.id || '')}`]; if (name === 'update_idea') route = ['PATCH', `/v1/ideas/${encodeURIComponent(args.id || '')}`]; if (name === 'move_idea') route = ['POST', `/v1/ideas/${encodeURIComponent(args.id || '')}/move`]; if (name === 'idea_to_post') route = ['POST', `/v1/ideas/${encodeURIComponent(args.id || '')}/to-post`]; if (name === 'delete_link') route = ['DELETE', `/v1/links/${encodeURIComponent(args.id || '')}`]; if (name === 'update_link') route = ['PATCH', `/v1/links/${encodeURIComponent(args.id || '')}`]; if (name === 'link_stats') route = ['GET', `/v1/links/${encodeURIComponent(args.id || '')}/stats`]; if (name === 'update_automation') route = ['PATCH', `/v1/automations/${encodeURIComponent(args.id || '')}`]; if (name === 'delete_automation') route = ['DELETE', `/v1/automations/${encodeURIComponent(args.id || '')}`]; if (name === 'delete_webhook') route = ['DELETE', `/v1/webhooks/${encodeURIComponent(args.id || '')}`]; if (name === 'delete_post') route = ['DELETE', `/v1/posts/${encodeURIComponent(args.id || '')}`];
+          if (name === 'retry_post') route = ['POST', `/v1/posts/${encodeURIComponent(args.id || '')}/retry`];
+          if (name === 'remove_post') route = ['POST', `/v1/posts/${encodeURIComponent(args.id || '')}/remove`];
           if (name === 'delete_media') route = ['DELETE', `/v1/media/${encodeURIComponent(args.id || '')}`];
           if (name === 'media_usage') route = ['GET', '/v1/media/usage'];
           if (name === 'update_media') route = ['PATCH', `/v1/media/${encodeURIComponent(args.id || '')}`];
@@ -3071,7 +3087,23 @@ async function handleRequestInner(request, env) {
         try { return json(await disconnectAccount(env, apiUserId, decodeURIComponent(delAcc[1]))); }
         catch (err) { return fail(err.status || 400, err.code || 'failed', err.message); }
       }
-      if (path === '/v1/posts/counts' && method === 'GET') { const ws = await accessibleWsIds(env, apiUserId); const ph = ws.map(() => '?').join(',') || "''"; const { results } = await env.DB.prepare(`SELECT status, COUNT(*) c FROM posts WHERE user_id = ? OR workspace_id IN (${ph}) GROUP BY status`).bind(apiUserId, ...ws).all(); return json({ data: results }); }
+      if (path === '/v1/posts/counts' && method === 'GET') {
+        const ws = await accessibleWsIds(env, apiUserId);
+        return json(await scheduledPostCounts(env, { userId: apiUserId, workspaceIds: ws }));
+      }
+      if (path === '/v1/posts/cancel-scheduled' && method === 'POST') {
+        const accountId = body.account_id ?? body.destination_id;
+        if (!accountId || !(await ownedDestination(env, apiUserId, String(accountId)))) {
+          return fail(400, 'account_not_found', 'account_id wajib akun milik pemanggil');
+        }
+        try {
+          const ws = await accessibleWsIds(env, apiUserId);
+          return json(await cancelScheduledForAccount(env, {
+            userId: apiUserId, workspaceIds: ws, accountId: String(accountId),
+            from: body.from, to: body.to, nowIso: now(),
+          }));
+        } catch (err) { return fail(err.status || 400, err.code || 'cancel_scheduled_failed', err.message); }
+      }
       if (path === '/v1/destinations' && method === 'GET') {
         const pf = url.searchParams.get('platform');
         const ws = await accessibleWsIds(env, apiUserId); const ph = ws.map(() => '?').join(',') || "''";
@@ -3137,12 +3169,72 @@ async function handleRequestInner(request, env) {
       }
 
       if (path === '/v1/posts' && method === 'GET') {
-        const status = url.searchParams.get('status');
-        const ws = await accessibleWsIds(env, apiUserId); const ph = ws.map(() => '?').join(',') || "''";
-        const { results } = status
-          ? await env.DB.prepare(`SELECT * FROM posts WHERE status = ? AND (user_id = ? OR workspace_id IN (${ph})) ORDER BY created_at DESC`).bind(status, apiUserId, ...ws).all()
-          : await env.DB.prepare(`SELECT * FROM posts WHERE user_id = ? OR workspace_id IN (${ph}) ORDER BY created_at DESC`).bind(apiUserId, ...ws).all();
-        return json({ data: results.map(publicPost) });
+        try {
+          const ws = await accessibleWsIds(env, apiUserId); const ph = ws.map(() => '?').join(',') || "''";
+          const where = [`(user_id = ? OR workspace_id IN (${ph}))`];
+          const args = [apiUserId, ...ws];
+          const status = mapPostStatusFilter(url.searchParams.get('status'));
+          const exclude = mapPostStatusFilter(url.searchParams.get('exclude_status'));
+          if (status === 'publishing') {
+            where.push("EXISTS (SELECT 1 FROM deliveries WHERE post_id = posts.id AND status = 'sending')");
+          } else if (status) { where.push('status = ?'); args.push(status); }
+          if (exclude === 'publishing') {
+            where.push("NOT EXISTS (SELECT 1 FROM deliveries WHERE post_id = posts.id AND status = 'sending')");
+          } else if (exclude) { where.push('status != ?'); args.push(exclude); }
+          const accountId = url.searchParams.get('account_id');
+          const from = url.searchParams.get('from'); const to = url.searchParams.get('to');
+          const sort = url.searchParams.get('sort') || 'newest';
+          if (!['newest', 'scheduled'].includes(sort)) return fail(400, 'invalid_sort', 'sort harus newest atau scheduled');
+          let limit; let cursor = null;
+          if (from || to) {
+            if (!from || !to || Number.isNaN(Date.parse(from)) || Number.isNaN(Date.parse(to))
+                || Date.parse(from) >= Date.parse(to) || Date.parse(to) - Date.parse(from) > 45 * 86400000) {
+              return fail(400, 'invalid_range', 'from/to wajib ISO, from sebelum to, maksimal 45 hari');
+            }
+            if (url.searchParams.get('cursor')) return fail(400, 'invalid_cursor', 'cursor tidak dipakai bersama from/to');
+            where.push('COALESCE(scheduled_at, created_at) >= ? AND COALESCE(scheduled_at, created_at) < ?');
+            args.push(new Date(from).toISOString(), new Date(to).toISOString());
+            limit = parseLimit(url.searchParams.get('limit'), { fallback: 100, max: 500 });
+          } else {
+            limit = parseLimit(url.searchParams.get('limit'), { fallback: 20, max: 100 });
+            cursor = decodeCursor(url.searchParams.get('cursor'));
+            if (cursor) {
+              if (sort === 'scheduled') {
+                where.push('(COALESCE(scheduled_at, created_at) > ? OR (COALESCE(scheduled_at, created_at) = ? AND id > ?))');
+              } else {
+                where.push('(created_at < ? OR (created_at = ? AND id < ?))');
+              }
+              args.push(cursor.created_at, cursor.created_at, cursor.id);
+            }
+          }
+          const order = (from || to)
+            ? 'COALESCE(scheduled_at, created_at) ASC, id ASC'
+            : sort === 'scheduled'
+              ? 'COALESCE(scheduled_at, created_at) ASC, id ASC'
+              : 'created_at DESC, id DESC';
+          // account_id difilter di aplikasi dari destination_ids JSON;
+          // ambil batch lebih besar lalu potong jujur dengan next_cursor.
+          const fetchLimit = accountId ? Math.min(1000, (limit + 1) * 5) : limit + 1;
+          const { results } = await env.DB.prepare(
+            `SELECT * FROM posts WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ?`,
+          ).bind(...args, fetchLimit).all();
+          let rows = results || [];
+          if (accountId) {
+            rows = rows.filter((row) => {
+              try { return JSON.parse(row.destination_ids || '[]').map(String).includes(String(accountId)); }
+              catch { return false; }
+            });
+          }
+          const page = rows.slice(0, limit);
+          const last = page[page.length - 1];
+          const hasMore = rows.length > limit;
+          return json({
+            data: page.map(publicPost),
+            next_cursor: hasMore && last && !(from || to)
+              ? encodeCursor({ created_at: sort === 'scheduled' ? (last.scheduled_at || last.created_at) : last.created_at, id: last.id })
+              : null,
+          });
+        } catch (err) { return fail(err.status || 400, err.code || 'invalid_query', err.message); }
       }
       if (path === '/v1/posts' && method === 'POST') {
         const idempotencyKey = request.headers.get('idempotency-key');
@@ -3154,8 +3246,30 @@ async function handleRequestInner(request, env) {
           if (idemClaim?.claimed) await releaseIdempotency(env, { userId: apiUserId, route: 'POST /v1/posts', key: idempotencyKey }).catch(() => {});
           return fail(status, code, message);
         };
-        if (idempotencyKey) { hash=await sha256(JSON.stringify(body)); idemClaim=await claimIdempotency(env,{userId:apiUserId,route:'POST /v1/posts',key:idempotencyKey,requestHash:hash}); if(idemClaim.state==='conflict') return fail(409,'idempotency_conflict','Idempotency-Key sama tetapi isi permintaan berbeda'); if(!idemClaim.claimed&&idemClaim.response_body) return new Response(idemClaim.response_body,{status:idemClaim.response_status||201,headers:{'content-type':'application/json; charset=utf-8','idempotency-replayed':'true'}}); if(!idemClaim.claimed) return fail(409,'idempotency_in_progress','Permintaan dengan Idempotency-Key sama sedang diproses'); }
-        if (!body.text || typeof body.text !== 'string') return await idemFail(400, 'invalid_text', 'text wajib diisi');
+        if (idempotencyKey && !/^[A-Za-z0-9_-]{1,128}$/.test(idempotencyKey)) return fail(400, 'invalid_idempotency_key', 'Idempotency-Key wajib 1-128 karakter [A-Za-z0-9_-]');
+        if (idempotencyKey) { hash=await sha256(JSON.stringify(body)); idemClaim=await claimIdempotency(env,{userId:apiUserId,route:'POST /v1/posts',key:idempotencyKey,requestHash:hash}); if(idemClaim.state==='conflict') return fail(409,'idempotency_conflict','Idempotency-Key sama tetapi isi permintaan berbeda'); if(!idemClaim.claimed&&idemClaim.response_body) return new Response(idemClaim.response_body,{status:200,headers:{'content-type':'application/json; charset=utf-8','Idempotent-Replayed':'true','idempotency-replayed':'true'}}); if(!idemClaim.claimed) return fail(409,'idempotency_in_progress','Permintaan dengan Idempotency-Key sama sedang diproses'); }
+        try {
+          const normalized = normalizePostInput(body);
+          Object.assign(body, normalized);
+          const mediaUrls = [...(body.media_urls || [])];
+          for (const urls of Object.values(body.target_media_urls || {})) mediaUrls.push(...urls);
+          const mediaIds = [...(body.media_ids || [])];
+          for (const ids of Object.values(body.target_media_ids || {})) mediaIds.push(...ids);
+          const wsIds = await accessibleWsIds(env, apiUserId);
+          for (const mediaId of [...new Set(mediaIds)]) {
+            const asset = await getMedia(env, { id: mediaId, userId: apiUserId, workspaceIds: wsIds });
+            if (!asset) return await idemFail(400, 'media_not_found', `Media ${mediaId} tidak ditemukan`);
+            if (asset.status !== 'ready') return await idemFail(409, 'media_not_ready', `Media ${mediaId} belum ready`);
+            mediaUrls.push(asset.source_url || new URL(asset.public_path, url.origin).toString());
+          }
+          const distinctMedia = [...new Set(mediaUrls.map(String))];
+          if (distinctMedia.length > 1) {
+            return await idemFail(422, 'multiple_media_not_supported',
+              'Satu post BeresKonten saat ini memakai satu media_url; media berbeda per target/banyak media belum didukung adapter');
+          }
+          if (!body.media_url && distinctMedia.length === 1) body.media_url = distinctMedia[0];
+        } catch (err) { return await idemFail(err.status || 400, err.code || 'invalid_post', err.message); }
+        if (!body.text || typeof body.text !== 'string') return await idemFail(400, 'invalid_text', 'text/content wajib diisi');
         if (!Array.isArray(body.destination_ids) || !body.destination_ids.length) return await idemFail(400, 'invalid_destinations', 'destination_ids wajib berisi minimal satu tujuan');
         body.destination_ids = [...new Set(body.destination_ids.map(String))];
         if (body.destination_ids.length > 50) return await idemFail(400, 'too_many_destinations', 'Maksimal 50 destination per post');
@@ -3168,6 +3282,9 @@ async function handleRequestInner(request, env) {
         if (body.scheduled_at && body.scheduled_at !== 'queue' && body.expires_at && Date.parse(body.scheduled_at) > Date.parse(body.expires_at)) return await idemFail(400, 'schedule_after_expiry', 'Jadwal tidak boleh melewati expires_at');
         const destRows = [];
         for (const id of body.destination_ids) destRows.push(await ownedDestination(env, apiUserId, id));
+        if (new Set(destRows.map((d) => d.workspace_id || '')).size > 1) {
+          return await idemFail(400, 'mixed_workspaces', 'Semua tujuan satu post wajib dari workspace yang sama');
+        }
         if (destRows.some(d => d.platform === 'instagram') && !body.media_url) return await idemFail(400, 'instagram_needs_media', 'Instagram butuh media_url foto/video publik, teks saja tidak bisa');
         if (destRows.some(d => d.platform === 'pinterest') && !body.media_url) return await idemFail(400, 'pinterest_needs_media', 'Pinterest butuh media_url gambar publik');
         if (destRows.some(d => d.platform === 'pinterest' && (!d.chat_id || String(d.chat_id).startsWith('account:')))) return await idemFail(400, 'pinterest_board_required', 'Destination Pinterest wajib board, bukan akun tanpa board');
@@ -3199,19 +3316,55 @@ async function handleRequestInner(request, env) {
         else if (body.publish_now) { post = await schedulePost(env, post, now()); await runDueDeliveries(env); post = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first(); }
         const postResponse=publicPost(post); const postStatus=(body.scheduled_at||body.queue)?202:201; if(idemClaim) await completeIdempotency(env,{userId:apiUserId,route:'POST /v1/posts',key:idempotencyKey,responseStatus:postStatus,responseBody:postResponse}).catch(()=>{}); return json(postResponse,postStatus);
       }
-      const postMatch = path.match(/^\/v1\/posts\/([^/]+)(\/(schedule|publish-now|cancel))?$/);
+      const postMatch = path.match(/^\/v1\/posts\/([^/]+)(\/(schedule|publish-now|cancel|retry|remove))?$/);
       if (postMatch) {
         const post = await ownedPost(env, apiUserId, postMatch[1]);
         if (!post) return fail(404, 'not_found', 'Post tidak ditemukan');
         const action = postMatch[3];
         if (!action && method === 'GET') {
           const { results } = await env.DB.prepare('SELECT * FROM deliveries WHERE post_id = ?').bind(post.id).all();
-          return json({ ...publicPost(post), deliveries: results });
+          return json({ ...publicPost(post), deliveries: results.map(publicDelivery) });
         }
         if (!action && method === 'PATCH') {
-          if (post.status !== 'draft') return fail(409, 'not_draft', 'Hanya draf yang bisa diubah');
+          if (!['draft', 'scheduled', 'failed', 'partially_published'].includes(post.status)) {
+            return fail(409, 'post_not_editable', 'Hanya draf, terjadwal, gagal, atau sebagian tayang yang bisa diubah');
+          }
+          const busy = await env.DB.prepare(
+            "SELECT COUNT(*) n FROM deliveries WHERE post_id = ? AND status IN ('sending', 'unknown')",
+          ).bind(post.id).first().catch(() => ({ n: 0 }));
+          if (Number(busy?.n) > 0) return fail(409, 'post_not_editable', 'Post sedang dikirim atau hasilnya belum pasti; periksa platform dulu');
+          try {
+            const normalized = normalizePostInput(body);
+            const existingIds = JSON.parse(post.destination_ids || '[]').map(String);
+            if (normalized.destination_ids && post.status !== 'draft'
+                && normalized.destination_ids.some((id) => !existingIds.includes(id))) {
+              return fail(400, 'account_not_in_post', 'Akun tidak bisa ditambah ke post yang sudah terjadwal/gagal');
+            }
+            const mediaUrls = [...(normalized.media_urls || [])];
+            for (const urls of Object.values(normalized.target_media_urls || {})) mediaUrls.push(...urls);
+            const mediaIds = [...(normalized.media_ids || [])];
+            for (const ids of Object.values(normalized.target_media_ids || {})) mediaIds.push(...ids);
+            const wsIds = await accessibleWsIds(env, apiUserId);
+            for (const mediaId of [...new Set(mediaIds)]) {
+              const asset = await getMedia(env, { id: mediaId, userId: apiUserId, workspaceIds: wsIds });
+              if (!asset) return fail(400, 'media_not_found', `Media ${mediaId} tidak ditemukan`);
+              mediaUrls.push(asset.source_url || new URL(asset.public_path, url.origin).toString());
+            }
+            const distinctMedia = [...new Set(mediaUrls.map(String))];
+            if (distinctMedia.length > 1) {
+              return fail(422, 'multiple_media_not_supported', 'Satu post saat ini memakai satu media_url');
+            }
+            if (distinctMedia.length === 1 && normalized.media_url === undefined) normalized.media_url = distinctMedia[0];
+            Object.assign(body, normalized);
+            if (normalized.caption_variants) {
+              body.caption_variants = { ...JSON.parse(post.caption_variants || '{}'), ...normalized.caption_variants };
+            }
+          } catch (err) { return fail(err.status || 400, err.code || 'invalid_post', err.message); }
           const fields = {};
-          if ('text' in body) fields.text = body.text;
+          if ('text' in body) {
+            if (!body.text || typeof body.text !== 'string') return fail(400, 'invalid_text', 'text/content wajib teks tidak kosong');
+            fields.text = body.text;
+          }
           await ensurePinterestPostColumns(env);
           if ('title' in body) { if (body.title && String(body.title).length > 100) return fail(400, 'invalid_title', 'title maksimal 100 karakter'); fields.title = body.title ? String(body.title).trim() : null; }
           if ('media_url' in body) { try { if (body.media_url) validateHttpsUrl(body.media_url, 'media_url'); } catch(e) { return fail(400, e.code || 'invalid_media_url', e.message); } fields.media_url = body.media_url; }
@@ -3228,24 +3381,82 @@ async function handleRequestInner(request, env) {
           }
           if ('caption_variants' in body) fields.caption_variants = JSON.stringify(body.caption_variants);
           if ('expires_at' in body) fields.expires_at = body.expires_at;
+          if ('scheduled_at' in body && body.scheduled_at) {
+            if (post.status === 'partially_published') {
+              return fail(400, 'schedule_not_allowed', 'Post sebagian tayang tidak bisa dijadwalkan ulang; kirim ulang yang gagal sekarang');
+            }
+            if (Number.isNaN(Date.parse(body.scheduled_at)) || Date.parse(body.scheduled_at) <= Date.now()) {
+              return fail(400, 'invalid_scheduled_at', 'scheduled_at wajib tanggal ISO di masa depan');
+            }
+          }
           const keys = Object.keys(fields);
           if (keys.length) {
-            const updated = await env.DB.prepare(`UPDATE posts SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ? AND status = 'draft' AND updated_at IS ?`)
+            const updated = await env.DB.prepare(`UPDATE posts SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ? AND status IN ('draft', 'scheduled', 'failed', 'partially_published') AND updated_at IS ?`)
               .bind(...keys.map((k) => fields[k]), now(), post.id, post.updated_at ?? null).run();
-            if ((updated?.meta?.changes ?? 0) !== 1) return fail(409, 'post_conflict', 'Post sudah berubah atau tidak lagi draf. Muat ulang.');
+            if ((updated?.meta?.changes ?? 0) !== 1) return fail(409, 'post_conflict', 'Post sudah berubah. Muat ulang.');
           }
+          let fresh = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(post.id).first();
+          if (body.scheduled_at) {
+            fresh = await schedulePost(env, fresh, new Date(body.scheduled_at).toISOString());
+          } else if (['failed', 'partially_published'].includes(post.status)) {
+            // Seperti Tebar: edit post gagal mengirim ulang akun yang gagal.
+            // schedulePost hanya menghidupkan delivery gagal/manual/terjadwal,
+            // tidak menyentuh published/unknown/sending.
+            fresh = await schedulePost(env, fresh, now());
+            await runDueDeliveries(env);
+            fresh = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(post.id).first();
+          } else if (post.status === 'scheduled' && fields.destination_ids) {
+            fresh = await schedulePost(env, fresh, fresh.scheduled_at || now());
+          }
+          return json(publicPost(fresh));
+        }
+        if (!action && method === 'DELETE' && url.searchParams.get('account_ids')) {
+          // Bentuk Tebar: batalkan hanya akun terpilih, akun lain tetap jalan.
+          const accountIds = [...new Set(url.searchParams.get('account_ids').split(',').map((v) => v.trim()).filter(Boolean))];
+          const existingIds = JSON.parse(post.destination_ids || '[]').map(String);
+          if (!accountIds.length || accountIds.some((id) => !existingIds.includes(id))) {
+            return fail(400, 'account_not_in_post', 'account_ids wajib akun yang ada di post ini');
+          }
+          if (!['draft', 'scheduled'].includes(post.status)) {
+            return fail(409, 'post_not_cancellable', 'Hanya draf atau post terjadwal yang bisa dibatalkan per akun');
+          }
+          const ph = accountIds.map(() => '?').join(',');
+          const sending = await env.DB.prepare(
+            `SELECT COUNT(*) n FROM deliveries WHERE post_id = ? AND destination_id IN (${ph}) AND status = 'sending'`,
+          ).bind(post.id, ...accountIds).first().catch(() => ({ n: 0 }));
+          if (Number(sending?.n) > 0) return fail(409, 'post_sending', 'Akun terpilih sedang dikirim; tunggu hasilnya pasti');
+          await env.DB.batch([
+            env.DB.prepare(
+              `UPDATE deliveries SET status = 'cancelled', claim_token = NULL, claim_expires_at = NULL, updated_at = ?
+                WHERE post_id = ? AND destination_id IN (${ph})
+                  AND status IN ('scheduled', 'retry_wait', 'action_required')`,
+            ).bind(now(), post.id, ...accountIds),
+            env.DB.prepare(
+              `UPDATE posts SET status = 'cancelled', updated_at = ? WHERE id = ?
+                 AND NOT EXISTS (SELECT 1 FROM deliveries WHERE post_id = ?
+                   AND status IN ('scheduled', 'retry_wait', 'sending', 'action_required', 'unknown'))`,
+            ).bind(now(), post.id, post.id),
+          ]);
           const fresh = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(post.id).first();
           return json(publicPost(fresh));
         }
         if (!action && method === 'DELETE') {
+          // Semantik Tebar cancelPost: DELETE membatalkan draf/terjadwal,
+          // bukan menghapus riwayat. Post selesai dihapus lewat /remove.
+          if (!['draft', 'scheduled'].includes(post.status)) {
+            return fail(409, 'post_not_cancellable',
+              'DELETE hanya membatalkan draf/post terjadwal; post selesai dihapus dari riwayat lewat POST /v1/posts/{id}/remove');
+          }
           const sending = await env.DB.prepare("SELECT COUNT(*) n FROM deliveries WHERE post_id=? AND status='sending'").bind(post.id).first().catch(()=>({n:0}));
-          if (Number(sending?.n) > 0) return fail(409, 'post_sending', 'Post sedang dikirim dan belum bisa dihapus. Tunggu hasilnya pasti dulu.');
-          const deleted = await env.DB.batch([
-            env.DB.prepare("DELETE FROM deliveries WHERE post_id = ? AND NOT EXISTS (SELECT 1 FROM deliveries d2 WHERE d2.post_id = ? AND d2.status = 'sending')").bind(post.id, post.id),
-            env.DB.prepare("DELETE FROM posts WHERE id = ? AND NOT EXISTS (SELECT 1 FROM deliveries WHERE post_id = ? AND status = 'sending')").bind(post.id, post.id),
+          if (Number(sending?.n) > 0) return fail(409, 'post_sending', 'Post sedang dikirim dan belum bisa dibatalkan. Tunggu hasilnya pasti dulu.');
+          const cancelBatch = await env.DB.batch([
+            env.DB.prepare("UPDATE deliveries SET status = 'cancelled', claim_token = NULL, claim_expires_at = NULL, updated_at = ? WHERE post_id = ? AND status IN ('scheduled', 'retry_wait', 'action_required') AND NOT EXISTS (SELECT 1 FROM deliveries d2 WHERE d2.post_id = ? AND d2.status = 'sending')")
+              .bind(now(), post.id, post.id),
+            env.DB.prepare("UPDATE posts SET status = 'cancelled', updated_at = ? WHERE id = ? AND status IN ('draft', 'scheduled') AND NOT EXISTS (SELECT 1 FROM deliveries WHERE post_id = ? AND status = 'sending')").bind(now(), post.id, post.id),
           ]);
-          if ((deleted?.[1]?.meta?.changes ?? 0) !== 1) return fail(409, 'post_sending', 'Post sedang dikirim atau sudah berubah. Tunggu hasilnya pasti dulu.');
-          return json({ ok: true });
+          if ((cancelBatch?.[1]?.meta?.changes ?? 0) !== 1) return fail(409, 'post_not_cancellable', 'Status post sudah berubah atau sedang dikirim.');
+          const fresh = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(post.id).first();
+          return json(publicPost(fresh));
         }
         if (action === 'schedule' && method === 'POST') {
           let when = body.scheduled_at;
@@ -3266,7 +3477,45 @@ async function handleRequestInner(request, env) {
           await runDueDeliveries(env);
           const fresh = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(post.id).first();
           const { results } = await env.DB.prepare('SELECT * FROM deliveries WHERE post_id = ?').bind(post.id).all();
-          return json({ ...publicPost(fresh), deliveries: results });
+          return json({ ...publicPost(fresh), deliveries: results.map(publicDelivery) });
+        }
+        if (action === 'retry' && method === 'POST') {
+          const { results: deliveries } = await env.DB.prepare(
+            'SELECT * FROM deliveries WHERE post_id = ?',
+          ).bind(post.id).all();
+          if ((deliveries || []).some((d) => ['sending', 'unknown'].includes(d.status))) {
+            return fail(409, 'post_not_retryable', 'Ada delivery sedang dikirim atau hasilnya belum pasti; periksa platform dulu agar tidak dobel');
+          }
+          const retryable = (deliveries || []).filter(
+            (d) => ['failed', 'needs_reauth', 'action_required'].includes(d.status),
+          );
+          if (!retryable.length) {
+            return fail(409, 'post_not_retryable', 'Tidak ada target gagal yang aman dicoba lagi');
+          }
+          await schedulePost(env, post, now());
+          await runDueDeliveries(env);
+          const fresh = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(post.id).first();
+          const { results } = await env.DB.prepare('SELECT * FROM deliveries WHERE post_id = ?').bind(post.id).all();
+          return json({ ...publicPost(fresh), deliveries: results.map(publicDelivery) });
+        }
+        if (action === 'remove' && method === 'POST') {
+          if (!REMOVABLE_POST_STATUSES.includes(post.status)) {
+            return fail(409, 'post_not_removable', 'Hanya post selesai yang bisa dihapus dari riwayat');
+          }
+          const busy = await env.DB.prepare(
+            "SELECT COUNT(*) n FROM deliveries WHERE post_id = ? AND status IN ('sending', 'unknown', 'scheduled', 'retry_wait')",
+          ).bind(post.id).first().catch(() => ({ n: 0 }));
+          if (Number(busy?.n) > 0) return fail(409, 'post_not_removable', 'Post masih punya delivery aktif atau belum pasti');
+          const removed = await env.DB.batch([
+            env.DB.prepare('DELETE FROM deliveries WHERE post_id = ?').bind(post.id),
+            env.DB.prepare(
+              `DELETE FROM posts WHERE id = ? AND status IN (${REMOVABLE_POST_STATUSES.map(() => '?').join(',')})`,
+            ).bind(post.id, ...REMOVABLE_POST_STATUSES),
+          ]);
+          if ((removed?.[1]?.meta?.changes ?? 0) !== 1) {
+            return fail(409, 'post_not_removable', 'Status post sudah berubah');
+          }
+          return new Response(null, { status: 204 });
         }
         if (action === 'cancel' && method === 'POST') {
           if (!['draft', 'scheduled', 'action_required', 'partially_published'].includes(post.status)) {
@@ -3294,7 +3543,7 @@ async function handleRequestInner(request, env) {
         if (postId) { query += ' AND deliveries.post_id = ?'; binds.push(postId); }
         if (status) { query += ' AND deliveries.status = ?'; binds.push(status); }
         const { results } = await env.DB.prepare(query).bind(...binds).all();
-        return json({ data: results });
+        return json({ data: results.map(publicDelivery) });
       }
       const deliveryMatch = path.match(/^\/v1\/deliveries\/([^/]+)\/(retry|mark-done)$/);
       if (deliveryMatch && method === 'POST') {
@@ -3307,7 +3556,7 @@ async function handleRequestInner(request, env) {
           if ((marked?.meta?.changes ?? 0) !== 1) return fail(409, 'not_action_required', 'Status delivery sudah berubah');
           await refreshPostStatus(env, delivery.post_id);
           const fresh = await env.DB.prepare('SELECT * FROM deliveries WHERE id = ?').bind(delivery.id).first();
-          return json(fresh);
+          return json(publicDelivery(fresh));
         }
         if (!['failed', 'needs_reauth', 'action_required'].includes(delivery.status)) {
           return fail(409, 'not_retryable', 'Hanya delivery gagal yang aman dicoba lagi; status unknown harus dicek manual dulu agar tidak dobel');
@@ -3317,7 +3566,7 @@ async function handleRequestInner(request, env) {
         if ((retried?.meta?.changes ?? 0) !== 1) return fail(409, 'not_retryable', 'Status delivery sudah berubah');
         await runDueDeliveries(env);
         const fresh = await env.DB.prepare('SELECT * FROM deliveries WHERE id = ?').bind(delivery.id).first();
-        return json(fresh);
+        return json(publicDelivery(fresh));
       }
 
       const accQuota = path.match(/^\/v1\/accounts\/([^/]+)\/quota$/);
