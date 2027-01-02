@@ -10,9 +10,9 @@ const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const REPLY_STATUSES = ['unreplied', 'replied', 'ignored'];
 const CONV_STATUSES = ['open', 'done'];
 
-let schemaReady = false;
+const schemaReadyDbs = new WeakSet();
 export async function ensureEngagementSchema(env) {
-  if (schemaReady) return;
+  if (schemaReadyDbs.has(env.DB)) return;
   const stmts = [
     `CREATE TABLE IF NOT EXISTS engagement_comments (
       id TEXT PRIMARY KEY, user_id TEXT NOT NULL, workspace_id TEXT,
@@ -74,10 +74,10 @@ export async function ensureEngagementSchema(env) {
       ON engagement_syncs(user_id, kind, started_at DESC)`,
   ];
   for (const sql of stmts) await env.DB.prepare(sql).run();
-  schemaReady = true;
+  schemaReadyDbs.add(env.DB);
 }
-// Hanya untuk tes: skema in-memory baru tiap env.
-export function resetEngagementSchemaForTest() { schemaReady = false; }
+// Cache skema per DB; env tes baru otomatis membuat skema sendiri.
+export function resetEngagementSchemaForTest() {}
 
 function accessClause(userId, workspaceIds) {
   const ws = [...new Set((workspaceIds || []).filter(Boolean))];

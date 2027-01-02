@@ -169,3 +169,16 @@ Gunakan `tools/list` di `POST /mcp` untuk daftar tool BeresKonten terkini.
 - `tiktok_video` — Satu video dan insight TikTok resmi
 - `tiktok_publish_status` — Status publish dan keamanan retry TikTok
 - `tiktok_audience` — Statistik akun TikTok resmi
+- `tiktok_business_status` — Status TikTok Business
+- `tiktok_business_comments` — Komentar TikTok Business
+- `tiktok_business_reply_comment` — Balas komentar TikTok Business
+- `tiktok_business_like_comment` — Sukai komentar TikTok Business
+- `tiktok_business_hide_comment` — Sembunyikan komentar TikTok Business
+- `tiktok_business_delete_comment` — Hapus komentar TikTok Business
+- `tiktok_business_account_insights` — Insight akun TikTok Business
+- `tiktok_business_video_insights` — Insight video TikTok Business
+- `tiktok_business_audience` — Demografi follower TikTok Business
+- `tiktok_best_times` — Jam terbaik dari riwayat resmi, skor, dan confidence
+- `tiktok_history` — Riwayat post dengan asal eksternal atau BeresKonten
+- `tiktok_platform_posts` — Post eksternal dan BeresKonten untuk kalender
+- `tiktok_creator_lookup` — Status akses lookup kreator TikTok One

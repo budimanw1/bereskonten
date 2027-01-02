@@ -5,6 +5,7 @@ export function permissionForRoute(method, path) {
   const write = m !== 'GET' && m !== 'HEAD' && m !== 'OPTIONS';
   if (/^\/v1\/mentions(?:\/|$)/.test(path)) return write ? 'inbox:send' : 'accounts:read';
   if (/^\/v1\/(?:insights|feed)(?:\/|$)/.test(path)) return write ? 'workspace:update' : 'accounts:read';
+  if (/^\/v1\/(?:platform-posts|tiktok\/creators\/lookup)$/.test(path)) return 'accounts:read';
   if (/^\/v1\/billing\//.test(path) || path === '/dashboard/billing') return 'billing:manage';
   if (/^\/v1\/api-keys/.test(path) || path.startsWith('/dashboard/api-key')) return write ? 'api_keys:manage' : 'workspace:read';
   if (/\/members|\/invites/.test(path) || path === '/dashboard/members') {
@@ -16,6 +17,7 @@ export function permissionForRoute(method, path) {
     return write ? 'accounts:connect' : 'accounts:read';
   }
   if (/^\/v1\/replies\//.test(path) || /^\/v1\/accounts\/[^/]+\/contacts\//.test(path)) return 'inbox:read';
+  if (/^\/v1\/accounts\/[^/]+\/tiktok-business\/comments(?:\/|$)/.test(path)) return write ? 'inbox:send' : 'inbox:read';
   if (/^\/v1\/accounts/.test(path) || /^\/v1\/destinations/.test(path) || path === '/dashboard/accounts' || path === '/dashboard/accounts/disconnect') {
     if (!write) return 'accounts:read';
     return m === 'DELETE' || path.includes('disconnect') ? 'accounts:disconnect' : 'accounts:connect';
