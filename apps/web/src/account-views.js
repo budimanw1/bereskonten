@@ -146,12 +146,12 @@ export function accountsView(data = {}, notice = '', connect = {}) {
       </span><span class="social-network">${esc(platformName)}</span><span class="social-date"><span class="date-prefix">Tersambung </span>${dateLabel(a.connected_since)}</span>
     ${a.platform === 'tiktok' && a.tiktok_business ? `<span class="social-date">${esc(a.tiktok_business.status_label)}${a.tiktok_business.connect_path && a.tiktok_business.status !== 'connected' ? ` · <a href="${esc(a.tiktok_business.connect_path)}">Sambungkan Business</a>` : ''}</span>` : ''}
     <span class="state">${reconnect.includes(a)?'Periksa izin':a.publishing_access==='manual'?'Manual':a.publishing_access==='unknown'?'Izin belum pasti':esc(a.status_label || 'Tersambung')}</span>
-    <form class="disconnect" method="post" action="/dashboard/accounts/disconnect" data-confirm="Putuskan koneksi ${esc(label)} dari BeresKonten?">
+    <form class="disconnect" method="post" action="/dashboard/accounts/disconnect" data-confirm="Lepas ${esc(label)} dari BeresKonten? Token lokal dihapus jika tidak dipakai tujuan lain. Izin di platform tetap berlaku.">
       <input type="hidden" name="id" value="${esc(a.id)}">
       <button type="submit" aria-label="Putuskan ${esc(label)}">Putuskan</button>
     </form></li>`;
   }).join('');
-  const success = notice === 'Akun berhasil diputuskan.' || notice === 'Tautan sambung berhasil dicabut.' || Boolean(connect.created_url);
+  const success = /^(Koneksi dan token lokal dihapus|Tujuan dilepas)/.test(notice) || notice === 'Akun berhasil diputuskan.' || notice === 'Tautan sambung berhasil dicabut.' || Boolean(connect.created_url);
   const page = Number(data.page || 1);
   const pages = Number(data.total_pages || 1);
   const pageLink = (n, label) => `<a class="bk-button" data-account-page="${n}" href="/dashboard/accounts?page=${n}">${label}</a>`;
@@ -173,7 +173,8 @@ export function accountsView(data = {}, notice = '', connect = {}) {
       !rows && (page>1 || Number(s.active_accounts)>0) ? `<div class="surface empty" role="status">Tidak ada akun yang cocok pada halaman ini. <a href="/dashboard/accounts">Lihat semua akun</a></div>` :
       !rows ? `<div class="surface empty"><p>Hubungkan akun sosial pertama untuk mulai menjadwalkan konten.</p>${connectButton}</div>` :
       `<div class="social-columns" aria-hidden="true"><span>Akun</span><span>Platform</span><span>Tersambung</span><span>Status</span><span>Aksi</span></div><ul class="social-list" aria-labelledby="linked">${rows}</ul>`}
-    ${pagination}</section>
+    ${pagination}
+    <p class="bk-help">Tombol Putuskan melepas tujuan ini dan menghapus token lokal terakhir jika tidak dipakai akun lain. Untuk mencabut izin, hapus BeresKonten dari pengaturan aplikasi di platform asal. <a href="/privacy#meta">Penghapusan data Meta</a></p></section>
     ${connect.shopee_seller ? `<section class="bk-card social-panel" aria-labelledby="shopee-seller-title">
       <h2 id="shopee-seller-title" class="bk-heading">Shopee Seller</h2>
       <p>${esc(connect.shopee_seller.status_label)}</p>

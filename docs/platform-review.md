@@ -4,6 +4,13 @@ Panduan internal. Semua kotak sengaja kosong. Tidak ada persetujuan atau bukti y
 
 Gunakan [paket bukti per platform](review-evidence.md) untuk menentukan akun, izin dan urutan demonstrasi, lalu salin [lembar bukti](evidence-template.md) ke lokasi privat. Status awal seluruh bukti adalah **belum tersedia**.
 
+## Meta dan Threads
+
+Ikuti [pemetaan callback dan uji penghapusan](review-evidence.md#privasi-meta).
+Tunjukkan /privacy dan /terms tanpa sesi. Pisahkan bukti pelepasan token lokal,
+pencabutan di platform dan callback penghapusan. Jangan merekam payload bertanda
+tangan, kode status, ID pengguna, DM asli, token, cookie atau URL bertanda tangan.
+
 ## Gerbang sebelum demo
 
 - [ ] Catat platform, versi aplikasi atau commit, lingkungan terisolasi, tanggal, zona waktu dan penanggung jawab.

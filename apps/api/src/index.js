@@ -1,3 +1,4 @@
+import { metaPrivacy, providerId } from './meta-privacy.js';
 import { dashboardSeller } from './dashboard-seller.js';
 import { dashboardAssets } from './dashboard-assets.js';
 import { mediaPanel } from '../../web/src/asset-panels.js';
@@ -28,6 +29,7 @@ import { dashboardPage, pages as dashboardPages } from '../../web/src/dashboard-
 import { handleEmailAuth, handleOnboarding } from './email-auth.js';
 import { A11Y_CSS } from '../../../packages/ui/src/a11y-css.js';
 import { shellPage } from '../../../packages/ui/src/shell.js';
+import { guide } from '../../web/src/docs-content.js';
 import { docsView } from '../../web/src/public-views.js';
 import {
   settingsView, keyListView, newKeyView, billingView, affiliateView,
@@ -118,7 +120,7 @@ const page = (title, body) => new Response(
 const DOC_PAGES = {
   '': ['Pengenalan','BeresKonten adalah tempat mengurus konten TikTok, Instagram, Threads, dan Fanspage dari satu dashboard: tulis sekali, terbitkan atau jadwalkan, lalu pantau hasilnya. Tagline kami sederhana: konten tayang, urusan beres. Ada tiga tipe akun — Creator untuk kreator affiliate dan freelancer, Bisnis untuk UMKM dan brand, Developer untuk yang mau memakai REST API. **Status: Sudah jalan** untuk TikTok dan dashboard; Instagram, Threads, dan Fanspage adapter-nya siap dan koneksi akunnya menyusul.'],
   'mulai': ['Mulai cepat','Buka dashboard, pilih mode akunmu, lalu hubungkan TikTok lewat halaman resmi TikTok — BeresKonten tidak pernah meminta kata sandimu. Setelah tersambung, buat post pertama: tulis caption, pilih foto, lalu terbitkan sekarang atau jadwalkan dalam WIB. Antrean akan menunjukkan statusnya: terjadwal, terbit, draf, atau gagal beserta alasannya. **Status: Sudah jalan.**'],
-  'paket': ['Paket & batas','BeresKonten punya tiga tipe akun: Creator, Bisnis, dan Developer, masing-masing dengan kebutuhan berbeda. Harga dan batas tiap paket sedang kami siapkan, dan pembayaran direncanakan lewat QRIS supaya tidak perlu kartu kredit. Target kami: kualitas setara, harga jauh lebih murah, sampai sepersepuluh harga pasaran. Selama masa awal ini fitur inti bisa dicoba sambil kami menyelesaikan paket resminya. **Status: Sedang dibangun** (harga dan batas belum final).'],
+  'paket': guide.paket.slice(0,2),
   'buat-post': ['Buat post','Tulis caption sekali, pilih akun tujuan, dan atur versi per akun bila perlu — misalnya caption TikTok berbeda dari caption Fanspage. Kamu bisa menerbitkan sekarang, menjadwalkan untuk nanti, atau menyimpannya sebagai draf. Untuk TikTok, privasi dipilih sendiri olehmu sebelum post dikirim. **Status: Sudah jalan** untuk TikTok; multi-akun Meta menyusul.'],
   'kalender': ['Kalender','Kalender menampilkan semua post terjadwal dan yang sudah terbit dalam tampilan bulan dan minggu. Dari sini jadwal bisa dipindahkan, dibatalkan, atau dicoba ulang kalau gagal. Tujuannya supaya rencana konten seminggu kelihatan dalam sekali lihat. **Status: Sedang dibangun** — antrean jadwal sudah jalan, tampilan kalender geser belum.'],
   'ide': ['Ide','Papan ide adalah tempat menampung gagasan konten sebelum jadi post, diatur per kolom seperti Ide, Draf, dan Siap. Ide yang matang bisa langsung dijadikan post tanpa mengetik ulang. Cocok buat kreator yang idenya datang kapan saja. **Status: Sedang dibangun.**'],
@@ -139,9 +141,9 @@ const DOC_PAGES = {
   'keamanan': ['Keamanan & privasi','Token akses platform disimpan sebagai secret terenkripsi dan tidak dijual atau dibagikan ke pihak lain. BeresKonten tidak pernah meminta kata sandi akun media sosialmu; semua koneksi lewat halaman resmi platform. Kamu bisa mencabut akses kapan saja dan meminta penghapusan data. **Status: Sudah jalan.**'],
   'bantuan': ['Bantuan','Kalau post gagal, antrean menampilkan alasannya dalam bahasa sederhana dan ada tombol coba lagi. Masalah yang sering muncul: akun belum terhubung ulang setelah izin dicabut, foto bukan JPEG untuk TikTok, atau akun TikTok belum privat saat Direct Post sebelum audit. Kalau masih buntu, hubungi kami lewat dashboard. **Status: Sudah jalan** sebagai halaman bantuan dasar.'],
   'tiktok': ['TikTok','Hubungkan akun TikTok lewat Login Kit resmi, tanpa pernah memasukkan kata sandi ke BeresKonten. Kamu bisa menerbitkan foto langsung (Direct Post) atau mengirimnya sebagai draf ke kotak masuk TikTok untuk diedit dulu. Dashboard menampilkan pengikut, mengikuti, suka, dan jumlah video dari akun yang terhubung. **Status: sudah jalan di Sandbox; sebelum audit TikTok lolos, Direct Post terkunci privat "Hanya saya" dan akun posting harus privat.**'],
-  'instagram': ['Instagram','Rencananya kamu bisa menjadwalkan foto, carousel, Reels, dan Story dari composer yang sama dengan platform lain, dengan caption versi Instagram sendiri. Komentar dan statistik akan masuk ke inbox dan halaman statistik BeresKonten. **Status: adapter backend siap, koneksi akun Instagram belum live; menunggu aplikasi Meta dan izin resmi.**'],
-  'threads': ['Threads','Tulis utas teks, foto, atau video sekali, lalu jadwalkan dalam WIB seperti platform lain. Balasan dan percakapan publik nantinya bisa dipantau dari feed dan inbox. **Status: adapter backend siap, koneksi akun Threads belum live; menunggu aplikasi Meta.**'],
-  'facebook': ['Fanspage','Terbitkan teks, link, foto, dan video ke Halaman Facebook yang kamu kelola, terjadwal atau sekarang. Pesan Messenger dan komentar Halaman nantinya masuk ke inbox yang sama. **Status: adapter backend siap, koneksi Fanspage belum live; menunggu aplikasi Meta dan izin halaman.**'],
+  'instagram': guide.instagram.slice(0,2),
+  'threads': guide.threads.slice(0,2),
+  'facebook': guide.facebook.slice(0,2),
   'youtube': ['YouTube','Upload video dan Shorts terjadwal dengan judul, deskripsi, dan pengaturan privasi dari dashboard. Komentar dan statistik channel akan tampil di BeresKonten. **Status: backend siap (OAuth, upload terjadwal, komentar, statistik); koneksi dibuka setelah konfigurasi Google selesai.**'],
   'linkedin': ['LinkedIn','Posting teks, foto, video, dan link ke profil pribadi atau halaman perusahaan. Cocok untuk mode Bisnis yang mengelola brand dan tim. **Status: backend siap (OAuth, teks maks 3.000 ditolak bila lebih, gambar/multi-gambar/video/article/link, visibility, riwayat/best-times/audience Page, komentar organisasi; Page/komentar/audience butuh Community Management API disetujui); menunggu app LinkedIn Developer terkonfigurasi.**'],
   'x': ['X','Hubungkan akun X lewat OAuth2 PKCE resmi, posting teks/media/reply/thread terjadwal, history dan metrik publik. Posting X berbayar pay-per-use dari kredit app pemilik (estimasi USD 0,015/post tanpa URL, USD 0,20/post berisi URL; tarif dapat berubah). **Status: backend siap; belum dikonfigurasi sampai X_CLIENT_ID dan kredit app dipasang pemilik.**'],
@@ -1119,14 +1121,28 @@ async function syncThreadsDestination(env, opts = {}) {
   if (!opts.accessToken && !opts.ownerUserId) throw needsReauth('Threads belum terhubung untuk akun ini. Buka /auth/threads/start dulu.');
   const conn = opts.accessToken ? { access_token: opts.accessToken } : await threadsConnection(env, opts.connectionId, opts.ownerUserId);
   const me = await threadsGet('me?fields=id,username,name,threads_profile_picture_url,threads_biography', conn.access_token);
+  if (conn.id && conn.user_id===opts.ownerUserId && providerId(me.id)) {
+    await env.DB.prepare("UPDATE connections SET open_id=? WHERE id=? AND platform='threads' AND user_id=? AND coalesce(open_id,'')=''")
+      .bind(String(me.id),conn.id,conn.user_id).run();
+    opts={...opts,connectionId:conn.id,workspaceId:conn.workspace_id};
+  }
   const metadata = { name: me.name || null, biography: me.threads_biography || null, profile_picture_url: me.threads_profile_picture_url || null };
   const saved = await upsertDestination(env, { platform: 'threads', name: me.username ? '@' + me.username : 'Threads', chat_id: String(me.id), username: me.username || null, metadata }, opts);
   return [saved];
 }
 async function syncMetaDestinations(env, opts = {}) {
   if (!opts.accessToken && !opts.ownerUserId) throw needsReauth('Meta belum disambungkan untuk akun ini');
+  const source = !opts.accessToken && await ownedConnection(env,'meta',opts);
+  if (source?.id && source.user_id===opts.ownerUserId && source.access_token)
+    opts={...opts,connectionId:source.id,workspaceId:source.workspace_id};
   const token = opts.accessToken || await metaConnectionToken(env, opts.connectionId, opts.ownerUserId);
   if (!token) { const err = new Error('Meta belum disambungkan'); err.code = 'needs_reauth'; throw err; }
+  if (source?.id && source.access_token && !source.open_id && source.user_id===opts.ownerUserId) {
+    const me = await graphGet('https://graph.facebook.com/v21.0/me?fields=id',token);
+    if (!providerId(me.id)) throw needsReauth(reconnectMessage);
+    await env.DB.prepare("UPDATE connections SET open_id=? WHERE id=? AND platform='meta' AND user_id=? AND coalesce(open_id,'')='' AND access_token=?")
+      .bind(String(me.id),source.id,source.user_id,source.access_token).run();
+  }
   const accounts = await graphGet('https://graph.facebook.com/v21.0/me/accounts?fields=id,name,username,about,category,link,website,followers_count,fan_count,picture{url},instagram_business_account{id,username,name,profile_picture_url,followers_count,media_count}&limit=100', token);
   const synced = [];
   for (const page of accounts.data || []) {
@@ -2039,6 +2055,8 @@ async function handleRequestInner(request, env) {
     const path = url.pathname.replace(/\/$/, '') || '/';
     const method = request.method;
     try {
+      const privacyResponse = await metaPrivacy(request,env,path);
+      if (privacyResponse) return privacyResponse;
       const roleDenied = await enforceWorkspaceRoute(env, request, url, path);
       if (roleDenied) return roleDenied;
       // CSRF + rate-limit SEBELUM handler dashboard/auth sensitif mana pun
@@ -2735,7 +2753,7 @@ async function handleRequestInner(request, env) {
           { name:'preview_account_move',description:'Pratinjau pindah akun antar-profile',inputSchema:{type:'object',properties:{account_id:{type:'string'},profile_id:{type:'string'}},required:['account_id']} },
           { name:'move_account',description:'Pindah akun ke profile lain milik pemilik yang sama',inputSchema:{type:'object',properties:{account_id:{type:'string'},profile_id:{type:'string'}},required:['account_id','profile_id']} },
           { name:'activate_account',description:'Aktifkan akun tersuspensi batas paket',inputSchema:{type:'object',properties:{account_id:{type:'string'},replace_account_id:{type:'string'}},required:['account_id']} },
-          { name: 'disconnect_account', description: 'Putuskan akun', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
+          { name: 'disconnect_account', description: 'Putuskan akun lokal. Token dihapus bila tidak dipakai tujuan lain. Cabut izin di platform asal.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'delete_idea', description: 'Hapus ide', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'delete_link', description: 'Hapus link', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'delete_webhook', description: 'Hapus webhook', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
@@ -3085,8 +3103,8 @@ async function handleRequestInner(request, env) {
       if (path === '/dashboard/accounts/disconnect' && method === 'POST') {
         const form = await request.formData();
         try {
-          await disconnectAccount(env, request.__bkUser, String(form.get('id') || ''));
-          return new Response(null, { status: 302, headers: { location: '/dashboard/accounts?ok=1' } });
+          const removed = await disconnectAccount(env, request.__bkUser, String(form.get('id') || ''));
+          return new Response(null, { status: 302, headers: { location: '/dashboard/accounts?ok=1&local='+(removed.connection_removed?'removed':'detached') } });
         } catch (err) {
           return new Response(null, { status: 302, headers: { location: '/dashboard/accounts?error=' + (settingsErrors.has(err.code) ? err.code : 'save_failed') } });
         }
@@ -3133,6 +3151,8 @@ async function handleRequestInner(request, env) {
           status: url.searchParams.get('status') || undefined,
         }).catch(() => ({ data: [], total: 0, page: 1, limit: 20, total_pages: 1, summary: {} }));
         const notice = url.searchParams.get('ok') === 'link-revoked' ? 'Tautan sambung berhasil dicabut.'
+          : url.searchParams.get('local')==='removed' ? 'Koneksi dan token lokal dihapus. Cabut izin aplikasi di platform asal.'
+          : url.searchParams.get('local')==='detached' ? 'Tujuan dilepas. Tidak ada token yang dihapus. Periksa koneksi bersama dan izin di platform asal.'
           : url.searchParams.get('ok') ? 'Akun berhasil diputuskan.' : accountNotice(url);
         const connect = {
           links: await listConnectLinks(env, request.__bkUser.id).catch(() => []),
@@ -3233,9 +3253,16 @@ async function handleRequestInner(request, env) {
       if (!res.ok || !data.access_token) { await failConnectAttempt(env, connectCtx); return new Response(metaCallbackPage({ ok: false, error: reconnectMessage }), { headers: { 'content-type': 'text/html; charset=utf-8' } }); }
       await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT, open_id TEXT, access_token TEXT, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT)').run();
       try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN open_id TEXT').run(); } catch(e) {} try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN scope TEXT').run(); } catch(e) {} try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch(e) {}
+      // The authorising person's app-scoped ID is distinct from Page and IG IDs.
+      const identity = await graphGet('https://graph.facebook.com/v21.0/me?fields=id',data.access_token).catch(()=>null);
+      const subject = providerId(identity?.id);
+      if (!subject) {
+        await failConnectAttempt(env,connectCtx);
+        return callbackFailure(502,'sync_incomplete');
+      }
       const metaConnId = crypto.randomUUID();
       await saveCallbackConnection(env, connectCtx, metaUser, metaConnId, 'meta',
-        data.access_token, null, '', data.scope, Date.now() + 5184000000);
+        data.access_token, null, subject, data.scope, Date.now() + 5184000000);
       let synced = [];
       try { synced = await syncMetaDestinations(env, { accessToken: data.access_token, connectionId: metaConnId, ownerUserId: connectCtx?.ownerUserId || metaUser?.id || null, workspaceId: connectCtx?.workspaceId || null }); } catch (e) {}
       if (!synced?.length) return incompleteSync(env, connectCtx, metaConnId);
@@ -3285,9 +3312,12 @@ async function handleRequestInner(request, env) {
       await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT, open_id TEXT, access_token TEXT, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT)').run();
       try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN updated_at TEXT').run(); } catch(e) {}
       try { await env.DB.prepare('ALTER TABLE connections ADD COLUMN user_id TEXT').run(); } catch(e) {}
+      const subject = providerId(data.user_id) ||
+        providerId((await threadsGet('me?fields=id',token).catch(()=>null))?.id);
+      if (!subject) return threadsFail(reconnectMessage);
       const threadsConnId = crypto.randomUUID();
       await saveCallbackConnection(env, connectCtx, threadsUser, threadsConnId, 'threads',
-        token, null, String(data.user_id || ''), data.scope || data.permissions, expires);
+        token, null, subject, data.scope || data.permissions, expires);
       let synced = [];
       try { synced = await syncThreadsDestination(env, { accessToken: token, connectionId: threadsConnId, ownerUserId: connectCtx?.ownerUserId || threadsUser?.id || null, workspaceId: connectCtx?.workspaceId || null }); } catch (e) {}
       if (!synced?.length) return incompleteSync(env, connectCtx, threadsConnId);
@@ -3655,7 +3685,13 @@ async function handleRequestInner(request, env) {
           for (const entry of payload.entry || []) {
             const accountId = String(entry.id || '');
             const destPlatform = payload.object === 'instagram' ? 'instagram' : 'facebook';
-            const dest = await env.DB.prepare('SELECT * FROM destinations WHERE chat_id = ? AND platform = ?').bind(accountId, destPlatform).first().catch(() => null);
+            // Delayed and ambiguous events must not be routed to an arbitrary workspace.
+            if (!accountId) continue;
+            const {results:matches}=await env.DB.prepare(
+              'SELECT * FROM destinations WHERE chat_id=? AND platform=? LIMIT 2'
+            ).bind(accountId,destPlatform).all();
+            if (matches.length!==1) continue;
+            const [dest]=matches;
             for (const change of entry.changes || []) {
               const v = change.value || {};
               const isComment = change.field === 'comments' || v.item === 'comment';

@@ -19,11 +19,50 @@ README 2 Januari 2027 mencatat peninjauan publik Meta, TikTok dan Google belum s
 - [ ] Akun Google yang diizinkan. Pisahkan `/auth/google/start` untuk masuk dan `/auth/google/connect` untuk menautkan akun yang sedang aktif. Callback `/auth/google/callback`.
 - [ ] Petakan `openid` ke identitas, `email` ke email akun dan `profile` ke profil. Rekam pembatalan dan hasil penautan di Pengaturan. Pastikan sesi utama tidak berpindah. Ini bukan persetujuan YouTube.
 
+## Privasi Meta
+
+Konfigurasi yang perlu diverifikasi pemilik sebelum review. Gunakan origin
+`https://bereskonten.pages.dev`. Semua bukti di bagian ini masih perlu dikumpulkan.
+
+| Aplikasi | Mulai → kembali | Deauthorize (POST) | Data deletion (POST) |
+|---|---|---|---|
+| Facebook Login untuk Halaman dan Instagram profesional | /auth/meta/start → /auth/meta/callback | /auth/meta/deauthorize | /auth/meta/data-deletion |
+| Threads | /auth/threads/start → /auth/threads/callback | /auth/threads/deauthorize | /auth/threads/data-deletion |
+
+- [ ] Cocokkan App ID dan secret Worker masing-masing (`META_APP_SECRET`,
+  `THREADS_APP_SECRET`). Periksa dukungan callback dan format signed_request
+  di portal tiap produk. Jangan gunakan secret aplikasi lain. Instagram
+  menggunakan koneksi Facebook di sini, tanpa alur login Instagram terpisah.
+- [ ] Buka /terms, /privacy#meta dan kontak publik tanpa sesi. Periksa
+  pemberitahuan QRIS belum aktif. Tunjukkan Putuskan di /dashboard/accounts
+  dan pencabutan terpisah di pengaturan aplikasi platform.
+- [ ] Gunakan akun uji resmi terisolasi, dua pemilik dan satu aset bersama.
+  Pastikan ID pengguna aplikasi dicatat oleh OAuth. Untuk koneksi lama yang
+  kosong, pemilik dapat melakukan sinkronisasi akun saat token masih berlaku.
+  Jika tidak dapat diverifikasi, lakukan pemeriksaan manual melalui kontak
+  privasi. Jangan samakan ID pengguna dengan ID Halaman atau nama akun.
+- [ ] Di lingkungan uji, amati callback asli, bukti HTTP sukses dan halaman
+  status anonim. Redaksi semua pengenal. Ulangi permintaan yang sama,
+  pastikan kode tetap, grant baru dan data pemilik kedua tetap ada.
+  Periksa rollback bila D1 gagal. Jangan menyalin signed_request dari produksi.
+- [ ] Callback hanya menjangkau koneksi yang dapat diidentifikasi dan data
+  tertaut. Tinjau terpisah aset bersama, data setelah disconnect lama,
+  sinkronisasi yang sedang berjalan, catatan lintas tujuan dan log teknis.
+  Periksa retensi dan tindak lanjut pemilik sebelum menandai bukti lengkap.
+- [ ] /webhooks/meta menerima verifikasi challenge dan notifikasi bertanda
+  tangan. Itu jalur berbeda dari OAuth dan signed_request. Event tanpa tujuan
+  aktif atau dengan tujuan ambigu tidak menjalankan otomasi. Periksa
+  pendaftaran webhook secara terpisah dari polling dan dari webhook keluar.
+
 ## Facebook Pages
 
 - [ ] Pengelola Halaman yang berwenang. Mulai di `/auth/meta/start` dan cocokkan `/auth/meta/callback`. Handler mengirim `config_id`. Lampirkan daftar izin dari konfigurasi resmi dan persetujuan aktual, jangan menyimpulkannya dari variabel lokal.
 - [ ] Rekam pemilihan Halaman, sinkronisasi tujuan, penjadwalan teks atau foto dan pemeriksaan hasil di Halaman. Pisahkan bukti membaca komentar dan membalas dari izin publikasi.
 - [ ] Jika mendemonstrasikan otomasi, pakai akun pemberi komentar yang setuju. Tunjukkan aturan, komentar pemicu, hasil di Kotak masuk, DM di penerima dan penanganan duplikat. Konfirmasikan sumber webhook atau polling yang benar.
+
+- [ ] Pisahkan demo teks/tautan, foto tunggal, beberapa foto, video dan Reels.
+  Periksa hak Halaman, akses Messenger dan moderasi komentar satu per satu.
+  Story Facebook tidak ditawarkan.
 
 ## Instagram
 
@@ -31,11 +70,18 @@ README 2 Januari 2027 mencatat peninjauan publik Meta, TikTok dan Google belum s
 - [ ] Gunakan foto berizin. Rekam alur persiapan, publikasi dan hasil di akun yang tepat. Pisahkan profil, media, statistik, komentar, balasan dan DM menurut izin efektif. Jangan klaim dukungan format lain dari demo foto.
 - [ ] Untuk `/webhooks/meta`, buktikan pendaftaran dan notifikasi masuk dari lingkungan resmi. Adanya token verifikasi atau run hasil polling saja belum membuktikan webhook aktif.
 
+- [ ] Bedakan foto, carousel, Reels dan Story satu media. Rekam hasil akhir
+  masing-masing bila diizinkan, bukan hanya keberhasilan membuat container.
+
 ## Threads
 
 - [ ] Akun Threads yang diizinkan, `/auth/threads/start` dan `/auth/threads/callback`.
 - [ ] Rekam profil (`threads_basic`), post teks atau gambar (`threads_content_publish`) dan hasil pemrosesan. Tunjukkan membaca balasan (`threads_read_replies`) terpisah dari membalas (`threads_manage_replies`).
 - [ ] Siapkan bukti statistik (`threads_manage_insights`) dan mention (`threads_manage_mentions`) dari akun sendiri. Jika data kosong, lampirkan keadaan kosong dan tandai demonstrasi data belum lengkap.
+
+- [ ] Buktikan pencarian kata kunci secara terpisah dengan `threads_keyword_search`.
+  Verifikasi pula video, carousel, kutipan dan jajak pendapat bila diminta.
+  Balasan publik Threads tidak menunjukkan kemampuan mengirim DM.
 
 ## TikTok
 

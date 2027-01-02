@@ -673,3 +673,21 @@ diaktifkan lewat `POST /v1/accounts/{id}/activate`, opsional dengan
 - Residual izin: app LinkedIn Developer dan Community Management API,
   app Pinterest Trial→Standard, serta grant `boards:write` bila fitur buat
   board diaktifkan. Tanpa itu route menjawab jujur, bukan data contoh.
+
+## Koneksi lokal dan penghapusan Meta
+
+`DELETE /v1/accounts/{id}` melepas tujuan lokal. `connection_removed` bernilai
+true bila baris token lokal benar-benar dihapus. Token bersama tetap ada selama
+masih digunakan. `platform_revoked: false` berarti pemilik masih perlu mencabut
+izin di platform. Ikuti `next_step` dan petunjuk di /privacy#meta.
+
+Callback platform di [panduan review](review-evidence.md#privasi-meta) tidak
+menggunakan API key atau sesi dashboard. POST form satu `signed_request`
+bertanda tangan HMAC-SHA256. Batas lokal payload form 16 KiB, usia 24 jam,
+toleransi waktu mendatang 5 menit. `expires` positif harus masih berlaku.
+Penolakan 400 tidak mengubah data, 503 memerlukan pemeriksaan konfigurasi
+atau penyimpanan. Deauthorize mengembalikan sukses. Data deletion
+mengembalikan `url` dan `confirmation_code`. GET status dengan kode acak
+berlaku 30 hari, lalu 404. Jangan simpan atau bagikan tautan tersebut di log.
+
+Acuan kontrak [Meta Data Deletion Callback](https://developers.facebook.com/docs/development/create-an-app/app-dashboard/data-deletion-callback/).
