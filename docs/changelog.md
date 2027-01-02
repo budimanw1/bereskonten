@@ -2,6 +2,15 @@
 
 ## 2 Januari 2027
 
+- Dashboard → Peralatan → **Shopee Seller** (`/dashboard/shopee-seller`).
+  Pemilik workspace dapat memeriksa konfigurasi Partner App dan menyambungkan
+  toko melalui Shopee. Produk aktif, pesanan tujuh hari terakhir, dan percakapan
+  memakai data registry sesuai izin. Halaman menjelaskan prasyarat akses
+  selama profil partner masih ditinjau dan aplikasi belum dikonfigurasi.
+- Chat seller menyimpan draf teks. Tinjau isi dan penerima, lalu tolak atau
+  setujui secara manual. Jika hasil pengiriman belum pasti, periksa Shopee
+  sebelum membalas kembali.
+
 - Footer publik kini menyebut BeresKonten dikelola oleh NAIKIN IMPERA
   DIGITAL, menyambungkan nama produk dengan nama usaha pada NIB untuk
   review partner platform.

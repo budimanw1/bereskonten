@@ -205,3 +205,87 @@ test('OpenAPI memuat kontrak chat Shopee', () => {
   assert.ok(paths.includes('post /v1/shopee-seller/shops/{id}/chat/drafts/{draftId}/approve'));
   assert.equal(API_OPERATIONS.length, 301);
 });
+
+import { dashboardSeller } from '../apps/api/src/dashboard-seller.js';
+
+const origin='https://app.test';
+function dashboard(env,q='',form,user={id:'u1',name:'Seller'},source=origin) {
+  const req=new Request(origin+'/dashboard/shopee-seller?'+q,form?{
+    method:'POST',headers:{origin:source},body:new URLSearchParams(form),
+  }:{});
+  return dashboardSeller(env,req,user,[{id:'w1',role:'owner',is_default:1,name:'Utama'},
+    {id:'w2',role:'member',name:'Privat'}]);
+}
+
+test('dashboard seller: session, unconfigured, denied workspace and origin',async()=>{
+  const env=makeEnv();
+  assert.equal((await dashboard(env,'',null,null)).status,401);
+  const res=await dashboard(env);
+  assert.match(res.headers.get('cache-control'),/no-store/);
+  const html=await res.text();
+  assert.match(html,/Belum dikonfigurasi/);
+  assert.match(html,/peninjauan Shopee/);
+  assert.doesNotMatch(html,/PARTNER_KEY|shopee-seller\/start/);
+  assert.equal((await dashboard(env,'workspace_id=w2')).status,400);
+  assert.equal((await dashboard(env,'tab=chat',{action:'approve'},undefined,'https://foreign.test')).status,403);
+});
+
+test('dashboard seller: scoped shop, product and order registry, provider data allowlist',async t=>{
+  const env=configured();
+  const save=(user_id,workspace_id,id,shop_name)=>saveShopeeSellerShop(env,{user_id,workspace_id},id,
+    {access_token:'hidden-access',expire_in:14400},{shop_name});
+  const mine=await save('u1','w1',51,'<store>');
+  const other=await save('u2','w1',52,'hidden-store');
+  await save('u1','w2',53,'wrong-space');
+  const paths=[];
+  t.mock.method(globalThis,'fetch',async url=>{
+    paths.push(url.pathname);
+    const response=url.pathname.endsWith('/get_item_list')?{item:[{item_id:24,item_status:'NORMAL'}]}:
+      url.pathname.endsWith('/get_item_base_info')?{item_list:[{item_id:24,item_name:'<product>'}]}:
+      {order_list:[{order_sn:'ORDER-1',order_status:'SHIPPED',address:'hidden-address'}]};
+    return Response.json({response});
+  });
+  const html=await (await dashboard(env)).text();
+  assert.match(html,/&#60;store&#62;/);
+  assert.doesNotMatch(html,/wrong-space|hidden-store|hidden-access|partner-secret/);
+  assert.equal((await dashboard(env,'shop='+other.id+'&tab=orders')).status,400);
+  assert.match(await (await dashboard(env,'tab=chat')).text(),/Izin Chat API belum aktif/);
+  assert.equal(paths.length,0);
+  assert.match(await (await dashboard(env,'shop='+mine.id+'&tab=products')).text(),/&#60;product&#62;/);
+  const orders=await (await dashboard(env,'tab=orders')).text();
+  assert.match(orders,/ORDER-1/);
+  assert.doesNotMatch(orders,/hidden-address/);
+  assert.equal(paths.length,3);
+});
+
+test('dashboard seller: no direct send, wrong buyer, unapproved or repeated delivery',async t=>{
+  const env={...configured(),SHOPEE_SELLER_CHAT_ENABLED:'1'};
+  const shop=await saveShopeeSellerShop(env,{user_id:'u1',workspace_id:'w1'},51,
+    {access_token:'hidden-access',expire_in:14400});
+  let sent=0;
+  t.mock.method(globalThis,'fetch',async (url,init)=>{
+    if (url.pathname.endsWith('/get_conversation_list')) return Response.json({response:{
+      conversation_list:[{conversation_id:'thread1',to_id:42,to_name:'Buyer'}]}});
+    if (url.pathname.endsWith('/get_message')) return Response.json({response:{message_list:[]}});
+    assert.ok(url.pathname.endsWith('/send_message'));
+    assert.equal(JSON.parse(init.body).to_id,42);
+    sent++;
+    return Response.json({response:{message_id:'receipt'}});
+  });
+  const q='tab=chat&shop='+shop.id;
+  await dashboard(env,q);
+  const path=q+'&thread='+env._db.prepare('SELECT id FROM shopee_chat_conversations').get().id;
+  const post=form=>dashboard(env,path,{recipient:'42',...form});
+  assert.equal((await post({action:'send',human_approved:'true'})).status,400);
+  assert.equal((await post({action:'draft',recipient:'99',reply:'B'})).status,400);
+  assert.equal((await post({action:'draft',reply:'<reply>'})).status,303);
+  const draft=env._db.prepare('SELECT id FROM shopee_chat_drafts').get().id;
+  const page=await (await dashboard(env,path)).text();
+  assert.match(page,/&#60;reply&#62;/);
+  assert.match(page,/Setujui dan kirim/);
+  assert.equal((await post({action:'approve',draft})).status,400);
+  assert.equal(sent,0);
+  assert.equal((await post({action:'approve',draft,confirm:'human'})).status,303);
+  assert.equal((await post({action:'approve',draft,confirm:'human'})).status,400);
+  assert.equal(sent,1);
+});
