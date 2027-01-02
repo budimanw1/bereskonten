@@ -3,6 +3,7 @@ import { publishingAccess, expiryMs } from './platform-permissions.js';
 // status token, batas akun per paket, dan putuskan akun. UI di account-views.
 import { ensureWorkspaceSchema, ensureMainWorkspace } from './workspaces.js';
 import { accessibleWorkspaces } from './workspace-members.js';
+import { ensureTikTokBusinessSchema, tiktokBusinessStatus } from './tiktok-business.js';
 
 export const PLAN_ACCOUNT_LIMITS = { free: 2, starter: 10, basic: 25, pro: 50, agency: 200 };
 const PLAN_LABELS = { free: 'Gratis', starter: 'Starter', basic: 'Basic', pro: 'Pro', agency: 'Agency' };
@@ -199,7 +200,7 @@ export async function moveAccount(env, userId, accountId, profileId) {
     env.DB.prepare('UPDATE destinations SET workspace_id = ?, user_id = ?, updated_at = ? WHERE id = ? AND user_id IS ? AND workspace_id IS ?')
       .bind(target.id, ownerId, stamp, dest.id, dest.user_id ?? null, dest.workspace_id ?? null),
   ];
-  for (const table of ['engagement_comments','engagement_conversations','engagement_messages','engagement_syncs','automations']) {
+  for (const table of ['engagement_comments','engagement_conversations','engagement_messages','engagement_syncs','automations','tiktok_business_connections']) {
     const exists = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").bind(table).first().catch(() => null);
     if (exists) writes.push(env.DB.prepare(`UPDATE ${table} SET workspace_id = ? WHERE destination_id = ? AND user_id = ?`)
       .bind(target.id, dest.id, ownerId));
@@ -279,6 +280,10 @@ export async function listAccounts(env, user, { platform, page, limit, search, s
   const scopedConns = (conns || []).filter((c) =>
     visibleConnIds.has(c.id) || canAccessDestination(c, userId, wsIds, legacyOwner));
   const connById = new Map(scopedConns.map((c) => [c.id, c]));
+  await ensureTikTokBusinessSchema(env).catch(() => null);
+  const businessRows = (await env.DB.prepare(
+    'SELECT destination_id,business_id,scope,expires_at,created_at,updated_at FROM tiktok_business_connections').all().catch(() => ({ results: [] }))).results || [];
+  const businessByDestination = new Map(businessRows.map((row) => [row.destination_id, row]));
   const latestByPlatform = new Map();
   for (const c of scopedConns) if (!latestByPlatform.has(c.platform)) latestByPlatform.set(c.platform, c);
 
@@ -320,6 +325,11 @@ export async function listAccounts(env, user, { platform, page, limit, search, s
       ...(suspendedIds.has(d.id)
         ? { status: 'plan_suspended', status_label: 'Nonaktif karena batas paket', token_expires_at: accountStatus(d, conn).token_expires_at, token_expired: accountStatus(d, conn).token_expired }
         : accountStatus(d, conn)),
+      tiktok_business: d.platform === 'tiktok'
+        ? { ...tiktokBusinessStatus(env, businessByDestination.get(d.id) || null),
+            connect_path: tiktokBusinessStatus(env).configured
+              ? `/auth/tiktok-business/start?destination_id=${encodeURIComponent(d.id)}` : null }
+        : null,
       plan_suspended: suspendedIds.has(d.id),
       publishing_access:Date.parse(denied.get(d.id))>=Math.max(Date.parse(conn?.created_at)||0,Date.parse(conn?.updated_at)||0)?'reconnect':
         publishingAccess(d,d.connection_id?connById.get(d.connection_id):null),
@@ -442,6 +452,8 @@ export async function disconnectAccount(env, user, accountId) {
     return { ok: true, disconnected: accountId, kind: 'connection', connection_removed: connectionRemoved };
   }
   if (!canAccessDestination(dest, userId, wsIds, legacyOwner)) throw err('Akun ini milik user lain', 'forbidden', 403);
+  await ensureTikTokBusinessSchema(env).catch(() => null);
+  await env.DB.prepare('DELETE FROM tiktok_business_connections WHERE destination_id = ?').bind(dest.id).run().catch(() => {});
   await env.DB.prepare('DELETE FROM destinations WHERE id = ?').bind(dest.id).run();
   let connectionRemoved = false;
   if (dest.connection_id) {

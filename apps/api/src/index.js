@@ -67,6 +67,8 @@ import { canWorkspaceRole } from '../../../packages/shared/src/backend-hardening
 import { agencyLinks, failedAgencyRedirect, CONNECT_PLATFORMS, createConnectLink, listConnectLinks, revokeConnectLink, resolveConnectToken, startConnectAttempt, connectContext, claimConnectAttempt, completeConnectAttempt, failConnectAttempt, connectPage, CONNECT_COOKIE_CLEAR, ensureConnectLinkSchema, listRedirectOrigins, createRedirectOrigin, deleteRedirectOrigin, getConnectSettings, updateConnectSettings, connectRedirectUrl, normalizeConnectPlatform } from './connect-links.js';
 import { buildOpenApi } from './openapi.js';
 import { tiktokCreatorInfo, tiktokPublishingLimit, tiktokMusicCapability, tiktokVideos, tiktokVideo, tiktokPublishStatus, tiktokAudience, tiktokCommentsUnavailable } from './tiktok.js';
+import { normalizeTikTokPlatformPost, mergeTikTokPlatformPosts, tikTokBestTimes, tikTokCreatorLookupUnavailable } from './tiktok-superior.js';
+import { TIKTOK_BUSINESS_SCOPES, tiktokBusinessConfig, tiktokBusinessStatus, getTikTokBusinessConnection, exchangeTikTokBusinessCode, saveTikTokBusinessConnection, listTikTokBusinessComments, mutateTikTokBusinessComment, tiktokBusinessAccountInsights, tiktokBusinessVideoInsights, tiktokBusinessDemographics, subscribeTikTokBusinessWebhook, verifyTikTokBusinessWebhook, processTikTokBusinessWebhook, disconnectTikTokBusiness } from './tiktok-business.js';
 import { normalizeMediaItems, normalizeTargetMedia, normalizeThreadParts, normalizeTargetOptions, validatePostContentForDestinations, storedPostContent, effectivePostContent } from './post-content.js';
 import { normalizePostInput, mapPostStatusFilter, scheduledPostCounts, cancelScheduledForAccount, REMOVABLE_POST_STATUSES } from './posts-api.js';
 import { parseLimit, decodeCursor, encodeCursor } from './api-contract.js';
@@ -207,6 +209,30 @@ async function ownedPost(env, userId, id) {
   if (!row) return null;
   const [wsIds, legacy] = await Promise.all([accessibleWsIds(env, userId), legacyOwnerId(env).catch(() => null)]);
   return canAccessDestination(row, userId, wsIds, legacy) ? row : null;
+}
+async function knownTikTokDeliveries(env, destinationId) {
+  const { results } = await env.DB.prepare(`SELECT id AS delivery_id,post_id,provider_message_id,provider_post_id
+    FROM deliveries WHERE destination_id=? AND status='published'`).bind(destinationId).all().catch(() => ({ results: [] }));
+  const known = new Map();
+  for (const row of results || []) {
+    for (const id of [row.provider_post_id, row.provider_message_id]) {
+      if (id) known.set(String(id), row);
+    }
+  }
+  return known;
+}
+async function tikTokPlatformPage(env, apiUserId, destination, { cursor, limit = 20 } = {}) {
+  const token = await connectionToken(env, 'tiktok', {
+    connectionId: destination.connection_id, ownerUserId: apiUserId, destination,
+  });
+  if (!token) throw Object.assign(new Error('TikTok belum terhubung atau token kedaluwarsa'), { status: 401, code: 'needs_reauth' });
+  const [page, known] = await Promise.all([
+    tiktokVideos(token, { cursor, limit }), knownTikTokDeliveries(env, destination.id),
+  ]);
+  return {
+    data: page.data.map((video) => normalizeTikTokPlatformPost(video, destination, known)),
+    cursor: page.cursor, has_more: page.has_more, source: 'tiktok_display_api',
+  };
 }
 // CSRF: form dashboard wajib same-origin (Origin/Referer cocok) atau token
 // _csrf/x-csrf-token valid. Tanpa ubah UI: browser selalu kirim Origin di POST.
@@ -1763,6 +1789,49 @@ async function handleRequestInner(request, env) {
       if (path === '/connect' || path.startsWith('/connect/')) {
         return new Response(connectPage({ error: 'Tautan sambung tidak valid. Minta tautan baru ke pengelola akunmu.' }), { status: 404, headers: { 'content-type': 'text/html; charset=utf-8' } });
       }
+      if (path === '/auth/tiktok-business/start') {
+        const user = await currentUser(env, request).catch(() => null);
+        if (!user) return new Response(null, { status: 302, headers: { location: '/login' } });
+        if (!tiktokBusinessConfig(env).configured) return page('TikTok Business belum dikonfigurasi', '<p>Akses Accounts API belum dipasang. Content Posting TikTok tetap dapat dipakai terpisah.</p><a class="primary" href="/dashboard/accounts">Kembali ke akun sosial</a>');
+        if (!tokenEncryptionKeyValid(env)) return callbackFailure(503, 'token_storage_unavailable');
+        const destination = await ownedDestination(env, user.id, url.searchParams.get('destination_id') || '');
+        if (!destination || destination.platform !== 'tiktok') return page('Pilih akun TikTok', '<p>Sambungkan TikTok Business dari akun TikTok yang sudah ada di BeresKonten.</p><a class="primary" href="/dashboard/accounts">Kembali ke akun sosial</a>');
+        const state = crypto.randomUUID();
+        const authUrl = 'https://www.tiktok.com/v2/auth/authorize/?' + new URLSearchParams({
+          client_key: tiktokBusinessConfig(env).appId,
+          scope: TIKTOK_BUSINESS_SCOPES,
+          response_type: 'code',
+          redirect_uri: `${trustedOrigin(request, url)}/auth/tiktok-business/callback`,
+          state,
+        }).toString();
+        const headers = new Headers({ location: authUrl });
+        headers.append('set-cookie', oauthStateCookie('bk_ttb_state', state));
+        headers.append('set-cookie', oauthStateCookie('bk_ttb_dest', destination.id));
+        return new Response(null, { status: 302, headers });
+      }
+      if (path === '/auth/tiktok-business/callback') {
+        const clear = ['bk_ttb_state','bk_ttb_dest'].map((name) => oauthStateCookie(name, '', 0));
+        const done = (response) => { for (const cookie of clear) response.headers.append('set-cookie', cookie); return response; };
+        if (!oauthStateOk(request, 'bk_ttb_state', url)) return done(callbackFailure(400, callbackStateReason(request, 'bk_ttb_state', url)));
+        const user = await currentUser(env, request).catch(() => null);
+        if (!user) return done(new Response(null, { status: 302, headers: { location: '/login' } }));
+        const code = url.searchParams.get('auth_code') || url.searchParams.get('code');
+        if (!code) return done(callbackFailure(400, url.searchParams.get('error') === 'access_denied' ? 'provider_denied' : 'provider_no_code'));
+        const destinationId = (request.headers.get('cookie') || '').match(/(?:^|;\s*)bk_ttb_dest=([^;]+)/)?.[1] || '';
+        const destination = await ownedDestination(env, user.id, decodeURIComponent(destinationId));
+        if (!destination || destination.platform !== 'tiktok') return done(callbackFailure(409, 'sync_incomplete'));
+        try {
+          const data = await exchangeTikTokBusinessCode(env, code,
+            `${trustedOrigin(request, url)}/auth/tiktok-business/callback`);
+          await saveTikTokBusinessConnection(env, destination, data);
+          return done(new Response(null, { status: 302, headers: { location: '/dashboard/accounts?ok=TikTok+Business+tersambung' } }));
+        } catch (err) {
+          await recordError(env, { message: 'Callback TikTok Business gagal', code: err.code || 'tiktok_business_failed',
+            route: '/auth/tiktok-business/callback', method: 'GET', status: err.status || 502 }).catch(() => {});
+          return done(callbackFailure(err.status || 502,
+            String(err.code || '').startsWith('token_encryption_key_') ? 'token_storage_unavailable' : 'connection_save_failed'));
+        }
+      }
       if (path === '/auth/tiktok/start') {
         if (!(env.TIKTOK_SANDBOX_CLIENT_KEY || env.TIKTOK_CLIENT_KEY)) return page('TikTok belum siap', '<p>Koneksi TikTok belum tersedia. Coba lagi nanti atau pilih akun lain di dasbor.</p>');
         const connectState = await connectAttemptState(env, request, url, 'tiktok');
@@ -2141,7 +2210,20 @@ async function handleRequestInner(request, env) {
           { name:'tiktok_videos',description:'Riwayat video TikTok resmi',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},cursor:{type:'string'},limit:{type:'integer'} },required:['account_id'] } },
           { name:'tiktok_video',description:'Satu video dan insight TikTok resmi',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},video_id:{type:'string'} },required:['account_id','video_id'] } },
           { name:'tiktok_publish_status',description:'Status publish TikTok dan keamanan retry',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},publish_id:{type:'string'} },required:['account_id','publish_id'] } },
+          { name:'tiktok_business_status',description:'Status konfigurasi dan koneksi TikTok Business',inputSchema:{ type:'object',properties:{ account_id:{type:'string'} },required:['account_id'] } },
+          { name:'tiktok_business_comments',description:'Komentar video TikTok lewat Accounts API',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},video_id:{type:'string'},include_replies:{type:'boolean'},cursor:{type:'string'},limit:{type:'integer'} },required:['account_id','video_id'] } },
+          { name:'tiktok_business_reply_comment',description:'Balas komentar TikTok lewat Accounts API',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},video_id:{type:'string'},comment_id:{type:'string'},text:{type:'string'} },required:['account_id','video_id','comment_id','text'] } },
+          { name:'tiktok_business_like_comment',description:'Sukai atau batal sukai komentar TikTok',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},comment_id:{type:'string'},action:{type:'string',enum:['LIKE','UNLIKE']} },required:['account_id','comment_id'] } },
+          { name:'tiktok_business_hide_comment',description:'Sembunyikan atau tampilkan komentar TikTok',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},video_id:{type:'string'},comment_id:{type:'string'},action:{type:'string',enum:['HIDE','UNHIDE']} },required:['account_id','video_id','comment_id'] } },
+          { name:'tiktok_business_delete_comment',description:'Hapus komentar milik akun TikTok',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},comment_id:{type:'string'} },required:['account_id','comment_id'] } },
+          { name:'tiktok_business_account_insights',description:'Insight akun TikTok Business',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},start_date:{type:'string'},end_date:{type:'string'} },required:['account_id'] } },
+          { name:'tiktok_business_video_insights',description:'Insight video TikTok Business',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},video_id:{type:'string'},cursor:{type:'string'},limit:{type:'integer'} },required:['account_id'] } },
+          { name:'tiktok_business_audience',description:'Demografi follower TikTok Business',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},start_date:{type:'string'},end_date:{type:'string'} },required:['account_id'] } },
           { name:'tiktok_audience',description:'Statistik akun TikTok resmi, demografi bila tersedia',inputSchema:{ type:'object',properties:{ account_id:{type:'string'} },required:['account_id'] } },
+          { name:'tiktok_best_times',description:'Jam terbaik TikTok dari riwayat resmi dengan skor dan confidence',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},timezone:{type:'string'},days:{type:'integer'} },required:['account_id'] } },
+          { name:'tiktok_history',description:'Riwayat post TikTok dengan asal eksternal atau BeresKonten',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},cursor:{type:'string'},limit:{type:'integer'} },required:['account_id'] } },
+          { name:'tiktok_platform_posts',description:'Post TikTok eksternal dan BeresKonten untuk kalender',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},account_ids:{type:'string'},workspace_id:{type:'string'},from:{type:'string'},to:{type:'string'},limit:{type:'integer'},external_only:{type:'boolean'} } } },
+          { name:'tiktok_creator_lookup',description:'Status akses lookup kreator TikTok One',inputSchema:{ type:'object',properties:{ handle:{type:'string'} } } },
           { name: 'create_webhook', description: 'Daftarkan webhook nonaktif tanpa kunci. Aktifkan lewat dasbor atau REST.', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
           { name: 'cancel_scheduled', description: 'Batalkan post terjadwal', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'delete_post', description: 'Hapus post', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
@@ -2244,12 +2326,31 @@ async function handleRequestInner(request, env) {
           if (['get_idea','get_link','get_automation','get_reply'].includes(name)) {
             const base = { get_idea:'/v1/ideas/', get_link:'/v1/links/', get_automation:'/v1/automations/', get_reply:'/v1/replies/' }[name];
             route = ['GET', base + encodeURIComponent(String(args.id || ''))];
-           } else if (name.startsWith('tiktok_')) {
+           } else if (name.startsWith('tiktok_business_')) {
+            const base = '/v1/accounts/'+encodeURIComponent(String(args.account_id || ''))+'/tiktok-business';
+            const query = new URLSearchParams();
+            for (const key of ['video_id','cursor','limit','start_date','end_date']) if (args[key] !== undefined) query.set(key, String(args[key]));
+            if (args.include_replies) query.set('include_replies', 'true');
+            const suffix = query.toString() ? '?'+query.toString() : '';
+            if (name==='tiktok_business_status') route = ['GET',base+'/status'];
+            else if (name==='tiktok_business_comments') route = ['GET',base+'/comments'+suffix];
+            else if (name==='tiktok_business_reply_comment') route = ['POST',base+'/comments/reply'];
+            else if (name==='tiktok_business_like_comment') route = ['POST',base+'/comments/like'];
+            else if (name==='tiktok_business_hide_comment') route = ['POST',base+'/comments/hide'];
+            else if (name==='tiktok_business_delete_comment') route = ['DELETE',base+'/comments/delete'];
+            else if (name==='tiktok_business_account_insights') route = ['GET',base+'/insights/account'+suffix];
+            else if (name==='tiktok_business_video_insights') route = ['GET',base+'/insights/videos'+suffix];
+            else if (name==='tiktok_business_audience') route = ['GET',base+'/audience'+suffix];
+          } else if (name.startsWith('tiktok_')) {
             const suffix = { tiktok_creator_info:'creator-info', tiktok_publishing_limit:'publishing-limit', tiktok_music:'music', tiktok_audience:'audience' }[name];
             if (suffix) route = ['GET','/v1/accounts/'+encodeURIComponent(String(args.account_id || ''))+'/tiktok/'+suffix];
             else if (name==='tiktok_videos') route = ['GET','/v1/accounts/'+encodeURIComponent(String(args.account_id || ''))+'/tiktok/videos'];
             else if (name==='tiktok_video') route = ['GET','/v1/accounts/'+encodeURIComponent(String(args.account_id || ''))+'/tiktok/videos/'+encodeURIComponent(String(args.video_id || ''))];
             else if (name==='tiktok_publish_status') route = ['GET','/v1/accounts/'+encodeURIComponent(String(args.account_id || ''))+'/tiktok/publish-status/'+encodeURIComponent(String(args.publish_id || ''))];
+            else if (name==='tiktok_best_times') route = ['GET','/v1/accounts/'+encodeURIComponent(String(args.account_id || ''))+'/best-times?timezone='+encodeURIComponent(String(args.timezone || 'Asia/Jakarta'))+'&days='+encodeURIComponent(String(args.days || 90))];
+            else if (name==='tiktok_history') route = ['GET','/v1/accounts/'+encodeURIComponent(String(args.account_id || ''))+'/history?limit='+encodeURIComponent(String(args.limit || 20))+(args.cursor?'&cursor='+encodeURIComponent(String(args.cursor)):'')];
+            else if (name==='tiktok_platform_posts') { const q=new URLSearchParams(); for (const k of ['account_id','account_ids','workspace_id','from','to','limit']) if(args[k]!==undefined)q.set(k,String(args[k])); if(args.external_only)q.set('external_only','true'); route=['GET','/v1/platform-posts'+(q.toString()?'?'+q:'')]; }
+            else if (name==='tiktok_creator_lookup') route = ['GET','/v1/tiktok/creators/lookup?handle='+encodeURIComponent(String(args.handle || ''))];
           } else if (name==='get_instagram_contact') {
             route = ['GET','/v1/accounts/'+encodeURIComponent(String(args.account_id || ''))+'/contacts/'+encodeURIComponent(String(args.platform_id || ''))];
           } else if (name==='get_webhook' || name==='list_webhook_deliveries') {
@@ -2785,12 +2886,26 @@ async function handleRequestInner(request, env) {
       if (path === '/robots.txt') return new Response('User-agent: *\nAllow: /\nDisallow: /dashboard\nDisallow: /dashboard/\nDisallow: /v1/\nDisallow: /auth/\nSitemap: https://bereskonten.pages.dev/sitemap.xml\n',{headers:{'content-type':'text/plain; charset=utf-8'}});
       if (path === '/health/cron') return cronProbe(request,env);
       if (path === '/health') return json({ ok: true, service: 'bereskonten', version: '0.1.0' });
-      if (path === '/health/ready') { let db=false; try{db=Boolean(await env.DB.prepare('SELECT 1 AS ok').first());}catch{} const email=emailProviderStatus(env); const media=mediaStorageStatus(env); return json({ok:db,service:'bereskonten',version:'0.1.0',checks:{database:db,token_encryption_configured:tokenEncryptionKeyValid(env),email_configured:email.configured,email_provider:email.provider,media_storage_configured:media.configured,meta_webhook_configured:Boolean(env.META_WEBHOOK_VERIFY_TOKEN),qris_listener_configured:qrisListenerConfigured(env),pinterest_configured:Boolean(env.PINTEREST_CLIENT_ID&&env.PINTEREST_CLIENT_SECRET),observability:observabilityReadiness(env)}},db?200:503); }
+      if (path === '/health/ready') { let db=false; try{db=Boolean(await env.DB.prepare('SELECT 1 AS ok').first());}catch{} const email=emailProviderStatus(env); const media=mediaStorageStatus(env); return json({ok:db,service:'bereskonten',version:'0.1.0',checks:{database:db,token_encryption_configured:tokenEncryptionKeyValid(env),email_configured:email.configured,email_provider:email.provider,media_storage_configured:media.configured,meta_webhook_configured:Boolean(env.META_WEBHOOK_VERIFY_TOKEN),qris_listener_configured:qrisListenerConfigured(env),pinterest_configured:Boolean(env.PINTEREST_CLIENT_ID&&env.PINTEREST_CLIENT_SECRET),tiktok_business_configured:tiktokBusinessConfig(env).configured,observability:observabilityReadiness(env)}},db?200:503); }
       const publicMedia=path.match(/^\/media\/([^/]+)$/); if(publicMedia&&(method==='GET'||method==='HEAD')) return serveMedia(env,decodeURIComponent(publicMedia[1]),{request});
       const accountSecurity = await handleAccountSecurity(request, env, url, path).catch((e) => fail(500, 'account_security_failed', 'Perubahan akun belum terkonfirmasi. Periksa kembali sebelum mencoba lagi.'));
       if (accountSecurity) return accountSecurity;
       const shortLink = path.match(/^\/l\/([^/]+)$/);
       if (shortLink && method === 'GET') return handleShortLink(env, request, decodeURIComponent(shortLink[1]));
+      if (path === '/webhooks/tiktok-business') {
+        if (method !== 'POST') return fail(405, 'method_not_allowed', 'Webhook TikTok Business hanya menerima POST');
+        if (!tiktokBusinessConfig(env).configured) return fail(503, 'tiktok_business_not_configured', 'TikTok Business belum dikonfigurasi');
+        const limited = await enforceRateLimit(env, request, { limit: 300, route: 'POST /webhooks/tiktok-business' }).catch(() => null);
+        if (limited) return limited;
+        const raw = await request.text();
+        if (!(await verifyTikTokBusinessWebhook(env, raw, request.headers.get('tiktok-signature')))) {
+          return fail(403, 'webhook_signature_failed', 'Tanda tangan webhook TikTok Business tidak valid');
+        }
+        let payload;
+        try { payload = JSON.parse(raw); } catch { return fail(400, 'invalid_json', 'Body webhook bukan JSON'); }
+        try { return json(await processTikTokBusinessWebhook(env, payload)); }
+        catch (err) { return fail(err.status || 502, err.code || 'webhook_failed', err.message); }
+      }
       if (path === '/webhooks/meta') {
         if (method === 'GET') {
           const mode = url.searchParams.get('hub.mode');
@@ -3668,6 +3783,43 @@ async function handleRequestInner(request, env) {
           destinationId: destination.id, contactPlatformId: decodeURIComponent(contactMatch[2]) });
         return contact ? json({ data: contact }) : fail(404, 'not_found', 'Kontak Instagram belum pernah tersinkronisasi dari percakapan DM akun ini');
       }
+      const tiktokBusinessMatch = path.match(/^\/v1\/accounts\/([^/]+)\/tiktok-business\/(status|comments|comments\/reply|comments\/like|comments\/hide|comments\/delete|insights\/account|insights\/videos|audience|webhook\/subscribe)$/);
+      if (tiktokBusinessMatch) {
+        const destination = await ownedDestination(env, apiUserId, decodeURIComponent(tiktokBusinessMatch[1]));
+        if (!destination || destination.platform !== 'tiktok') return fail(404, 'not_found', 'Akun TikTok tidak ditemukan');
+        const kind = tiktokBusinessMatch[2];
+        try {
+          if (kind === 'status' && method === 'GET') {
+            const row = await getTikTokBusinessConnection(env, destination.id).catch(() => null);
+            return json({ data: { account_id: destination.id, ...tiktokBusinessStatus(env, row),
+              connect_path: tiktokBusinessConfig(env).configured
+                ? `/auth/tiktok-business/start?destination_id=${encodeURIComponent(destination.id)}` : null } });
+          }
+          if (kind === 'status' && method === 'DELETE') return json({ data: await disconnectTikTokBusiness(env, destination) });
+          if (kind === 'comments' && method === 'GET') return json(await listTikTokBusinessComments(env, destination, {
+            video_id: url.searchParams.get('video_id'), include_replies: url.searchParams.get('include_replies') === 'true',
+            status: url.searchParams.get('status'), sort_field: url.searchParams.get('sort_field'),
+            sort_order: url.searchParams.get('sort_order'), cursor: url.searchParams.get('cursor'),
+            limit: url.searchParams.get('limit'),
+          }));
+          if (kind.startsWith('comments/') && (method === 'POST' || method === 'DELETE')) {
+            return json({ data: await mutateTikTokBusinessComment(env, destination,
+              kind.slice('comments/'.length), { ...body,
+                video_id: body.video_id || url.searchParams.get('video_id'),
+                comment_id: body.comment_id || url.searchParams.get('comment_id') }) });
+          }
+          if (kind === 'insights/account' && method === 'GET') return json({ data: await tiktokBusinessAccountInsights(env, destination, {
+            start_date: url.searchParams.get('start_date'), end_date: url.searchParams.get('end_date') }) });
+          if (kind === 'insights/videos' && method === 'GET') return json(await tiktokBusinessVideoInsights(env, destination, {
+            video_id: url.searchParams.get('video_id'), cursor: url.searchParams.get('cursor'),
+            limit: url.searchParams.get('limit') }));
+          if (kind === 'audience' && method === 'GET') return json({ data: await tiktokBusinessDemographics(env, destination, {
+            start_date: url.searchParams.get('start_date'), end_date: url.searchParams.get('end_date') }) });
+          if (kind === 'webhook/subscribe' && method === 'POST') return json({ data: await subscribeTikTokBusinessWebhook(
+            env, destination, `${trustedOrigin(request, url)}/webhooks/tiktok-business`) });
+          return fail(405, 'method_not_allowed', 'Method tidak didukung untuk TikTok Business');
+        } catch (err) { return fail(err.status || 502, err.code || 'tiktok_business_failed', err.message); }
+      }
       const tiktokMatch = path.match(/^\/v1\/accounts\/([^/]+)\/tiktok\/(creator-info|publishing-limit|music|videos|audience|comments)(?:\/([^/]+))?$/);
       const tiktokStatusMatch = path.match(/^\/v1\/accounts\/([^/]+)\/tiktok\/publish-status\/([^/]+)$/);
       if ((tiktokMatch || tiktokStatusMatch) && method === 'GET') {
@@ -3676,16 +3828,116 @@ async function handleRequestInner(request, env) {
         if (!destination || destination.platform !== 'tiktok') return fail(404, 'not_found', 'Akun TikTok tidak ditemukan');
         try {
           if (tiktokMatch?.[2] === 'music') return json({ data: tiktokMusicCapability() });
-          if (tiktokMatch?.[2] === 'comments') tiktokCommentsUnavailable();
+          if (tiktokMatch?.[2] === 'comments') {
+            if (!url.searchParams.get('video_id')) {
+              const row = await getTikTokBusinessConnection(env, destination.id).catch(() => null);
+              const status = tiktokBusinessStatus(env, row);
+              if (!status.configured || !row) throw Object.assign(new Error(status.note || 'Sambungkan TikTok Business untuk membaca komentar.'), { status: 503, code: status.configured ? 'tiktok_business_not_connected' : 'tiktok_business_not_configured' });
+              throw Object.assign(new Error('video_id wajib diisi untuk membaca komentar TikTok.'), { status: 400, code: 'video_id_required' });
+            }
+            return json(await listTikTokBusinessComments(env, destination, {
+              video_id: url.searchParams.get('video_id'), include_replies: url.searchParams.get('include_replies') === 'true',
+              cursor: url.searchParams.get('cursor'), limit: url.searchParams.get('limit') }));
+          }
           const token = await connectionToken(env, 'tiktok', { connectionId: destination.connection_id, ownerUserId: apiUserId, destination });
           if (!token) return fail(401, 'needs_reauth', 'TikTok belum terhubung atau token kedaluwarsa');
           if (tiktokStatusMatch) return json({ data: await tiktokPublishStatus(token, decodeURIComponent(tiktokStatusMatch[2])) });
           if (tiktokMatch[2] === 'creator-info') return json({ data: await tiktokCreatorInfo(token) });
           if (tiktokMatch[2] === 'publishing-limit') return json({ data: await tiktokPublishingLimit(token, env) });
-          if (tiktokMatch[2] === 'audience') return json({ data: await tiktokAudience(token, destination) });
+          if (tiktokMatch[2] === 'audience') {
+            const row = await getTikTokBusinessConnection(env, destination.id).catch(() => null);
+            if (row && tiktokBusinessConfig(env).configured) {
+              return json({ data: { ...(await tiktokAudience(token, destination)),
+                demographics_available: true,
+                demographics: await tiktokBusinessDemographics(env, destination, {
+                  start_date: url.searchParams.get('start_date'), end_date: url.searchParams.get('end_date') }) } });
+            }
+            return json({ data: await tiktokAudience(token, destination) });
+          }
           if (tiktokMatch[2] === 'videos' && tiktokMatch[3]) return json({ data: await tiktokVideo(token, decodeURIComponent(tiktokMatch[3])) });
           if (tiktokMatch[2] === 'videos') return json(await tiktokVideos(token, { cursor: url.searchParams.get('cursor'), limit: url.searchParams.get('limit') }));
         } catch (err) { return fail(err.status || 502, err.code || 'tiktok_failed', err.message); }
+      }
+      const tikTokExact = path.match(/^\/v1\/accounts\/([^/]+)\/(best-times|history|posts)(?:\/([^/]+)(\/media)?)?$/);
+      if (tikTokExact && method === 'GET') {
+        const destination = await ownedDestination(env, apiUserId, decodeURIComponent(tikTokExact[1]));
+        if (!destination || destination.platform !== 'tiktok') return fail(404, 'not_found', 'Akun TikTok tidak ditemukan');
+        try {
+          const token = await connectionToken(env, 'tiktok', {
+            connectionId: destination.connection_id, ownerUserId: apiUserId, destination,
+          });
+          if (!token) return fail(401, 'needs_reauth', 'TikTok belum terhubung atau token kedaluwarsa');
+          if (tikTokExact[2] === 'best-times') {
+            const videos = [];
+            let cursor;
+            for (let page = 0; page < 5; page++) {
+              const result = await tiktokVideos(token, { cursor, limit: 20 });
+              videos.push(...result.data);
+              if (!result.has_more || !result.cursor) break;
+              cursor = result.cursor;
+            }
+            return json({ data: { account_id: destination.id,
+              ...tikTokBestTimes(videos, { timezone: url.searchParams.get('timezone') || 'Asia/Jakarta',
+                days: url.searchParams.get('days') }) } });
+          }
+          if (tikTokExact[3]) {
+            const video = await tiktokVideo(token, decodeURIComponent(tikTokExact[3]));
+            const known = await knownTikTokDeliveries(env, destination.id);
+            const post = normalizeTikTokPlatformPost(video, destination, known);
+            return json({ data: tikTokExact[4] ? { account_id: destination.id,
+              platform_post_id: post.platform_post_id, ...post.media,
+              share_url: post.share_url, embed_link: post.embed_link } : post });
+          }
+          const page = await tikTokPlatformPage(env, apiUserId, destination, {
+            cursor: url.searchParams.get('cursor'), limit: url.searchParams.get('limit') || 20,
+          });
+          return json({ ...page, next_cursor: page.has_more ? page.cursor : null });
+        } catch (err) { return fail(err.status || 502, err.code || 'tiktok_failed', err.message); }
+      }
+      if (path === '/v1/platform-posts' && method === 'GET') {
+        try {
+          const requested = [url.searchParams.get('account_id'), url.searchParams.get('account_ids')]
+            .filter(Boolean).join(',').split(',').map((id) => id.trim()).filter(Boolean);
+          if (requested.length > 5) return fail(400, 'invalid_accounts', 'Pilih maksimal 5 akun');
+          let destinations;
+          if (requested.length) {
+            destinations = [];
+            for (const id of [...new Set(requested)]) {
+              const destination = await ownedDestination(env, apiUserId, id);
+              if (!destination || destination.platform !== 'tiktok') return fail(404, 'not_found', 'Akun TikTok tidak ditemukan');
+              destinations.push(destination);
+            }
+          } else {
+            const { results } = await env.DB.prepare(
+              "SELECT * FROM destinations WHERE platform='tiktok' ORDER BY created_at,id LIMIT 50").all();
+            const [wsIds, legacy] = await Promise.all([
+              accessibleWsIds(env, apiUserId), legacyOwnerId(env).catch(() => null)]);
+            destinations = (results || []).filter((row) => canAccessDestination(row, apiUserId, wsIds, legacy)).slice(0, 5);
+            const workspaceId = url.searchParams.get('workspace_id');
+            if (workspaceId) destinations = destinations.filter((row) => row.workspace_id === workspaceId);
+          }
+          const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 50, 1), 100);
+          const pages = [];
+          const errors = [];
+          for (const destination of destinations) {
+            try { pages.push(await tikTokPlatformPage(env, apiUserId, destination, { limit: 20 })); }
+            catch (err) { errors.push({ account_id: destination.id, code: err.code || 'tiktok_failed', message: err.message }); }
+          }
+          const from = url.searchParams.get('from');
+          const to = url.searchParams.get('to');
+          let data = mergeTikTokPlatformPosts(pages);
+          if (from) data = data.filter((post) => post.published_at && post.published_at >= new Date(from).toISOString());
+          if (to) data = data.filter((post) => post.published_at && post.published_at < new Date(to).toISOString());
+          if (url.searchParams.get('external_only') === 'true') data = data.filter((post) => post.external);
+          return json({ data: data.slice(0, limit), accounts: destinations.map((row) => row.id),
+            errors, source: 'tiktok_display_api',
+            note: 'Post eksternal ditandai external=true. Cover TikTok bersifat sementara; file media asli tidak dibuka Display API.' });
+        } catch (err) { return fail(err.status || 502, err.code || 'platform_posts_failed', err.message); }
+      }
+      if (path === '/v1/tiktok/creators/lookup' && method === 'GET') {
+        const lookup = tikTokCreatorLookupUnavailable(env);
+        return json({ data: { query: url.searchParams.get('handle') || url.searchParams.get('q') || null,
+          status: 'unavailable', reason_code: 'TTO_PARTNER_ACCESS_REQUIRED', ...lookup } }, 503);
       }
       if (path === '/v1/profiles' || path.startsWith('/v1/profiles/')) {
         try {

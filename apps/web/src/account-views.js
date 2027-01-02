@@ -141,6 +141,7 @@ export function accountsView(data = {}, notice = '', connect = {}) {
     <span class="social-avatar">${a.picture_url ? `<img src="${esc(a.picture_url)}" alt="" loading="lazy">` : `<span aria-hidden="true">${initial}</span>`}<span class="social-platform" title="${esc(platformName)}">${socialMark(a.platform)}</span></span>
     <span class="social-main"><strong>${esc(label)}</strong>${a.username && a.username !== label ? `<small>${esc(a.username)}</small>` : ''}
       </span><span class="social-network">${esc(platformName)}</span><span class="social-date"><span class="date-prefix">Tersambung </span>${dateLabel(a.connected_since)}</span>
+    ${a.platform === 'tiktok' && a.tiktok_business ? `<span class="social-date">${esc(a.tiktok_business.status_label)}${a.tiktok_business.connect_path && a.tiktok_business.status !== 'connected' ? ` · <a href="${esc(a.tiktok_business.connect_path)}">Sambungkan Business</a>` : ''}</span>` : ''}
     <span class="state">${reconnect.includes(a)?'Periksa izin':a.publishing_access==='manual'?'Manual':a.publishing_access==='unknown'?'Izin belum pasti':esc(a.status_label || 'Tersambung')}</span>
     <form class="disconnect" method="post" action="/dashboard/accounts/disconnect" data-confirm="Putuskan koneksi ${esc(label)} dari BeresKonten?">
       <input type="hidden" name="id" value="${esc(a.id)}">
