@@ -2,6 +2,8 @@ import { listAccounts } from './accounts.js';
 import { tokenEncryptionKeyValid } from '../../../packages/shared/src/security.js';
 import { linkedinConfigured } from './linkedin.js';
 import { pinterestConfigured } from './pinterest.js';
+import { xConfigured } from './x.js';
+import { discordConfigured } from './discord.js';
 import { callbackCleanup } from '../../../packages/ui/src/callback-cleanup.js';
 // Backend Connect with a link: pemilik workspace membuat tautan sambung,
 // klien menyambungkan akun platformnya tanpa login BeresKonten, dan akun itu
@@ -16,6 +18,9 @@ export const CONNECT_PLATFORMS = {
   youtube: { label: 'YouTube', start: '/auth/youtube/start' },
   linkedin: { label: 'LinkedIn', start: '/auth/linkedin/start' },
   pinterest: { label: 'Pinterest', start: '/auth/pinterest/start' },
+  x: { label: 'X', start: '/auth/x/start' },
+  telegram: { label: 'Telegram', start: '/auth/telegram/start' },
+  discord: { label: 'Discord', start: '/auth/discord/start' },
 };
 const ALIASES = { facebook: 'meta', instagram: 'meta', fb: 'meta', ig: 'meta' };
 
@@ -143,7 +148,7 @@ async function ownedWorkspace(env, ownerUserId, workspaceId) {
 export async function createConnectLink(env, ownerUserId, input = {}, origin = '') {
   if (input.headless) throw err('Gunakan connect-links pada profil Agency.', 'profile_required', 400);
   const platform = normalizeConnectPlatform(input.platform);
-  if (!platform) throw err('platform harus salah satu: meta (facebook/instagram), threads, tiktok, youtube, linkedin, pinterest', 'invalid_platform', 400);
+  if (!platform) throw err('platform harus salah satu: meta (facebook/instagram), threads, tiktok, youtube, linkedin, pinterest, x, telegram, discord', 'invalid_platform', 400);
   const ws = await ownedWorkspace(env, ownerUserId, input.workspace_id || input.workspaceId);
   await ensureConnectLinkSchema(env);
   const redirectUrl = input.redirect_url
@@ -400,7 +405,11 @@ export function connectPage({ link, token, error, done, destinations = [] } = {}
   } else {
     body = `<h1>Sambungkan ${escapeUI(platformLabel)}</h1>
       <p>Kamu diundang${link.brand_name ? ` oleh <strong>${escapeUI(link.brand_name)}</strong>` : ''} menyambungkan akun ${escapeUI(platformLabel)} ke workspace <strong>${escapeUI(link.workspace_name || 'pengelola')}</strong> di BeresKonten. Kamu tidak perlu membuat akun BeresKonten.</p>
-      <p>Setelah menekan tombol di bawah, kamu masuk lewat halaman resmi ${escapeUI(platformLabel)} dan memilih akun yang ingin disambungkan. BeresKonten tidak pernah meminta kata sandimu.</p>
+      ${link.platform === 'telegram'
+        ? '<p>Setelah menekan tombol di bawah, kamu mengisi token bot milikmu sendiri dari BotFather dan @username channel/group. Token disimpan terenkripsi dan bot harus admin channel dengan hak post messages atau anggota group yang boleh mengirim pesan.</p>'
+        : `<p>Setelah menekan tombol di bawah, kamu masuk lewat halaman resmi ${escapeUI(platformLabel)} dan memilih akun yang ingin disambungkan. BeresKonten tidak pernah meminta kata sandimu.</p>`}
+      ${link.platform === 'x' ? '<p>Posting X berbayar pay-per-use dari kredit app pemilik BeresKonten (estimasi USD 0,015/post tanpa URL, USD 0,20/post berisi URL).</p>' : ''}
+      ${link.platform === 'discord' ? '<p>Bot Discord akan diundang ke server yang kamu pilih; kamu butuh izin Manage Server di server itu.</p>' : ''}
       <p><a class="button" href="/connect/${encodeURIComponent(token)}/start">Sambungkan ${escapeUI(platformLabel)}</a></p>
       <p class="muted">Tautan ini ${link.single_use ? 'hanya bisa dipakai sekali dan ' : ''}berlaku sampai ${escapeUI(new Date(link.expires_at).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }))} WIB. Akses bisa dicabut kapan saja dari pengaturan ${escapeUI(platformLabel)}.</p>`;
   }
@@ -568,6 +577,11 @@ function configured(env,platform) {
       (env.TIKTOK_SANDBOX_CLIENT_SECRET || env.TIKTOK_CLIENT_SECRET));
     case 'linkedin': return linkedinConfigured(env);
     case 'pinterest': return pinterestConfigured(env);
+    case 'x': return xConfigured(env);
+    case 'discord': return discordConfigured(env);
+    // Telegram bukan OAuth: connect-link biasa membuka form bot token milik
+    // klien, jadi headless Agency tidak diklaim setara OAuth untuk Telegram.
+    case 'telegram': return false;
     default: return false;
   }
 }
@@ -602,16 +616,16 @@ export async function agencyLinks(env,owner,profile,input,origin) {
     throw err('Gunakan HTTPS tanpa fragmen atau parameter hasil sambungan.','invalid_redirect_url',400);
   }
   const requested = input.platforms === undefined ? Object.keys(CONNECT_PLATFORMS) : input.platforms;
-  if (!Array.isArray(requested) || !requested.length || requested.length>6 ||
+  if (!Array.isArray(requested) || !requested.length || requested.length>9 ||
       requested.some(p=>typeof p!=='string' || !/^[a-z_]{1,32}$/i.test(p))) {
-    throw err('Pilih 1–6 platform.','invalid_platforms',400);
+    throw err('Pilih 1–9 platform.','invalid_platforms',400);
   }
   const prepared = new Map(), start_urls = Object.create(null), errors = [];
   for (const raw of new Set(requested)) {
     const name = raw.toLowerCase();
     const platform = normalizeConnectPlatform(name==='linkedin_page'?'linkedin':name);
     if (!platform || !configured(env,platform)) {
-      errors.push({ platform:name,code:platform?'platform_not_configured':'platform_not_supported' });
+      errors.push({ platform:name,code:platform==='telegram'?'platform_requires_form':platform?'platform_not_configured':'platform_not_supported' });
       continue;
     }
     if (!prepared.has(platform)) {

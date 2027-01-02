@@ -60,9 +60,9 @@ README 2 Januari 2027 mencatat peninjauan publik Meta, TikTok dan Google belum s
 
 ## Jalur lain
 
-- [ ] **Telegram** — bot tim dan channel/grup yang mengizinkan pengiriman. Tunjukkan pemilihan tujuan, pesan teks atau foto dan hasil di channel. Rahasiakan token, chat ID dan data anggota. Jangan mempresentasikan login OAuth.
-- [ ] **X** — jika tersedia sebagai tujuan, tunjukkan keadaan perlu tindakan dan tindak lanjut manual. Belum ada dasar di dispatcher untuk demo penerbitan otomatis.
-- [ ] **Discord** — periksa ketersediaan tujuan. Seperti X, tidak termasuk daftar pengiriman otomatis. Jangan meminta URL webhook atau menjanjikan publikasi otomatis. Tandai tidak tersedia bila jalur UI tidak ada.
+- [ ] **Telegram** — bot milik pengguna dari BotFather, divalidasi getMe/getChat/getChatMember, token terenkripsi. Tunjukkan pemilihan channel/group, pesan teks/foto/video/dokumen/album dan hasil di tujuan. Rahasiakan token, chat ID dan data anggota. Jangan mempresentasikan login OAuth; Bot API tidak menyediakan history/view channel umum.
+- [ ] **X** — OAuth2 PKCE terpisah, token terenkripsi, dispatcher otomatis teks/media/reply/thread. Demo hanya dengan app dan kredit pay-per-use pemilik; tanpa X_CLIENT_ID statusnya belum dikonfigurasi. Tunjukkan estimasi biaya per post dan jangan klaim saldo kredit dari BeresKonten.
+- [ ] **Discord** — OAuth bot invite least-privilege, channel tersinkron hanya yang dapat diposting bot, dispatcher otomatis teks/media/embed/thread tanpa mention bawaan. Tanpa aplikasi/bot statusnya belum dikonfigurasi. Jangan meminta URL webhook; isi pesan orang lain dapat kosong tanpa Message Content intent.
 - [ ] **Shopee Affiliate** — hanya dengan akun mitra yang berizin. Pisahkan status kredensial, pembacaan penawaran, tautan dan draf konten. Jangan tampilkan secret, identitas pembeli, nominal atau klaim penghasilan. Bukti ini tidak membuktikan komisi referral BeresKonten.
 - [ ] **REST dan MCP** — jika diminta, gunakan akses baca terbatas pada akun demo. Tunjukkan satu operasi baca yang sah dan hasil setelah akses dicabut. Rahasiakan kunci, header dan isi percakapan. Pisahkan bukti dari otorisasi platform.
 
@@ -70,7 +70,7 @@ README 2 Januari 2027 mencatat peninjauan publik Meta, TikTok dan Google belum s
 
 - LinkedIn tidak lagi meminta email untuk mengisi username. Izin organisasi dibatasi pada alur organisasi yang diaktifkan operator atau scope organisasi yang disebut eksplisit di konfigurasi. Jangan janjikan akses baca post anggota berdasarkan izin tulis. Periksa persetujuan produk dan akses baca anggota secara terpisah.
 - Google tetap memakai email untuk akun BeresKonten. YouTube, Threads dan TikTok meminta rangkaian fitur yang dirinci di atas saat penyambungan. Rekam bukti tiap fitur. Jika tujuan review hanya penerbitan, tinjau pemisahan persetujuan statistik, komentar dan demo pada rilis berikutnya.
-- Facebook dan Instagram menggunakan konfigurasi Meta eksternal. Akses Halaman, akun profesional, penerbitan, insight dan pesan perlu bukti terpisah dari portal serta hasil API. Jangan menyimpulkan izin dari keberhasilan login. Untuk Telegram cek izin bot di tujuan. X dan Discord tetap manual. Shopee memerlukan akses mitra. REST dan MCP memakai hak kunci aplikasi.
+- Facebook dan Instagram menggunakan konfigurasi Meta eksternal. Akses Halaman, akun profesional, penerbitan, insight dan pesan perlu bukti terpisah dari portal serta hasil API. Jangan menyimpulkan izin dari keberhasilan login. Untuk Telegram cek izin bot di tujuan. X dan Discord otomatis hanya setelah app/kredit atau aplikasi/bot pemilik dipasang; belum ada bukti review/izin eksternal yang diajukan untuk keduanya. Shopee memerlukan akses mitra. REST dan MCP memakai hak kunci aplikasi.
 - Saat provider tidak mengirim grant, catatan baru tidak menyalin daftar permintaan ke kolom grant. Data historis bisa berisi daftar permintaan. Daftar itu tidak menjamin token masih sah. Refresh credential dan callback baru tidak mencabut izin lama secara otomatis.
 - Rekam penolakan, token kedaluwarsa dan penyambungan ulang akun yang sama. Jangan memperluas izin hanya agar demo berhasil. Periksa kembali setelah grant berkurang, pencabutan dan pergantian workspace. Pisahkan draf TikTok dari izin terbit.
 
@@ -94,8 +94,8 @@ Cocokkan kembali dengan `apps/api/src/index.js` (rute OAuth, `AUTOMATIC_PLATFORM
 | LinkedIn | Anggota dan organisasi opsional | Produk anggota, peran dan grant organisasi bila diaktifkan | Tunjukkan identitas tujuan lalu hasil publikasi | Bukti profil tidak mencakup Page atau akses baca |
 | Pinterest | Profil, board dan Pin | Produk, akun dan board yang tersedia | Pilih board, buat Pin, cocokkan hasil | Bukti izin efektif dan batas Trial, tanpa membuat board |
 | Telegram | Bot pengirim | Izin bot untuk tujuan terkontrol | Kirim pesan dan cocokkan di tujuan | Rekaman penerima tanpa token atau identitas anggota |
-| X | Tujuan manual bila tersedia | Akses akun tujuan dari pemilik | Lihat tindakan manual | Bukti keberadaan jalur UI, jangan klaim otomatis |
-| Discord | Tujuan manual bila tersedia | Akses tujuan dari pemilik | Tampilkan kebutuhan tindakan | Bukti UI atau catatan terblokir, tanpa URL webhook |
+| X | OAuth2 PKCE, post teks/media/reply/thread | App X, redirect terdaftar, kredit pay-per-use pemilik | Hubungkan akun demo, estimasi biaya, post terkontrol | Bukti kredit/app dari console pemilik; jangan klaim saldo |
+| Discord | OAuth bot invite, post channel/embed/thread | Aplikasi/bot Discord, Manage Server, izin channel | Undang bot ke guild demo, sinkron channel, post terkontrol | Bukti izin guild/channel, tanpa URL webhook |
 | Shopee | Penawaran, tautan, draf | Akses mitra pemilik | Baca penawaran, susun tautan dan draf | Bukti akses mitra dan hasil aktual, tanpa klaim komisi |
 | REST dan MCP | Operasi terotorisasi | Kunci demo dengan izin minimum | Baca data uji, cabut, ulangi permintaan baca | Bukti penolakan tanpa header atau data pelanggan |
 
@@ -122,8 +122,8 @@ Semua baris **belum dibuktikan**. Kode skenario berikut adalah label pengumpulan
 | LI-2 | Organisasi opsional | Bila diaktifkan, cek `r_organization_admin`, `r_organization_social`, `w_organization_social` dan peran | Pemilihan organisasi, baca dan publikasi masing-masing | Gunakan pembanding tanpa peran. Blokir bila produk atau override belum dikonfirmasi |
 | PI-1 | Profil, board, Pin | `user_accounts:read`, `boards:read`, `pins:write`, serta `pins:read` bila diminta | Pilih board, buat Pin, buktikan pembacaan terpisah | Cek pembatasan Trial dan override. Jangan membuat board |
 | TG-1 | Pengiriman bot ke tujuan | Operator bot dan izin channel/grup | Rekam pemilihan tujuan, teks atau foto dan bukti penerima | Perlihatkan izin dicabut. Pengelolaan izin manual, pengiriman lewat bot tanpa consent OAuth |
-| X-1 | Tindakan manual bila tujuan tersedia | Akses pemilik pada platform, tanpa grant OAuth otomatis di dispatcher | Perlihatkan status perlu tindakan, hasil pemilik bila ada | Bila tidak muncul, tandai terblokir. Jangan demonstrasikan autopost |
-| DC-1 | Tindakan manual Discord bila tersedia | Peran pemilik pada tujuan, tanpa grant otomatis di dispatcher | Rekam jalur yang terlihat tanpa URL privat | Bila tujuan tidak tersedia, dokumentasikan batas. Jangan gunakan webhook pelanggan |
+| X-1 | OAuth2 PKCE dan posting pay-per-use | X_CLIENT_ID, scope tweet.write, kredit app | Status belum dikonfigurasi tanpa key; estimasi biaya; post demo terkontrol bila kredit ada | Tanpa kredit, catat penolakan X apa adanya; jangan top-up dari BeresKonten |
+| DC-1 | OAuth bot invite least-privilege | Aplikasi/bot Discord, Manage Server | Status belum dikonfigurasi tanpa app; undang bot, sinkron channel yang dapat diposting | Dokumentasikan izin channel dan batas Message Content intent; jangan gunakan webhook pelanggan |
 | SH-1 | Penawaran, tautan dan draf afiliasi | Akses mitra Shopee dan hak per operasi | Perlihatkan satu alur baca hingga draf dengan data berizin | Akses belum diberikan memblokir demo. Jangan menyimpulkan komisi |
 | API-1 | REST dan MCP | Kunci uji terbatas per operasi dan pemilik | Rekam baca sah di masing-masing antarmuka | Cabut akses dan cek penolakan lintas workspace. Bukti internal terpisah |
 | WH-1 | Webhook keluar | Sesi pemilik, endpoint resmi terkontrol, origin yang diizinkan | Pilih event, bukti verifikasi tanda tangan dan satu penerimaan | Tujuan ditolak, upaya terputus, deduplikasi dan rekonsiliasi. Jangan rekam rahasia atau panel admin |

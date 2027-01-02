@@ -51,9 +51,13 @@ import { withObservability, observabilityReadiness, errorSummary, pruneErrorLogs
 import { handleBillingVoucherRequest, isBillingVoucherPath, createVoucher, listVouchers, deactivateVoucher, expireBillingInvoices } from './billing-vouchers.js';
 import { handleAdmin, handleAdminRequest, requireSuperAdmin, ensureAdminSchema, isUserDisabled, postOwnerDisabled, isSuperAdmin } from './admin.js';
 import { getProfile, updateProfile, listPostingTimes, replacePostingTimes, addPostingTime, deletePostingTime, updateWorkspaceTimezone, nextQueueSlot, changePassword } from './profile-prefs.js';
-import { linkedinConfigured, linkedinScopes, linkedinAuthUrl, linkedinExchangeCode, linkedinProfile, linkedinToken, syncLinkedinDestinations, linkedinPost, linkedinPosts, linkedinInsights } from './linkedin.js';
+import { linkedinConfigured, linkedinScopes, linkedinAuthUrl, linkedinExchangeCode, linkedinProfile, linkedinToken, syncLinkedinDestinations, linkedinPost, linkedinPosts, linkedinPostById, linkedinInsights, linkedinPublishingLimit, linkedinAudience, linkedinOrganizationComments, linkedinOrganizationComment, LINKEDIN_TEXT_LIMIT } from './linkedin.js';
 import { buildPinterestAffiliatePin, ensurePinterestPostColumns, validateHttpsUrl, validateShopeeAffiliateUrl, addAffiliateDisclosure, assertNoFalseClaims } from './pinterest-affiliate.js';
-import { pinterestConfigured, pinterestScopes, pinterestAuthUrl, pinterestExchangeCode, pinterestProfile, pinterestBoards, pinterestToken, syncPinterestDestinations, pinterestPost, pinterestPins, pinterestInsights } from './pinterest.js';
+import { pinterestConfigured, pinterestScopes, pinterestAuthUrl, pinterestExchangeCode, pinterestProfile, pinterestBoards, pinterestCreateBoard, normalizePinterestBoard, pinterestToken, syncPinterestDestinations, pinterestPost, pinterestPins, pinterestPinById, pinterestInsights, pinterestPublishingLimit, pinterestAudience, isShopeeLink } from './pinterest.js';
+import { normalizePlatformPost, mergePlatformPosts, platformBestTimes } from './platform-history.js';
+import { xConfigured, xPkcePair, xAuthUrl, xExchangeCode, xProfile, xToken, syncXDestination, xPost, xReply, xPosts, xMentions, xInsights, xQuota, xCostEstimate } from './x.js';
+import { telegramStatus, connectTelegramBot, telegramPost, telegramReply, telegramChatStatus, telegramHistory, telegramInsights } from './telegram.js';
+import { discordConfigured, discordAuthUrl, discordExchangeCode, discordUserProfile, discordUserGuilds, discordBotGuilds, syncDiscordDestinations, discordPost, discordReply, discordMessages, discordInsights, discordUserToken } from './discord.js';
 import {
   listAffiliateProducts, createAffiliateProduct, getAffiliateProduct,
   updateAffiliateProduct, deleteAffiliateProduct, affiliateProductStats,
@@ -67,18 +71,19 @@ import { canWorkspaceRole } from '../../../packages/shared/src/backend-hardening
 import { agencyLinks, failedAgencyRedirect, CONNECT_PLATFORMS, createConnectLink, listConnectLinks, revokeConnectLink, resolveConnectToken, startConnectAttempt, connectContext, claimConnectAttempt, completeConnectAttempt, failConnectAttempt, connectPage, CONNECT_COOKIE_CLEAR, ensureConnectLinkSchema, listRedirectOrigins, createRedirectOrigin, deleteRedirectOrigin, getConnectSettings, updateConnectSettings, connectRedirectUrl, normalizeConnectPlatform } from './connect-links.js';
 import { buildOpenApi } from './openapi.js';
 import { tiktokCreatorInfo, tiktokPublishingLimit, tiktokMusicCapability, tiktokVideos, tiktokVideo, tiktokPublishStatus, tiktokAudience, tiktokCommentsUnavailable, uploadTikTokVideoFile } from './tiktok.js';
-import { normalizeTikTokPlatformPost, mergeTikTokPlatformPosts, tikTokBestTimes, tikTokCreatorLookupUnavailable, ensureTikTokInsightSchema, saveTikTokInsightSnapshot, tikTokInsightHistory, rotateTikTokInsightSnapshots } from './tiktok-superior.js';
+import { normalizeTikTokPlatformPost, tikTokBestTimes, tikTokCreatorLookupUnavailable, ensureTikTokInsightSchema, saveTikTokInsightSnapshot, tikTokInsightHistory, rotateTikTokInsightSnapshots } from './tiktok-superior.js';
 import { TIKTOK_BUSINESS_SCOPES, tiktokBusinessConfig, tiktokBusinessStatus, getTikTokBusinessConnection, exchangeTikTokBusinessCode, saveTikTokBusinessConnection, listTikTokBusinessComments, mutateTikTokBusinessComment, tiktokBusinessAccountInsights, tiktokBusinessVideoInsights, tiktokBusinessDemographics, subscribeTikTokBusinessWebhook, verifyTikTokBusinessWebhook, processTikTokBusinessWebhook, disconnectTikTokBusiness, normalizeTikTokBusinessComments } from './tiktok-business.js';
 import { normalizeMediaItems, normalizeTargetMedia, normalizeThreadParts, normalizeTargetOptions, validatePostContentForDestinations, storedPostContent, effectivePostContent } from './post-content.js';
 import { normalizePostInput, mapPostStatusFilter, scheduledPostCounts, cancelScheduledForAccount, REMOVABLE_POST_STATUSES } from './posts-api.js';
+import { WAVE_PLATFORMS, instagramPlan, facebookPlan, threadsPlan, normalizeWavePost, mergeWavePosts, bestTimesFromPosts, youtubeQuotaInfo, publishingLimitShape, dmMessagePayload, dmReactionPayload } from './meta-youtube-wave.js';
 import { parseLimit, decodeCursor, encodeCursor } from './api-contract.js';
 import {
   ensureEngagementSchema, upsertComments, upsertConversations, listComments,
   commentCounts, getComment, updateComment, resolveComments, resolveAllComments,
   replyToComment, moderateComment, syncEngagement, lastEngagementSync,
   listConversations, getConversation, updateConversation, resolveConversations,
-  listMessages, sendDm, retryDm, getDmAttachment, listSavedReplies,
-  createSavedReply, updateSavedReply, deleteSavedReply, getQueuedReply, getInstagramContact,
+  listMessages, sendDm, retryDm, getDmAttachment, getDmMessage, setDmReaction, listSavedReplies,
+  createSavedReply, updateSavedReply, deleteSavedReply, getQueuedReply, getInstagramContact, getDmContact,
 } from './engagement.js';
 const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'facebook', 'x', 'pinterest', 'linkedin', 'discord'];
 const MAX_RETRIES = deliveryLimit;
@@ -136,11 +141,11 @@ const DOC_PAGES = {
   'threads': ['Threads','Tulis utas teks, foto, atau video sekali, lalu jadwalkan dalam WIB seperti platform lain. Balasan dan percakapan publik nantinya bisa dipantau dari feed dan inbox. **Status: adapter backend siap, koneksi akun Threads belum live; menunggu aplikasi Meta.**'],
   'facebook': ['Fanspage','Terbitkan teks, link, foto, dan video ke Halaman Facebook yang kamu kelola, terjadwal atau sekarang. Pesan Messenger dan komentar Halaman nantinya masuk ke inbox yang sama. **Status: adapter backend siap, koneksi Fanspage belum live; menunggu aplikasi Meta dan izin halaman.**'],
   'youtube': ['YouTube','Upload video dan Shorts terjadwal dengan judul, deskripsi, dan pengaturan privasi dari dashboard. Komentar dan statistik channel akan tampil di BeresKonten. **Status: backend siap (OAuth, upload terjadwal, komentar, statistik); koneksi dibuka setelah konfigurasi Google selesai.**'],
-  'linkedin': ['LinkedIn','Posting teks, foto, video, dan link ke profil pribadi atau halaman perusahaan. Cocok untuk mode Bisnis yang mengelola brand dan tim. **Status: backend siap (OAuth, posting teks/gambar profil, Page bila Community Management API disetujui); menunggu app LinkedIn Developer terkonfigurasi.**'],
-  'x': ['X','Posting teks, foto, dan video terjadwal ke akun X. Biaya per post mengikuti ketentuan platform X bila berlaku. **Status: sedang dibangun, belum ada koneksi X.**'],
-  'telegram': ['Telegram','Kirim teks, foto, dan video terjadwal ke channel atau grup Telegram lewat bot. Cocok untuk promo affiliate dengan tanggal kedaluwarsa supaya promo basi tidak terkirim. **Status: adapter bot ada di backend, belum jadi fitur dashboard utama.**'],
-  'discord': ['Discord','Posting teks, foto, dan video terjadwal ke channel server Discord lewat webhook. Berguna untuk komunitas yang butuh pengumuman rutin. **Status: sedang dibangun.**'],
-  'pinterest': ['Pinterest','Posting Pin gambar ke board Pinterest dari kalender yang sama. **Status: backend siap (OAuth, sync board, posting Pin terjadwal, analytics, helper Pin affiliate Shopee dengan disclosure otomatis); app Pinterest Trial masih pending, jadi connect/posting live belum terverifikasi dan Pin Trial hanya sandbox/terlihat pemilik setelah disetujui. Standard diperlukan untuk publik/pengguna umum.**'],
+  'linkedin': ['LinkedIn','Posting teks, foto, video, dan link ke profil pribadi atau halaman perusahaan. Cocok untuk mode Bisnis yang mengelola brand dan tim. **Status: backend siap (OAuth, teks maks 3.000 ditolak bila lebih, gambar/multi-gambar/video/article/link, visibility, riwayat/best-times/audience Page, komentar organisasi; Page/komentar/audience butuh Community Management API disetujui); menunggu app LinkedIn Developer terkonfigurasi.**'],
+  'x': ['X','Hubungkan akun X lewat OAuth2 PKCE resmi, posting teks/media/reply/thread terjadwal, history dan metrik publik. Posting X berbayar pay-per-use dari kredit app pemilik (estimasi USD 0,015/post tanpa URL, USD 0,20/post berisi URL; tarif dapat berubah). **Status: backend siap; belum dikonfigurasi sampai X_CLIENT_ID dan kredit app dipasang pemilik.**'],
+  'telegram': ['Telegram','Hubungkan bot milikmu sendiri dari BotFather ke channel/group, kirim teks/foto/video/dokumen/album terjadwal. Bot harus admin channel dengan hak post messages atau anggota group yang boleh mengirim pesan. Bot API tidak menyediakan history/view channel umum. **Status: backend siap dengan bot token pengguna terenkripsi.**'],
+  'discord': ['Discord','Undang bot BeresKonten ke server Discord lewat OAuth resmi (perlu Manage Server), posting teks/media/embed/thread ke channel yang dapat diposting bot. Discord tidak menyediakan analytics view guild umum; isi pesan orang lain dapat kosong tanpa Message Content intent. **Status: backend siap; belum dikonfigurasi sampai aplikasi Discord dan bot token dipasang pemilik.**'],
+  'pinterest': ['Pinterest','Posting Pin gambar/video ke board Pinterest dari kalender yang sama, link boleh non-Shopee. **Status: backend siap (OAuth, sync board, buat board hanya bila boards:write diaktifkan konfigurasi dan diberikan koneksi, posting Pin terjadwal, riwayat/best-times/audience, analytics, helper Pin affiliate Shopee dengan disclosure otomatis); app Pinterest Trial masih pending, jadi connect/posting live belum terverifikasi dan Pin Trial hanya sandbox/terlihat pemilik setelah disetujui. Standard diperlukan untuk publik/pengguna umum.**'],
   'api': ['Pengenalan API','REST API BeresKonten memakai JSON dan autentikasi `Authorization: Bearer <api_key>`. API yang sama dipakai dashboard, jadi yang bisa dilakukan di dashboard bisa diotomatiskan. Waktu dikirim dengan zona waktu, misalnya `2026-12-30T09:00:00+07:00`. **Status: API dasar live di Cloudflare Worker; API key per akun sedang dibangun.**'],
   'api/posts': ['API Post','Buat post, jadwalkan, terbitkan sekarang, ubah, batalkan, dan coba ulang yang gagal lewat endpoint posts dan deliveries. Setiap tujuan platform punya status sendiri supaya kegagalan satu platform tidak mengulang yang sudah terbit. Kirim `Idempotency-Key` saat membuat post supaya request dobel tidak jadi post dobel. **Status: endpoint dasar sudah ada dan terdokumentasi di API reference.**'],
   'api/media': ['API Media','Upload foto dan video sekali, lalu pakai ulang di banyak post dari pustaka media. Media juga bisa diambil dari URL publik. **Status: sedang dibangun; saat ini post memakai URL foto publik (JPEG).**'],
@@ -210,7 +215,7 @@ async function ownedPost(env, userId, id) {
   const [wsIds, legacy] = await Promise.all([accessibleWsIds(env, userId), legacyOwnerId(env).catch(() => null)]);
   return canAccessDestination(row, userId, wsIds, legacy) ? row : null;
 }
-async function knownTikTokDeliveries(env, destinationId) {
+async function knownDeliveries(env, destinationId) {
   const { results } = await env.DB.prepare(`SELECT id AS delivery_id,post_id,provider_message_id,provider_post_id
     FROM deliveries WHERE destination_id=? AND status='published'`).bind(destinationId).all().catch(() => ({ results: [] }));
   const known = new Map();
@@ -221,19 +226,179 @@ async function knownTikTokDeliveries(env, destinationId) {
   }
   return known;
 }
+
+async function knownPlatformDeliveries(env, destinationId) {
+  return knownDeliveries(env, destinationId);
+}
+const knownTikTokDeliveries = knownDeliveries;
+// Halaman riwayat resmi LinkedIn/Pinterest dalam bentuk platform-post
+// yang sama dengan TikTok. Cursor tidak dibuka kedua API pada bacaan
+// ini, jadi has_more jujur false pada batas limit yang diminta.
+async function linkedinPlatformPage(env, apiUserId, destination, { limit = 25 } = {}) {
+  const [posts, known] = await Promise.all([
+    linkedinPosts(env, destination, limit, apiUserId),
+    knownPlatformDeliveries(env, destination.id),
+  ]);
+  return { data: posts.map((post) => normalizePlatformPost('linkedin', post, destination, known)),
+    cursor: null, has_more: false, source: 'linkedin_posts_api' };
+}
+async function pinterestPlatformPage(env, apiUserId, destination, { limit = 25 } = {}) {
+  const [pins, known] = await Promise.all([
+    pinterestPins(env, destination, limit, apiUserId),
+    knownPlatformDeliveries(env, destination.id),
+  ]);
+  return { data: pins.map((pin) => normalizePlatformPost('pinterest',
+      { ...pin, text: pin.description }, destination, known)),
+    cursor: null, has_more: false, source: 'pinterest_api_v5' };
+}
+async function platformHistoryPage(env, apiUserId, destination, opts = {}) {
+  if (destination.platform === 'tiktok') return tikTokPlatformPage(env, apiUserId, destination, opts);
+  if (destination.platform === 'linkedin') return linkedinPlatformPage(env, apiUserId, destination, opts);
+  if (destination.platform === 'pinterest') return pinterestPlatformPage(env, apiUserId, destination, opts);
+  throw Object.assign(new Error('Riwayat platform ini belum didukung'), { status: 404, code: 'not_found' });
+}
 async function tikTokPlatformPage(env, apiUserId, destination, { cursor, limit = 20 } = {}) {
   const token = await connectionToken(env, 'tiktok', {
     connectionId: destination.connection_id, ownerUserId: apiUserId, destination,
   });
   if (!token) throw Object.assign(new Error('TikTok belum terhubung atau token kedaluwarsa'), { status: 401, code: 'needs_reauth' });
   const [page, known] = await Promise.all([
-    tiktokVideos(token, { cursor, limit }), knownTikTokDeliveries(env, destination.id),
+    tiktokVideos(token, { cursor, limit }), knownDeliveries(env, destination.id),
   ]);
   return {
     data: page.data.map((video) => normalizeTikTokPlatformPost(video, destination, known)),
     cursor: page.cursor, has_more: page.has_more, source: 'tiktok_display_api',
   };
 }
+
+const WAVE_FIELDS = {
+  instagram: 'id,caption,media_type,media_product_type,media_url,permalink,thumbnail_url,timestamp,username,like_count,comments_count,children{id,media_type,media_url,thumbnail_url}',
+  facebook: 'id,message,created_time,permalink_url,full_picture,shares,likes.limit(0).summary(true),comments.limit(0).summary(true),attachments{media_type,media{image{src},source},subattachments{data{media_type,media{image{src},source},target{id}}}}',
+  threads: 'id,username,text,permalink,timestamp,media_type,media_url,thumbnail_url,shortcode,is_quote_post,topic_tag,link_attachment_url,has_replies,hide_status,reply_audience,poll_attachment,alt_text,is_reply,root_post,replied_to,quoted_post,reposted_post,children{id,media_type,media_url,thumbnail_url}',
+};
+async function localTodayUtc(env, destinationId) {
+  const start = new Date(); start.setUTCHours(0, 0, 0, 0);
+  const { results } = await env.DB.prepare(`SELECT status, COUNT(*) AS n FROM deliveries
+    WHERE destination_id=? AND created_at>=? GROUP BY status`)
+    .bind(destinationId, start.toISOString()).all().catch(() => ({ results: [] }));
+  return Object.fromEntries((results || []).map((r) => [r.status, Number(r.n)]));
+}
+async function wavePlatformPage(env, apiUserId, destination, { cursor, limit = 25 } = {}) {
+  const lim = Math.min(Math.max(Number(limit) || 25, 1), destination.platform === 'youtube' ? 50 : 100);
+  const known = await knownDeliveries(env, destination.id);
+  const after = cursor ? `&after=${encodeURIComponent(cursor)}` : '';
+  if (destination.platform === 'instagram') {
+    const { igId, token } = await instagramContext(env, destination.id, apiUserId);
+    const raw = await igGet(`${graphId(igId)}/media?fields=${WAVE_FIELDS.instagram}&limit=${lim}${after}`, token);
+    return { data: (raw.data || []).map((r) => normalizeWavePost('instagram', r, destination, known)),
+      cursor: raw.paging?.cursors?.after || null, has_more: Boolean(raw.paging?.next),
+      source: 'instagram_graph_api' };
+  }
+  if (destination.platform === 'facebook') {
+    const { pageId, token, metaToken } = await facebookContext(env, destination.id, apiUserId);
+    const raw = await graphGetFallback(
+      `https://graph.facebook.com/v21.0/${graphId(pageId)}/published_posts?fields=${encodeURIComponent(WAVE_FIELDS.facebook)}&limit=${lim}${after}`,
+      token, metaToken);
+    return { data: (raw.data || []).map((r) => normalizeWavePost('facebook', r, destination, known)),
+      cursor: raw.paging?.cursors?.after || null, has_more: Boolean(raw.paging?.next),
+      source: 'facebook_graph_api' };
+  }
+  if (destination.platform === 'threads') {
+    const { userId, token } = await threadsContext(env, destination.id, apiUserId);
+    const raw = await thGet(`${graphId(userId)}/threads?fields=${WAVE_FIELDS.threads}&limit=${lim}${after}`, token);
+    return { data: (raw.data || []).map((r) => normalizeWavePost('threads', r, destination, known)),
+      cursor: raw.paging?.cursors?.after || null, has_more: Boolean(raw.paging?.next),
+      source: 'threads_api' };
+  }
+  if (destination.platform === 'youtube') {
+    const { token } = await youtubeContext(env, destination.id, apiUserId);
+    const ch = (await ytGet('channels?part=contentDetails&mine=true', token)).items?.[0];
+    const uploads = ch?.contentDetails?.relatedPlaylists?.uploads;
+    if (!uploads) return { data: [], cursor: null, has_more: false, source: 'youtube_data_api' };
+    const pl = await ytGet(`playlistItems?part=snippet,contentDetails&playlistId=${encodeURIComponent(uploads)}&maxResults=${lim}${cursor ? '&pageToken=' + encodeURIComponent(cursor) : ''}`, token);
+    const ids = (pl.items || []).map((i) => i.contentDetails?.videoId).filter(Boolean);
+    let videos = [];
+    if (ids.length) {
+      videos = (await ytGet(`videos?part=snippet,statistics,contentDetails,status&id=${ids.map(encodeURIComponent).join(',')}`, token)).items || [];
+    }
+    const byId = new Map(videos.map((v) => [v.id, v]));
+    return { data: ids.map((id) => normalizeWavePost('youtube', byId.get(id) || { id }, destination, known)),
+      cursor: pl.nextPageToken || null, has_more: Boolean(pl.nextPageToken),
+      source: 'youtube_data_api' };
+  }
+  throw Object.assign(new Error(`Platform ${destination.platform} tidak didukung di sini`),
+    { status: 422, code: 'platform_not_supported' });
+}
+async function waveSinglePost(env, apiUserId, destination, postId) {
+  const known = await knownDeliveries(env, destination.id);
+  const notFound = () => Object.assign(new Error('Post platform tidak ditemukan untuk akun ini'),
+    { status: 404, code: 'not_found' });
+  if (destination.platform === 'instagram') {
+    const { token } = await instagramContext(env, destination.id, apiUserId);
+    const row = await igGet(`${graphId(postId)}?fields=${WAVE_FIELDS.instagram}`, token);
+    if (destination.username && row.username && row.username !== destination.username) throw notFound();
+    return normalizeWavePost('instagram', row, destination, known);
+  }
+  if (destination.platform === 'facebook') {
+    const { pageId, token, metaToken } = await facebookContext(env, destination.id, apiUserId);
+    if (String(postId).includes('_') && !String(postId).startsWith(String(pageId) + '_')) throw notFound();
+    const row = await graphGetFallback(
+      `https://graph.facebook.com/v21.0/${graphId(postId)}?fields=${encodeURIComponent(WAVE_FIELDS.facebook + ',insights.metric(post_media_view)')}`,
+      token, metaToken).catch(async (err) => {
+        if (err.status && err.status < 500) throw err;
+        return graphGetFallback(`https://graph.facebook.com/v21.0/${graphId(postId)}?fields=${encodeURIComponent(WAVE_FIELDS.facebook)}`, token, metaToken);
+      });
+    return normalizeWavePost('facebook', row, destination, known);
+  }
+  if (destination.platform === 'threads') {
+    const { token } = await threadsContext(env, destination.id, apiUserId);
+    const row = await thGet(`${graphId(postId)}?fields=${WAVE_FIELDS.threads}`, token);
+    if (destination.username && row.username && row.username !== destination.username) throw notFound();
+    return normalizeWavePost('threads', row, destination, known);
+  }
+  if (destination.platform === 'youtube') {
+    const { token } = await youtubeContext(env, destination.id, apiUserId);
+    const row = (await ytGet(`videos?part=snippet,statistics,contentDetails,status&id=${encodeURIComponent(postId)}`, token)).items?.[0];
+    if (!row || (destination.chat_id && row.snippet?.channelId !== destination.chat_id)) throw notFound();
+    return normalizeWavePost('youtube', row, destination, known);
+  }
+  throw notFound();
+}
+async function wavePublishingLimit(env, apiUserId, destination) {
+  const local = await localTodayUtc(env, destination.id);
+  if (destination.platform === 'instagram') {
+    const { igId, token } = await instagramContext(env, destination.id, apiUserId);
+    const raw = await igGet(`${graphId(igId)}/content_publishing_limit?fields=config,quota_usage`, token);
+    return { account_id: destination.id, ...publishingLimitShape('instagram', raw.data, local),
+      source: 'instagram_graph_api' };
+  }
+  if (destination.platform === 'threads') {
+    const { userId, token } = await threadsContext(env, destination.id, apiUserId);
+    const raw = await thGet(`${graphId(userId)}/threads_publishing_limit?fields=quota_usage,config`, token);
+    return { account_id: destination.id, ...publishingLimitShape('threads', raw.data, local),
+      source: 'threads_api' };
+  }
+  if (destination.platform === 'youtube') {
+    await youtubeContext(env, destination.id, apiUserId);
+    return { account_id: destination.id, ...youtubeQuotaInfo(local), source: 'google_quota_documentation' };
+  }
+  if (destination.platform === 'facebook') {
+    const { pageId, token } = await facebookContext(env, destination.id, apiUserId);
+    const res = await fetch(`https://graph.facebook.com/v21.0/${graphId(pageId)}?fields=id,name`,
+      { headers: { authorization: `Bearer ${token}` } });
+    const parse = (h) => { try { return h ? JSON.parse(h) : null; } catch { return h; } };
+    return { account_id: destination.id, platform: 'facebook', page_id: pageId,
+      quota_usage: null, config: null,
+      app_usage: parse(res.headers.get('x-app-usage')),
+      business_use_case_usage: parse(res.headers.get('x-business-use-case-usage')),
+      local_today_utc: local,
+      note: 'Meta tidak membuka sisa kuota terbit per Fanspage; persen pemakaian aplikasi/use-case dari header resmi dan hitungan lokal berlabel.',
+      source: 'facebook_graph_api_headers' };
+  }
+  throw Object.assign(new Error(`publishing-limit ${destination.platform} tidak disediakan API resmi yang terhubung`),
+    { status: 422, code: 'platform_not_supported' });
+}
+
 // CSRF: form dashboard wajib same-origin (Origin/Referer cocok) atau token
 // _csrf/x-csrf-token valid. Tanpa ubah UI: browser selalu kirim Origin di POST.
 async function csrfGuard(env, request, url) {
@@ -246,7 +411,7 @@ async function csrfGuard(env, request, url) {
   return false;
 }
 
-const AUTOMATIC_PLATFORMS = ['tiktok', 'instagram', 'threads', 'facebook', 'telegram', 'youtube', 'linkedin', 'pinterest'];
+const AUTOMATIC_PLATFORMS = ['tiktok', 'instagram', 'threads', 'facebook', 'telegram', 'youtube', 'linkedin', 'pinterest', 'x', 'discord'];
 function publicDestination(d) {
   let metadata = null; try { metadata = d.metadata ? JSON.parse(d.metadata) : null; } catch (e) {}
   return {
@@ -291,32 +456,6 @@ async function sha256(text) {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-async function telegramCall(env, method, payload) {
-  if (!env.TELEGRAM_BOT_TOKEN) {
-    const err = new Error('TELEGRAM_BOT_TOKEN belum diset');
-    err.code = 'needs_reauth';
-    throw err;
-  }
-  let res;
-  try {
-    res = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
-    });
-  } catch (e) {
-    const err = new Error('Telegram tidak terjangkau');
-    err.code = 'unknown';
-    throw err;
-  }
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok || body.ok === false) {
-    const err = new Error('Telegram menolak pengiriman. Periksa akses bot.');
-    err.code = res.status === 401 || res.status === 403 ? 'needs_reauth' : 'failed';
-    err.status=res.status;
-    err.retryAfter = body.parameters?.retry_after || null;
-    throw err;
-  }
-  return body.result;
-}
 
 function platformError(message, status, headers, errorCode) {
   const err = new Error(message);
@@ -608,7 +747,7 @@ async function youtubeUpload(env, post, text, destination) {
   if (post.scheduled_at && Date.parse(post.scheduled_at) > Date.now() + 60000) { status.privacyStatus = 'private'; status.publishAt = new Date(post.scheduled_at).toISOString(); }
   const tags = Array.isArray(post.tags) ? post.tags.map((t) => String(t).slice(0, 100)).filter(Boolean).slice(0, 30) : undefined;
   const notify = post.notify_subscribers === false ? '&notifySubscribers=false' : '';
-  const init = await fetch('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status' + notify, { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json', 'x-upload-content-length': String(uploadLen), 'x-upload-content-type': media.headers.get('content-type') || 'video/*' }, body: JSON.stringify({ snippet: { title, description: String(text || '').replace(/[<>]/g, '').slice(0, 5000), categoryId: String(post.category_id || '22'), tags }, status }) });
+  const init = await fetch('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status' + notify, { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json', 'x-upload-content-length': String(uploadLen), 'x-upload-content-type': media.headers.get('content-type') || 'video/*' }, body: JSON.stringify({ snippet: { title, description: String(post.options?.description || text || '').replace(/[<>]/g, '').slice(0, 5000), categoryId: String(post.category_id || '22'), tags }, status }) });
   const session = init.headers.get('location');
   if (!init.ok || !session) { const d = await init.json().catch(() => ({})); throw platformError(d.error?.message || ('Upload YouTube ditolak HTTP ' + init.status), init.status); }
   const put = await fetch(session, { method: 'PUT', headers: { 'content-type': media.headers.get('content-type') || 'video/*', 'content-length': String(uploadLen) }, body: bytes || media.body });
@@ -779,24 +918,31 @@ function commentSyncSources(env, userId, destinations) {
         });
       }
       if (destination.platform === 'threads') {
-        const { token } = await threadsContext(env, destination.id, userId);
+        const { userId: threadsUserId, token } = await threadsContext(env, destination.id, userId);
         const { results: delivered } = await env.DB.prepare(
           `SELECT provider_message_id, post_id FROM deliveries
            WHERE destination_id = ? AND status = 'published'
              AND provider_message_id IS NOT NULL
            ORDER BY published_at DESC LIMIT 25`
         ).bind(destination.id).all().catch(() => ({ results: [] }));
+        const postIds = new Map((delivered || []).map((d) => [String(d.provider_message_id), d.post_id || null]));
+        const own = await thGet(`${graphId(threadsUserId)}/threads?fields=id&limit=25`, token).catch(() => null);
+        for (const post of own?.data || []) {
+          if (!postIds.has(String(post.id))) postIds.set(String(post.id), null);
+        }
         const rows = [];
-        for (const d of delivered) {
+        for (const [platformPostId, postId] of [...postIds].slice(0, 25)) {
           const replies = (await thGet(
-            `${graphId(d.provider_message_id)}/replies?fields=id,username,text,permalink,timestamp&limit=50`,
+            `${graphId(platformPostId)}/replies?fields=id,username,text,permalink,timestamp,hide_status,has_replies&limit=50`,
             token)).data || [];
           for (const r of replies) {
             if (destination.username && r.username === destination.username) continue;
             rows.push({
-              platform_comment_id: r.id, platform_post_id: d.provider_message_id,
-              post_id: d.post_id || null, author_username: r.username || null,
+              platform_comment_id: r.id, platform_post_id: platformPostId,
+              post_id: postId, author_username: r.username || null,
               text: r.text ?? null, permalink: r.permalink || null,
+              hidden: r.hide_status ? r.hide_status === 'HIDDEN' : null,
+              reply_count: r.has_replies ? null : 0,
               platform_created_at: r.timestamp || null,
             });
           }
@@ -814,6 +960,76 @@ function commentSyncSources(env, userId, destinations) {
           rows.push(...(result.normalized || normalizeTikTokBusinessComments(result.data, video.id)));
         }
         return rows;
+      }
+      if (destination.platform === 'linkedin') {
+        // Hanya Page organisasi: komentar profil pribadi tidak dibuka
+        // jalur resmi yang didukung. Post yang dibaca adalah post
+        // BeresKonten yang terkonfirmasi tayang ke Page ini.
+        if (!String(destination.chat_id || '').startsWith('urn:li:organization:')) {
+          throw Object.assign(new Error('Komentar LinkedIn hanya didukung untuk Page organisasi (Community Management API), bukan profil pribadi'),
+            { code: 'platform_not_supported', status: 422 });
+        }
+        const { results: delivered } = await env.DB.prepare(
+          `SELECT provider_message_id, post_id FROM deliveries
+           WHERE destination_id = ? AND status = 'published'
+             AND provider_message_id IS NOT NULL
+           ORDER BY published_at DESC LIMIT 25`
+        ).bind(destination.id).all().catch(() => ({ results: [] }));
+        const rows = [];
+        for (const d of delivered) {
+          const result = await linkedinOrganizationComments(env, destination, d.provider_message_id,
+            { limit: 50, ownerUserId: userId });
+          for (const c of result.data) {
+            if (c.actor === destination.chat_id) continue;
+            rows.push({
+              platform_comment_id: c.id, platform_post_id: d.provider_message_id,
+              post_id: d.post_id || null, author_platform_id: c.actor || null,
+              text: c.text ?? null, like_count: c.like_count ?? null,
+              reply_count: c.reply_count ?? null,
+              platform_created_at: c.created_at || null,
+            });
+          }
+        }
+        return rows;
+      }
+      if (destination.platform === 'pinterest') {
+        throw Object.assign(new Error('Pinterest API v5 tidak membuka komentar Pin untuk app ini; tidak ada jalur scraping'),
+          { code: 'platform_not_supported', status: 422 });
+      }
+      if (destination.platform === 'x') {
+        // Mention resmi X; read berbayar per resource dari kredit app.
+        const mentions = await xMentions(env, destination, { limit: 25 }, userId);
+        return mentions
+          .filter((m) => String(m.author_id) !== String(destination.chat_id))
+          .map((m) => ({
+            platform_comment_id: m.id, platform_post_id: m.conversation_id || null,
+            author_platform_id: m.author_id, author_username: m.author_username,
+            author_name: m.author_name, text: m.text,
+            permalink: m.author_username ? 'https://x.com/' + m.author_username + '/status/' + m.id : null,
+            like_count: m.public_metrics?.like_count ?? null,
+            reply_count: m.public_metrics?.reply_count ?? null,
+            platform_created_at: m.created_at,
+          }));
+      }
+      if (destination.platform === 'discord') {
+        // Pesan channel yang content-nya benar-benar terbaca bot; tanpa
+        // Message Content intent isi pesan orang lain dapat kosong.
+        const messages = await discordMessages(env, destination, { limit: 50 }, userId);
+        return messages
+          .filter((m) => !m.author?.bot && m.content_available)
+          .map((m) => ({
+            platform_comment_id: m.id, platform_post_id: m.channel_id,
+            author_platform_id: m.author?.id || null, author_username: m.author?.username || null,
+            text: m.content,
+            like_count: null,
+            reply_count: null,
+            platform_created_at: m.timestamp,
+          }));
+      }
+      if (destination.platform === 'telegram') {
+        throw Object.assign(
+          new Error('Sinkronisasi komentar Telegram tidak disediakan Bot API: tidak ada history channel/group umum dan komentar channel hanya lewat discussion group terkait.'),
+          { code: 'platform_not_supported', status: 422 });
       }
       throw Object.assign(
         new Error(`Sinkronisasi komentar ${destination.platform} belum didukung API resmi yang terhubung`),
@@ -876,7 +1092,7 @@ function conversationSyncSources(env, userId, destinations) {
     }));
 }
 
-async function dmPlatformAction(env, userId, conv, message) {
+async function dmPlatformAction(env, userId, conv, message, attachment = null) {
   if (!conv.contact_platform_id) {
     throw Object.assign(new Error('Kontak percakapan tidak punya id platform; DM tidak bisa dikirim'),
       { code: 'contact_missing', status: 422 });
@@ -884,13 +1100,13 @@ async function dmPlatformAction(env, userId, conv, message) {
   if (conv.platform === 'instagram') {
     const { igId, token } = await instagramContext(env, conv.destination_id, userId);
     const r = await graphCall(`https://graph.facebook.com/v21.0/${graphId(igId)}/messages`, token,
-      { recipient: { id: conv.contact_platform_id }, message: { text: message } });
+      { recipient: { id: conv.contact_platform_id }, message: dmMessagePayload({ text: message, attachment }) });
     return { message_id: r.message_id || null };
   }
   if (conv.platform === 'facebook') {
     const { pageId, token } = await facebookContext(env, conv.destination_id, userId);
     const r = await graphCall(`https://graph.facebook.com/v21.0/${graphId(pageId)}/messages`, token,
-      { recipient: { id: conv.contact_platform_id }, message: { text: message }, messaging_type: 'RESPONSE' });
+      { recipient: { id: conv.contact_platform_id }, message: dmMessagePayload({ text: message, attachment }), messaging_type: 'RESPONSE' });
     return { message_id: r.message_id || null };
   }
   throw Object.assign(new Error(`DM ${conv.platform} belum didukung`), { code: 'platform_not_supported', status: 422 });
@@ -935,20 +1151,45 @@ async function sendToPlatform(env, destination, post, text) {
     if (!externalId) throw platformError('chat_id Fanspage (Page ID) wajib diisi', 400);
     const token = await facebookPageToken(env, externalId, destination.connection_id, destination.user_id || null, destination);
     const media = post.media_items?.length ? post.media_items : (post.media_url ? [{ url: post.media_url }] : []);
+    const plan = facebookPlan(media, text, { ...(post.options || {}),
+      link_url: post.options?.link_url || post.link_url || undefined });
     let result;
-    if (media.length > 1) {
+    if (plan.kind === 'photos') {
       const attached = [];
-      for (const item of media) {
+      for (const item of plan.items) {
         const photo = await graphCall(`https://graph.facebook.com/v21.0/${graphId(externalId)}/photos`, token, { url: item.url, published: false });
         attached.push({ media_fbid: String(photo.id) });
       }
       result = await graphCall(`https://graph.facebook.com/v21.0/${graphId(externalId)}/feed`, token,
-        { message: text, attached_media: attached, ...(post.options?.link_url ? { link: post.options.link_url } : {}) });
-    } else if (media.length === 1) {
-      result = await graphCall(`https://graph.facebook.com/v21.0/${graphId(externalId)}/photos`, token, { url: media[0].url, caption: text });
+        { ...plan.payload, attached_media: attached });
+    } else if (plan.kind === 'photo') {
+      result = await graphCall(`https://graph.facebook.com/v21.0/${graphId(externalId)}/photos`, token, plan.payload);
+    } else if (plan.kind === 'video') {
+      result = await graphCall(`https://graph-video.facebook.com/v21.0/${graphId(externalId)}/videos`, token, plan.payload);
+    } else if (plan.kind === 'reels') {
+      const start = await graphCall(`https://graph.facebook.com/v21.0/${graphId(externalId)}/video_reels`, token,
+        { upload_phase: 'start' });
+      const videoId = start.video_id || start.id;
+      const uploadUrl = start.upload_url;
+      let uploadHost = null;
+      try { uploadHost = new URL(uploadUrl).hostname; } catch {}
+      if (!videoId || uploadHost !== 'rupload.facebook.com') {
+        throw Object.assign(new Error('Sesi upload Reels Facebook tidak valid dari Meta'), { code: 'unknown' });
+      }
+      const upload = await fetch(uploadUrl, { method: 'POST', redirect: 'error',
+        headers: { authorization: `OAuth ${token}`, file_url: plan.item.url } })
+        .catch(() => null);
+      if (!upload) throw Object.assign(new Error('Upload Reels Facebook tidak terjangkau'), { code: 'unknown' });
+      const uploadBody = await upload.json().catch(() => ({}));
+      if (!upload.ok || uploadBody.error) {
+        throw platformError(uploadBody.error?.message || `Upload Reels Facebook gagal HTTP ${upload.status}`,
+          upload.status, upload.headers, uploadBody.error?.code);
+      }
+      result = await graphCall(`https://graph.facebook.com/v21.0/${graphId(externalId)}/video_reels`, token,
+        { upload_phase: 'finish', video_id: String(videoId), video_state: 'PUBLISHED', ...plan.payload });
+      return { provider_message_id: String(result.video_id || videoId) };
     } else {
-      result = await graphCall(`https://graph.facebook.com/v21.0/${graphId(externalId)}/feed`, token,
-        { message: text, ...(post.options?.link_url || post.link_url ? { link: post.options?.link_url || post.link_url } : {}) });
+      result = await graphCall(`https://graph.facebook.com/v21.0/${graphId(externalId)}/feed`, token, plan.payload);
     }
     return { provider_message_id: String(result.post_id || result.id) };
   }
@@ -957,23 +1198,30 @@ async function sendToPlatform(env, destination, post, text) {
     if (!token && env.INSTAGRAM_ACCESS_TOKEN && await envTokenAllowed(env, destination.user_id || null, destination)) token = env.INSTAGRAM_ACCESS_TOKEN;
     if (!token) { const err = new Error('Instagram belum disambungkan lewat Meta'); err.code = 'needs_reauth'; throw err; }
     if (!externalId) throw platformError('chat_id Instagram (IG User ID) wajib diisi', 400);
-    if (!post.media_url) throw platformError('Instagram butuh media_url (foto/video publik)', 400);
-    const media = post.media_items?.length ? post.media_items : [{ url: post.media_url }];
-    let container;
-    if (media.length > 1) {
-      const children = [];
-      for (const item of media) {
-        const child = await graphCall(`https://graph.facebook.com/v21.0/${graphId(externalId)}/media`, token,
-          { image_url: item.url, is_carousel_item: true });
-        children.push(String(child.id));
+    const media = post.media_items?.length ? post.media_items : (post.media_url ? [{ url: post.media_url }] : []);
+    if (!media.length) throw platformError('Instagram butuh media_url (foto/video publik)', 400);
+    const plan = instagramPlan(media, text, post.options || {});
+    const waitContainer = async (id) => {
+      for (let i = 0; i < 20; i++) {
+        const st = await graphGet(`https://graph.facebook.com/v21.0/${graphId(id)}?fields=status_code,status`, token).catch(() => null);
+        if (!st || st.status_code === 'FINISHED') return;
+        if (st.status_code === 'ERROR' || st.status_code === 'EXPIRED') {
+          throw platformError('Container Instagram gagal diproses Meta: ' + (st.status || st.status_code), 400);
+        }
+        await new Promise(r => setTimeout(r, 3000));
       }
-      container = await graphCall(`https://graph.facebook.com/v21.0/${graphId(externalId)}/media`, token,
-        { media_type: 'CAROUSEL', children, caption: text });
-    } else {
-      container = await graphCall(`https://graph.facebook.com/v21.0/${graphId(externalId)}/media`, token,
-        { image_url: media[0].url, caption: text, ...(post.options?.alt_text ? { alt_text: post.options.alt_text } : {}) });
+      throw Object.assign(new Error('Container Instagram belum selesai diproses Meta; status terbit belum pasti'),
+        { code: 'unknown' });
+    };
+    const children = [];
+    for (const childPayload of plan.childPayloads) {
+      const child = await graphCall(`https://graph.facebook.com/v21.0/${graphId(externalId)}/media`, token, childPayload);
+      await waitContainer(child.id);
+      children.push(String(child.id));
     }
-    for (let i = 0; i < 10; i++) { const st = await graphGet(`https://graph.facebook.com/v21.0/${graphId(container.id)}?fields=status_code`, token).catch(() => null); if (!st || st.status_code === 'FINISHED') break; if (st.status_code === 'ERROR') throw platformError('Container Instagram gagal diproses Meta', 400); await new Promise(r => setTimeout(r, 3000)); }
+    const container = await graphCall(`https://graph.facebook.com/v21.0/${graphId(externalId)}/media`, token,
+      { ...plan.parentPayload, ...(children.length ? { children } : {}) });
+    await waitContainer(container.id);
     const published = await graphCall(`https://graph.facebook.com/v21.0/${graphId(externalId)}/media_publish`, token, { creation_id: container.id });
     return { provider_message_id: String(published.id) };
   }
@@ -982,34 +1230,32 @@ async function sendToPlatform(env, destination, post, text) {
     if (!token && env.THREADS_ACCESS_TOKEN && await envTokenAllowed(env, destination.user_id || null, destination)) token = env.THREADS_ACCESS_TOKEN;
     if (!token) { const err = new Error('Threads belum disambungkan, buka /auth/threads/start'); err.code = 'needs_reauth'; throw err; }
     if (!externalId) throw platformError('chat_id Threads (Threads User ID) wajib diisi', 400);
-    const publishThreadsPart = async (partText, media, replyToId = null) => {
-      let container;
-      if (media.length > 1) {
-        const children = [];
-        for (const item of media) {
-          const child = await graphCall(`https://graph.threads.net/v1.0/${graphId(externalId)}/threads`, token,
-            { media_type: 'IMAGE', image_url: item.url, is_carousel_item: true });
-          children.push(String(child.id));
-        }
-        container = await graphCall(`https://graph.threads.net/v1.0/${graphId(externalId)}/threads`, token,
-          { media_type: 'CAROUSEL', children, text: partText, ...(replyToId ? { reply_to_id: replyToId } : {}) });
-      } else {
-        container = await graphCall(`https://graph.threads.net/v1.0/${graphId(externalId)}/threads`, token,
-          media.length ? { media_type: 'IMAGE', image_url: media[0].url, text: partText, ...(replyToId ? { reply_to_id: replyToId } : {}) }
-            : { media_type: 'TEXT', text: partText, ...(replyToId ? { reply_to_id: replyToId } : {}) });
-      }
+    const waitContainer = async (id) => {
       await new Promise(r => setTimeout(r, 30000));
       for (let i = 0; i < 12; i++) {
-        const st = await graphGet(`https://graph.threads.net/v1.0/${graphId(container.id)}?fields=status,error_message`, token).catch(() => null);
-        if (!st || st.status === 'FINISHED') break;
+        const st = await graphGet(`https://graph.threads.net/v1.0/${graphId(id)}?fields=status,error_message`, token).catch(() => null);
+        if (!st || st.status === 'FINISHED') return;
         if (st.status === 'ERROR' || st.status === 'EXPIRED') throw platformError('Container Threads gagal: ' + (st.error_message || st.status), 400);
         await new Promise(r => setTimeout(r, 5000));
       }
+      throw Object.assign(new Error('Container Threads belum selesai diproses Meta; status terbit belum pasti'),
+        { code: 'unknown' });
+    };
+    const publishThreadsPart = async (partText, media, replyToId = null, options = {}) => {
+      const plan = threadsPlan(media, partText, options, replyToId);
+      const children = [];
+      for (const childPayload of plan.childPayloads) {
+        const child = await graphCall(`https://graph.threads.net/v1.0/${graphId(externalId)}/threads`, token, childPayload);
+        children.push(String(child.id));
+      }
+      const container = await graphCall(`https://graph.threads.net/v1.0/${graphId(externalId)}/threads`, token,
+        { ...plan.parentPayload, ...(children.length ? { children } : {}) });
+      await waitContainer(container.id);
       const published = await graphCall(`https://graph.threads.net/v1.0/${graphId(externalId)}/threads_publish`, token, { creation_id: container.id });
       return String(published.id);
     };
     const rootMedia = post.media_items?.length ? post.media_items : (post.media_url ? [{ url: post.media_url }] : []);
-    let lastId = await publishThreadsPart(text, rootMedia);
+    let lastId = await publishThreadsPart(text, rootMedia, null, post.options || {});
     const rootId = lastId;
     for (const part of post.thread_parts || []) {
       lastId = await publishThreadsPart(part.text || '', part.media_items || [], lastId);
@@ -1081,12 +1327,9 @@ async function sendToPlatform(env, destination, post, text) {
   if (destination.platform === 'youtube') return youtubeUpload(env, post, text, destination);
   if (destination.platform === 'linkedin') return linkedinPost(env, destination, post, text);
   if (destination.platform === 'pinterest') return pinterestPost(env, destination, post, text);
-  if (destination.platform === 'telegram') {
-    const result = post.media_url
-      ? await telegramCall(env, 'sendPhoto', { chat_id: destination.chat_id, photo: post.media_url, caption: text.slice(0, 900) })
-      : await telegramCall(env, 'sendMessage', { chat_id: destination.chat_id, text: text.slice(0, 3500) });
-    return { provider_message_id: String(result.message_id) };
-  }
+  if (destination.platform === 'telegram') return telegramPost(env, destination, post, text);
+  if (destination.platform === 'x') return xPost(env, destination, post, text);
+  if (destination.platform === 'discord') return discordPost(env, destination, post, text);
   const err = new Error(`Platform ${destination.platform} belum otomatis`);
   err.code = 'manual';
   throw err;
@@ -1167,7 +1410,7 @@ export async function attemptDelivery(env, delivery) {
       provider_checked_at:result.provider_status ? time : null,
       published_at:result.delivery_status === 'publishing' ? null : time});
     // A late receipt after quarantine belongs only to this exact attempt. Do not send again.
-    if (saved.meta?.changes===0 && ['facebook','instagram','threads','telegram','youtube','linkedin','pinterest','tiktok'].includes(destination.platform)) {
+    if (saved.meta?.changes===0 && ['facebook','instagram','threads','telegram','youtube','linkedin','pinterest','tiktok','x','discord'].includes(destination.platform)) {
       await env.DB.prepare(`UPDATE deliveries SET provider_message_id=?,provider_status=?,provider_post_id=?,provider_checked_at=?,status=?,published_at=?,updated_at=?
         WHERE id=? AND post_id=? AND destination_id=? AND status='unknown' AND attempts=?
         AND claim_token IS NULL AND provider_message_id IS NULL AND published_at IS NULL`)
@@ -1178,7 +1421,11 @@ export async function attemptDelivery(env, delivery) {
     }
   } catch (err) {
     if (confirmed) throw new Error('Konfirmasi tayang belum tercatat. Periksa platform.');
-    if (err.code === 'needs_reauth') await update({ status:'needs_reauth',error:'Periksa izin dan hubungkan ulang akun sosial.' });
+    if (err.partial && err.provider_message_id) {
+      await update({ status:'failed', provider_message_id:String(err.provider_message_id),
+        published_at:now(), error:String(err.message || 'Thread tayang sebagian').slice(0, 500) });
+    }
+    else if (err.code === 'needs_reauth') await update({ status:'needs_reauth',error:'Periksa izin dan hubungkan ulang akun sosial.' });
     else if ((err.status===429 || err.code==='rate_limited') && attempts < MAX_RETRIES) {
       const delay = err.retryAfter ? err.retryAfter * 1000 : RETRY_DELAYS_MS[attempts - 1] || 600_000;
       await update({ status: 'retry_wait', error: 'HTTP 429', next_attempt_at: new Date(Date.now() + delay).toISOString() });
@@ -1369,6 +1616,15 @@ export async function schedulePost(env, post, scheduledAt) {
 
 // DM balasan privat ke pengomentar (jalur resmi Meta untuk keyword -> DM).
 async function sendCommentDm(env, rule, comment, text) {
+  if (comment.platform === 'x' || comment.platform === 'discord') {
+    const destination = await env.DB.prepare('SELECT * FROM destinations WHERE id=?')
+      .bind(comment.destination_id || rule.destination_id).first();
+    if (!destination) throw Object.assign(new Error('Akun tujuan tidak ditemukan'), { code: 'not_found', status: 404 });
+    const result = comment.platform === 'x'
+      ? await xReply(env, destination, { text: rule.public_reply_text, replyToId: comment.id }, rule.user_id || null)
+      : await discordReply(env, destination, { text: rule.public_reply_text, replyToId: comment.id }, rule.user_id || null);
+    return { id: result.provider_message_id };
+  }
   if (comment.platform === 'tiktok') {
     const destination = await env.DB.prepare('SELECT * FROM destinations WHERE id=?')
       .bind(comment.destination_id || rule.destination_id).first();
@@ -1377,6 +1633,29 @@ async function sendCommentDm(env, rule, comment, text) {
       video_id: comment.post_id, comment_id: comment.id, text: rule.public_reply_text,
     });
     return { id: result.data?.comment_id || result.data?.id || `tiktok-reply:${comment.id}` };
+  }
+  if (comment.platform === 'threads') {
+    const { destination, userId, token } = await threadsContext(env, comment.destination_id || rule.destination_id, rule.user_id || null);
+    const plan = threadsPlan([], text, {}, comment.id);
+    const container = await graphCall(`https://graph.threads.net/v1.0/${graphId(userId)}/threads`, token, plan.parentPayload);
+    await new Promise(r => setTimeout(r, 30000));
+    for (let i = 0; i < 12; i++) {
+      const st = await graphGet(`https://graph.threads.net/v1.0/${graphId(container.id)}?fields=status,error_message`, token).catch(() => null);
+      if (!st || st.status === 'FINISHED') break;
+      if (st.status === 'ERROR' || st.status === 'EXPIRED') throw platformError('Container balasan Threads gagal: ' + (st.error_message || st.status), 400);
+      await new Promise(r => setTimeout(r, 5000));
+    }
+    const published = await graphCall(`https://graph.threads.net/v1.0/${graphId(userId)}/threads_publish`, token, { creation_id: container.id });
+    return { id: String(published.id), destination_id: destination?.id || null };
+  }
+  if (comment.platform === 'youtube') {
+    const { token } = await youtubeContext(env, comment.destination_id || rule.destination_id, rule.user_id || null);
+    const res = await fetch('https://www.googleapis.com/youtube/v3/comments?part=snippet', {
+      method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      body: JSON.stringify({ snippet: { parentId: comment.id, textOriginal: text } }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.id) throw platformError(data.error?.message || `Balas komentar YouTube gagal HTTP ${res.status} (butuh scope youtube.force-ssl)`, res.status);
+    return { id: data.id };
   }
   if (comment.platform === 'instagram') {
     const { igId, token } = await instagramContext(env, comment.destination_id || rule.destination_id, rule.user_id || null);
@@ -1388,7 +1667,15 @@ async function sendCommentDm(env, rule, comment, text) {
 }
 
 async function replyPublicComment(env, rule, comment, text) {
-  if (comment.platform === 'tiktok') return sendCommentDm(env, rule, comment, text);
+  if (comment.platform === 'linkedin') {
+    const destination = await ownedDestination(env, rule.user_id || null, comment.destination_id || rule.destination_id);
+    if (!destination) throw Object.assign(new Error('Akun LinkedIn tidak ditemukan'), { code: 'not_found', status: 404 });
+    const out = await linkedinOrganizationComment(env, destination, {
+      postId: comment.post_id || comment.platform_post_id, text,
+      parentCommentId: comment.id || null, ownerUserId: rule.user_id || null });
+    return { id: out.comment_id };
+  }
+  if (['tiktok', 'threads', 'youtube', 'x', 'discord'].includes(comment.platform)) return sendCommentDm(env, rule, comment, text);
   if (comment.platform === 'instagram') {
     const { token } = await instagramContext(env, comment.destination_id || rule.destination_id, rule.user_id || null);
     return graphCall(`https://graph.facebook.com/v21.0/${graphId(comment.id)}/replies`, token, { message: text });
@@ -1451,6 +1738,70 @@ async function pollAutomations(env, { ownerUserId = null, platform = null, desti
               destination_id: destination.id, workspace_id: destination.workspace_id || target.workspace_id || null,
               created_time: c.platform_created_at,
             });
+          }
+        }
+      } else if (target.platform === 'threads') {
+        const { destination, userId, token } = await threadsContext(env, target.destination_id || destinationId, ownerUserId || target.user_id || null);
+        const posts = await thGet(`${graphId(userId)}/threads?fields=id,username&limit=${limit}`, token);
+        for (const post of posts.data || []) {
+          const rows = await thGet(`${graphId(post.id)}/replies?fields=id,username,text,timestamp&limit=50`, token);
+          for (const c of rows.data || []) {
+            if (destination?.username && c.username === destination.username) continue;
+            comments.push({ id: c.id, text: c.text, platform: 'threads', post_id: post.id,
+              commenter_id: c.username || null, commenter_name: c.username || null,
+              commenter_username: c.username || null, account_username: destination?.username || null,
+              destination_id: destination?.id || target.destination_id,
+              workspace_id: destination?.workspace_id || target.workspace_id || null,
+              created_time: c.timestamp || null });
+          }
+        }
+      } else if (target.platform === 'youtube') {
+        const { destination, token } = await youtubeContext(env, target.destination_id || destinationId, ownerUserId || target.user_id || null);
+        const channelId = destination.chat_id
+          || (await ytGet('channels?part=id&mine=true', token)).items?.[0]?.id;
+        if (!channelId) throw Object.assign(new Error('Channel YouTube tidak ditemukan'), { code: 'not_found', status: 404 });
+        const rows = await ytGet(`commentThreads?part=snippet&allThreadsRelatedToChannelId=${encodeURIComponent(channelId)}&maxResults=50&order=time`, token);
+        for (const item of rows.items || []) {
+          const top = item.snippet?.topLevelComment;
+          const sn = top?.snippet || {};
+          if (sn.authorChannelId?.value === channelId) continue;
+          comments.push({ id: top?.id || item.id, text: sn.textOriginal ?? sn.textDisplay ?? null,
+            platform: 'youtube', post_id: item.snippet?.videoId || null,
+            commenter_id: sn.authorChannelId?.value || null, commenter_name: sn.authorDisplayName || null,
+            account_id: channelId, destination_id: destination.id,
+            workspace_id: destination.workspace_id || target.workspace_id || null,
+            created_time: sn.publishedAt || null });
+        }
+      } else if (target.platform === 'x') {
+        const destination = await env.DB.prepare('SELECT * FROM destinations WHERE id=?')
+          .bind(target.destination_id || destinationId).first();
+        if (!destination) throw Object.assign(new Error('Akun X otomasi tidak ditemukan'), { code: 'not_found', status: 404 });
+        if (!xConfigured(env)) {
+          outcomes.push({ platform: 'x', destination_id: destination.id, status: 'skipped', code: 'platform_not_configured', error: 'X belum dikonfigurasi (X_CLIENT_ID kosong).' });
+        } else {
+          // Membaca mention X berbayar per resource; hanya destination
+          // dengan aturan aktif yang dipolling.
+          for (const m of await xMentions(env, destination, { limit: Math.min(Math.max(limit, 5), 25) }, ownerUserId || target.user_id || null)) {
+            comments.push({ id: m.id, text: m.text, platform: 'x', post_id: m.conversation_id || null,
+              commenter_id: m.author_id, commenter_username: m.author_username, commenter_name: m.author_name,
+              account_id: destination.chat_id, account_username: destination.username || null,
+              destination_id: destination.id, workspace_id: destination.workspace_id || target.workspace_id || null,
+              created_time: m.created_at });
+          }
+        }
+      } else if (target.platform === 'discord') {
+        const destination = await env.DB.prepare('SELECT * FROM destinations WHERE id=?')
+          .bind(target.destination_id || destinationId).first();
+        if (!destination) throw Object.assign(new Error('Channel Discord otomasi tidak ditemukan'), { code: 'not_found', status: 404 });
+        if (!discordConfigured(env)) {
+          outcomes.push({ platform: 'discord', destination_id: destination.id, status: 'skipped', code: 'platform_not_configured', error: 'Discord belum dikonfigurasi (app/bot kosong).' });
+        } else {
+          for (const m of await discordMessages(env, destination, { limit: Math.min(limit, 50) }, ownerUserId || target.user_id || null)) {
+            if (m.author?.bot || !m.content_available) continue;
+            comments.push({ id: m.id, text: m.content, platform: 'discord', post_id: m.channel_id,
+              commenter_id: m.author?.id || null, commenter_username: m.author?.username || null,
+              destination_id: destination.id, workspace_id: destination.workspace_id || target.workspace_id || null,
+              created_time: m.timestamp });
           }
         }
       } else if (target.platform === 'facebook') {
@@ -1597,7 +1948,8 @@ async function incompleteSync(env, ctx, id) {
 
 const callbackCookies = new Map([
   ['google','bk_oauth_state'], ['tiktok','bk_tt_state'], ['meta','bk_meta_state'],
-  ['threads','bk_th_state'], ['youtube','bk_yt_state'], ['linkedin','bk_li_state'], ['pinterest','bk_pin_state']
+  ['threads','bk_th_state'], ['youtube','bk_yt_state'], ['linkedin','bk_li_state'], ['pinterest','bk_pin_state'],
+  ['x','bk_x_state'], ['discord','bk_dc_state']
 ]);
 
 // Pesan kegagalan callback dibuat spesifik per penyebab yang bisa
@@ -1692,7 +2044,7 @@ async function handleRequestInner(request, env) {
       // untuk route yang return lebih dulu).
       if (method === 'POST' && (path.startsWith('/dashboard/') || path === '/dashboard'
           || path === '/invite/accept' || path === '/demo/publish'
-          || path === '/account/delete' || path === '/welcome')) {
+          || path === '/account/delete' || path === '/welcome' || path === '/auth/telegram/connect')) {
         if (!(await csrfGuard(env, request, url))) return fail(403, 'csrf_failed', 'Permintaan ditolak: asal form tidak cocok. Muat ulang halaman lalu coba lagi.');
         const limited = await enforceRateLimit(env, request, { limit: 60, route: 'POST /dashboard/*' }).catch(() => null);
         if (limited) return limited;
@@ -1812,7 +2164,8 @@ async function handleRequestInner(request, env) {
           <li>⬜ Batasan, kualitas video, keamanan, bantuan</li></ul>
         <h2>Platform</h2><ul>
           <li>✅ TikTok</li><li>⬜ Instagram, Threads, Fanspage (adapter siap)</li>
-          <li>⬜ YouTube, LinkedIn, X, Telegram, Discord, Pinterest</li></ul>
+          <li>🟡 YouTube, LinkedIn, Pinterest (adapter siap, review/akses pemilik)</li>
+          <li>🟡 X (OAuth2 PKCE + posting pay-per-use; perlu X_CLIENT_ID dan kredit app pemilik), Telegram (bot sendiri dari BotFather), Discord (OAuth bot; perlu aplikasi/bot pemilik)</li></ul>
         <h2>Developer</h2><ul>
           <li>✅ REST API dasar, OpenAPI, API reference, changelog</li>
           <li>⬜ API key per akun, webhook, rate limit, error docs</li>
@@ -2070,7 +2423,7 @@ async function handleRequestInner(request, env) {
         if (path === '/dashboard/schedule' && method === 'POST') {
           const form = await request.formData();
           const caption = String(form.get('caption') || '');
-          if (caption.length > 4000) return page('Caption terlalu panjang', '<p role="alert">Caption maksimal 4000 karakter.</p><a href="/dashboard/compose">Kembali</a>');
+          if (caption.length > 4096) return page('Caption terlalu panjang', '<p role="alert">Caption maksimal 4096 karakter.</p><a href="/dashboard/compose">Kembali</a>');
           let mediaUrls = [];
           try {
             const parsed = JSON.parse(String(form.get('media_urls') || '[]'));
@@ -2104,6 +2457,16 @@ async function handleRequestInner(request, env) {
             if (await isAccountPlanSuspended(env, dest).catch(() => false)) {
               return page('Akun nonaktif', '<p role="alert">Akun TikTok nonaktif karena batas paket; aktifkan akun ini dulu.</p><a href="/dashboard/accounts">Periksa akun</a>');
             }
+          }
+          if (dest) {
+            try {
+              validatePostContentForDestinations(
+                { mediaItems: mediaUrls.map((value) => ({ url: value })), targetOptions }, [dest]);
+              const textLimit = { x: 280, discord: 2000, telegram: mediaUrls.length ? 1024 : 4096 }[dest.platform];
+              if (textLimit && caption.length > textLimit) {
+                throw Object.assign(new Error('Caption ' + dest.platform + ' maksimal ' + textLimit + ' karakter.'), { status: 422 });
+              }
+            } catch (e) { return page('Konten tidak valid untuk tujuan', `<p role="alert">${escapeDemoText(e.message)}</p><a href="/dashboard/compose">Kembali</a>`); }
           }
           if (!dest) {
             dest = await withAccountQuotaLock(env, googleUser?.id || null, async () => {
@@ -2174,7 +2537,7 @@ async function handleRequestInner(request, env) {
         if (path === '/demo/publish' && method === 'POST') {
           const form = await request.formData();
           const caption = String(form.get('caption') || '');
-          if (caption.length > 4000) return page('Caption terlalu panjang', '<p role="alert">Caption maksimal 4000 karakter.</p><a href="/dashboard/compose">Kembali</a>');
+          if (caption.length > 4096) return page('Caption terlalu panjang', '<p role="alert">Caption maksimal 4096 karakter.</p><a href="/dashboard/compose">Kembali</a>');
           const mediaUrl = String(form.get('media_url') || ''); const mode = form.get('mode') === 'MEDIA_UPLOAD' ? 'MEDIA_UPLOAD' : 'DIRECT_POST';
           try {
             const granted=grantList(conn.scope);
@@ -2286,6 +2649,12 @@ async function handleRequestInner(request, env) {
           { name:'tiktok_history',description:'Riwayat post TikTok dengan asal eksternal atau BeresKonten',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},cursor:{type:'string'},limit:{type:'integer'} },required:['account_id'] } },
           { name:'tiktok_platform_posts',description:'Post TikTok eksternal dan BeresKonten untuk kalender',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},account_ids:{type:'string'},workspace_id:{type:'string'},from:{type:'string'},to:{type:'string'},limit:{type:'integer'},external_only:{type:'boolean'} } } },
           { name:'tiktok_creator_lookup',description:'Status akses lookup kreator TikTok One',inputSchema:{ type:'object',properties:{ handle:{type:'string'} } } },
+          { name:'account_publishing_limit',description:'Batas/kuota terbit resmi akun TikTok/Instagram/Facebook/Threads/YouTube',inputSchema:{ type:'object',properties:{ account_id:{type:'string'} },required:['account_id'] } },
+          { name:'account_history',description:'Riwayat post resmi akun TikTok/Instagram/Facebook/Threads/YouTube',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},cursor:{type:'string'},limit:{type:'integer'} },required:['account_id'] } },
+          { name:'account_best_times',description:'Jam terbaik akun dari riwayat post resmi',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},timezone:{type:'string'},days:{type:'integer'} },required:['account_id'] } },
+          { name:'platform_posts',description:'Post eksternal dan BeresKonten lintas TikTok/Instagram/Facebook/Threads/YouTube',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},account_ids:{type:'string'},workspace_id:{type:'string'},platform:{type:'string'},from:{type:'string'},to:{type:'string'},limit:{type:'integer'},external_only:{type:'boolean'} } } },
+          { name:'instagram_stories',description:'Story Instagram aktif 24 jam',inputSchema:{ type:'object',properties:{ account_id:{type:'string'} },required:['account_id'] } },
+          { name:'facebook_posts',description:'Post Fanspage ternormalisasi',inputSchema:{ type:'object',properties:{ destination_id:{type:'string'},cursor:{type:'string'},limit:{type:'integer'} } } },
           { name: 'create_webhook', description: 'Daftarkan webhook nonaktif tanpa kunci. Aktifkan lewat dasbor atau REST.', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
           { name: 'cancel_scheduled', description: 'Batalkan post terjadwal', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'delete_post', description: 'Hapus post', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
@@ -2348,12 +2717,41 @@ async function handleRequestInner(request, env) {
           { name: 'linkedin_profile', description: 'Profil LinkedIn terhubung', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
           { name: 'list_linkedin_posts', description: 'Daftar postingan LinkedIn tujuan (butuh r_member_social terbatas atau r_organization_social untuk Page)', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, limit: { type: 'number' } } } },
           { name: 'linkedin_insights', description: 'Insights LinkedIn: statistik Page, atau ringkasan suka/komentar bila post_id diisi; profil pribadi tidak punya API analytics terbuka', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, post_id: { type: 'string' } } } },
+          { name: 'linkedin_publishing_limit', description: 'Status jujur LinkedIn: konfigurasi, scope diminta vs diberikan, batas 3000, kuota null', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
+          { name: 'linkedin_audience', description: 'Audiens Page LinkedIn resmi; profil pribadi tidak tersedia', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
+          { name: 'list_linkedin_organization_comments', description: 'Komentar organisasi LinkedIn satu post (post_id wajib)', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, post_id: { type: 'string' }, limit: { type: 'number' } }, required: ['post_id'] } },
+          { name: 'create_linkedin_organization_comment', description: 'Komentar sebagai Page organisasi LinkedIn', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, post_id: { type: 'string' }, text: { type: 'string' }, parent_comment_id: { type: 'string' } }, required: ['post_id','text'] } },
+          { name: 'pinterest_publishing_limit', description: 'Status jujur Pinterest termasuk boards:write dan tier akses', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
+          { name: 'pinterest_audience', description: 'Follower/monthly views + analytics Pinterest resmi', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
+          { name: 'create_pinterest_board', description: 'Buat board Pinterest; hanya bila boards:write diaktifkan konfigurasi dan diberikan koneksi', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, name: { type: 'string' }, description: { type: 'string' }, privacy: { type: 'string', enum: ['PUBLIC','PROTECTED','SECRET'] } }, required: ['name'] } },
           { name: 'sync_pinterest_account', description: 'Sinkronkan akun dan board Pinterest jadi tujuan posting (satu tujuan per board)', inputSchema: { type: 'object', properties: {} } },
           { name: 'pinterest_profile', description: 'Profil Pinterest terhubung', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
           { name: 'list_pinterest_boards', description: 'Daftar board Pinterest terhubung', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, limit: { type: 'number' } } } },
           { name: 'list_pinterest_pins', description: 'Daftar Pin pada board tujuan Pinterest', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, limit: { type: 'number' } } } },
           { name: 'pinterest_insights', description: 'Analytics Pinterest akun bisnis 28 hari, atau satu Pin bila pin_id diisi', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, pin_id: { type: 'string' }, start_date: { type: 'string' }, end_date: { type: 'string' }, metric_types: { type: 'string' } } } },
           { name: 'create_pinterest_affiliate_pin', description: 'Buat draf/terjadwal Pin affiliate Shopee ke board Pinterest; link Shopee divalidasi, disclosure affiliate ditambah bila belum ada, klaim absolut ditolak. Trial pending: belum membuktikan connect/posting live', inputSchema: { type: 'object', properties: { title: { type: 'string' }, description: { type: 'string' }, destination_id: { type: 'string' }, media_url: { type: 'string' }, link_url: { type: 'string' }, alt_text: { type: 'string' }, scheduled_at: { type: 'string' }, queue: { type: 'boolean' } }, required: ['title','description','destination_id','media_url','link_url'] } },
+          { name: 'sync_x_account', description: 'Sinkronkan akun X terhubung (OAuth2 PKCE) jadi tujuan posting; posting X berbayar pay-per-use dari kredit app pemilik', inputSchema: { type: 'object', properties: {} } },
+          { name: 'x_status', description: 'Status konfigurasi X; belum dikonfigurasi bila X_CLIENT_ID kosong', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
+          { name: 'x_profile', description: 'Profil akun X terhubung', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
+          { name: 'list_x_posts', description: 'History post akun X sendiri; read berbayar per resource dari kredit app', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, limit: { type: 'number' }, pagination_token: { type: 'string' } } } },
+          { name: 'list_x_mentions', description: 'Mention ke akun X terhubung', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, limit: { type: 'number' } } } },
+          { name: 'x_insights', description: 'Metrik publik profil/post X sejauh izin resmi; metrik non-publik dinyatakan tidak tersedia bila ditolak', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, post_id: { type: 'string' }, limit: { type: 'number' } } } },
+          { name: 'x_quota', description: 'Kuota, tarif pay-per-use, dan usage X bila bearer app dipasang; saldo kredit hanya di developer console X', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
+          { name: 'x_cost_estimate', description: 'Estimasi biaya per post/thread X (USD 0,015 tanpa URL, USD 0,20 berisi URL) tanpa pembayaran', inputSchema: { type: 'object', properties: { text: { type: 'string' }, thread_parts: { type: 'array', items: { type: 'object' } }, reply_to_id: { type: 'string' } } } },
+          { name: 'reply_x_post', description: 'Balas post X; reply ke pihak lain dibatasi aturan self-serve X dan berbayar dari kredit app', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, reply_to_id: { type: 'string' }, text: { type: 'string' } }, required: ['reply_to_id','text'] } },
+          { name: 'sync_telegram_account', description: 'Validasi ulang bot/chat Telegram destination (getChat/getChatMember); connect bot baru lewat form /auth/telegram/start, token bot tidak pernah jadi argumen MCP', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } }, required: ['destination_id'] } },
+          { name: 'telegram_status', description: 'Status bot/chat Telegram destination', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
+          { name: 'telegram_history', description: 'Metadata chat Telegram + delivery lokal; Bot API tidak menyediakan history channel umum', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, limit: { type: 'number' } } } },
+          { name: 'telegram_insights', description: 'Jumlah member Telegram + delivery lokal; view post tidak tersedia di Bot API', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
+          { name: 'reply_telegram_message', description: 'Balas pesan di channel/group Telegram destination', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, reply_to_id: { type: 'string' }, text: { type: 'string' } }, required: ['reply_to_id','text'] } },
+          { name: 'sync_discord_account', description: 'Sinkronkan channel Discord yang dapat diposting bot jadi tujuan posting', inputSchema: { type: 'object', properties: { guild_id: { type: 'string' } } } },
+          { name: 'discord_status', description: 'Status konfigurasi Discord; belum dikonfigurasi bila app/bot kosong', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
+          { name: 'discord_profile', description: 'Profil pengguna Discord terhubung', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
+          { name: 'list_discord_guilds', description: 'Guild pengguna Discord dan apakah bot sudah masuk', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
+          { name: 'list_discord_channels', description: 'Channel Discord tersinkron yang dapat diposting bot', inputSchema: { type: 'object', properties: {} } },
+          { name: 'list_discord_posts', description: 'Pesan channel Discord yang dapat dibaca bot; isi pesan orang lain dapat kosong tanpa Message Content intent', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, limit: { type: 'number' }, before: { type: 'string' } } } },
+          { name: 'discord_insights', description: 'Member approximasi guild + reaksi Discord; view guild tidak tersedia resmi', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' } } } },
+          { name: 'reply_discord_message', description: 'Balas pesan di channel Discord destination tanpa mention bawaan', inputSchema: { type: 'object', properties: { destination_id: { type: 'string' }, reply_to_id: { type: 'string' }, text: { type: 'string' } }, required: ['reply_to_id','text'] } },
           { name: 'list_shopee_affiliate_products', description: 'Daftar produk Shopee Affiliate tersimpan di workspace (link manual dari Shopee atau offer OpenAPI), dengan link pendek BeresKonten dan jumlah klik', inputSchema: { type: 'object', properties: { workspace_id: { type: 'string' }, status: { type: 'string', enum: ['active','archived','all'] }, search: { type: 'string' }, page: { type: 'number' }, limit: { type: 'number' } } } },
           { name: 'create_shopee_affiliate_product', description: 'Simpan produk Shopee Affiliate: nama, harga, persen komisi, media_url, product_url Shopee, affiliate_url resmi dari Shopee Affiliate (opsional, bisa menyusul), sub_id. Link pendek BeresKonten dibuat otomatis bila affiliate_url ada. BeresKonten tidak mengarang link affiliate', inputSchema: { type: 'object', properties: { name: { type: 'string' }, price_idr: { type: 'number' }, commission_percent: { type: 'number' }, estimated_commission_idr: { type: 'number' }, media_url: { type: 'string' }, product_url: { type: 'string' }, affiliate_url: { type: 'string' }, sub_id: { type: 'string' }, sub_ids: { type: 'array', items: { type: 'string' } }, shop_name: { type: 'string' }, notes: { type: 'string' }, short_slug: { type: 'string' }, workspace_id: { type: 'string' } }, required: ['name','product_url'] } },
           { name: 'update_shopee_affiliate_product', description: 'Edit produk Shopee Affiliate tersimpan (termasuk mengisi affiliate_url resmi yang baru dibuat di Shopee)', inputSchema: { type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' }, price_idr: { type: 'number' }, commission_percent: { type: 'number' }, estimated_commission_idr: { type: 'number' }, media_url: { type: 'string' }, product_url: { type: 'string' }, affiliate_url: { type: 'string' }, sub_id: { type: 'string' }, sub_ids: { type: 'array', items: { type: 'string' } }, status: { type: 'string', enum: ['active','archived'] }, workspace_id: { type: 'string' } }, required: ['id'] } },
@@ -2383,7 +2781,7 @@ async function handleRequestInner(request, env) {
         if (rpc.method === 'tools/list') return reply({ tools });
         if (rpc.method === 'tools/call') {
           const name = rpc.params?.name; const args = rpc.params?.arguments || {};
-          const routes = { me: ['GET','/v1/me'], get_profile: ['GET','/v1/profile'], update_profile: ['PATCH','/v1/profile'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], sync_threads_account: ['POST','/v1/accounts/sync-threads'], sync_youtube_channel: ['POST','/v1/accounts/sync-youtube'], sync_linkedin_account: ['POST','/v1/accounts/sync-linkedin'], linkedin_profile: ['GET','/v1/linkedin/profile'], list_linkedin_posts: ['GET','/v1/linkedin/posts'], linkedin_insights: ['GET','/v1/linkedin/insights'], sync_pinterest_account: ['POST','/v1/accounts/sync-pinterest'], pinterest_profile: ['GET','/v1/pinterest/profile'], list_pinterest_boards: ['GET','/v1/pinterest/boards'], list_pinterest_pins: ['GET','/v1/pinterest/pins'], pinterest_insights: ['GET','/v1/pinterest/insights'], create_pinterest_affiliate_pin: ['POST','/v1/pinterest/affiliate-pins'], youtube_channel: ['GET','/v1/youtube/channel'], list_youtube_videos: ['GET','/v1/youtube/videos'], youtube_video_status: ['GET','/v1/youtube/video-status'], youtube_insights: ['GET','/v1/youtube/insights'], youtube_comments: ['GET','/v1/youtube/comments'], reply_youtube_comment: ['POST','/v1/youtube/reply'], youtube_quota: ['GET','/v1/youtube/quota'], threads_profile: ['GET','/v1/threads/profile'], list_threads_posts: ['GET','/v1/threads/posts'], threads_insights: ['GET','/v1/threads/insights'], threads_post_insights: ['GET','/v1/threads/post-insights'], threads_replies: ['GET','/v1/threads/replies'], reply_threads: ['POST','/v1/threads/reply'], threads_mentions: ['GET','/v1/threads/mentions'], threads_quota: ['GET','/v1/threads/quota'], instagram_profile: ['GET','/v1/instagram/profile'], list_instagram_media: ['GET','/v1/instagram/media'], instagram_insights: ['GET','/v1/instagram/insights'], instagram_media_insights: ['GET','/v1/instagram/media-insights'], instagram_comments: ['GET','/v1/instagram/comments'], reply_instagram_comment: ['POST','/v1/instagram/reply'], instagram_quota: ['GET','/v1/instagram/quota'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], create_idea_column: ['POST','/v1/idea-columns'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], calendar_posts: ['GET','/v1/calendar'], import_posts_csv: ['POST','/v1/posts/import-csv'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], run_automations: ['POST','/v1/automations/run'], automation_status: ['GET','/v1/automations/status'], list_automation_runs: ['GET','/v1/automations/runs'], test_automation: ['POST','/v1/automations/test'], list_workspaces: ['GET','/v1/workspaces'], create_workspace: ['POST','/v1/workspaces'], create_connect_link: ['POST','/v1/connect-links'], list_connect_links: ['GET','/v1/connect-links'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], list_api_keys: ['GET','/v1/api-keys'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], list_shopee_affiliate_products: ['GET','/v1/shopee/products'], create_shopee_affiliate_product: ['POST','/v1/shopee/products'], shopee_credentials_status: ['GET','/v1/shopee/credentials'], shopee_product_offers: ['GET','/v1/shopee/product-offers'], shopee_generate_short_link: ['POST','/v1/shopee/generate-short-link'], shopee_import_offer: ['POST','/v1/shopee/products/import-offer'], shopee_conversion_report: ['GET','/v1/shopee/conversion-report'] };
+          const routes = { me: ['GET','/v1/me'], get_profile: ['GET','/v1/profile'], update_profile: ['PATCH','/v1/profile'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], sync_threads_account: ['POST','/v1/accounts/sync-threads'], sync_youtube_channel: ['POST','/v1/accounts/sync-youtube'], sync_linkedin_account: ['POST','/v1/accounts/sync-linkedin'], linkedin_profile: ['GET','/v1/linkedin/profile'], list_linkedin_posts: ['GET','/v1/linkedin/posts'], linkedin_insights: ['GET','/v1/linkedin/insights'], sync_pinterest_account: ['POST','/v1/accounts/sync-pinterest'], pinterest_profile: ['GET','/v1/pinterest/profile'], list_pinterest_boards: ['GET','/v1/pinterest/boards'], list_pinterest_pins: ['GET','/v1/pinterest/pins'], pinterest_insights: ['GET','/v1/pinterest/insights'], linkedin_publishing_limit: ['GET','/v1/linkedin/publishing-limit'], linkedin_audience: ['GET','/v1/linkedin/audience'], list_linkedin_organization_comments: ['GET','/v1/linkedin/comments'], create_linkedin_organization_comment: ['POST','/v1/linkedin/comments'], pinterest_publishing_limit: ['GET','/v1/pinterest/publishing-limit'], pinterest_audience: ['GET','/v1/pinterest/audience'], create_pinterest_board: ['POST','/v1/pinterest/boards'], create_pinterest_affiliate_pin: ['POST','/v1/pinterest/affiliate-pins'], youtube_channel: ['GET','/v1/youtube/channel'], list_youtube_videos: ['GET','/v1/youtube/videos'], youtube_video_status: ['GET','/v1/youtube/video-status'], youtube_insights: ['GET','/v1/youtube/insights'], youtube_comments: ['GET','/v1/youtube/comments'], reply_youtube_comment: ['POST','/v1/youtube/reply'], youtube_quota: ['GET','/v1/youtube/quota'], threads_profile: ['GET','/v1/threads/profile'], list_threads_posts: ['GET','/v1/threads/posts'], threads_insights: ['GET','/v1/threads/insights'], threads_post_insights: ['GET','/v1/threads/post-insights'], threads_replies: ['GET','/v1/threads/replies'], reply_threads: ['POST','/v1/threads/reply'], threads_mentions: ['GET','/v1/threads/mentions'], threads_quota: ['GET','/v1/threads/quota'], instagram_profile: ['GET','/v1/instagram/profile'], list_instagram_media: ['GET','/v1/instagram/media'], instagram_insights: ['GET','/v1/instagram/insights'], instagram_media_insights: ['GET','/v1/instagram/media-insights'], instagram_comments: ['GET','/v1/instagram/comments'], reply_instagram_comment: ['POST','/v1/instagram/reply'], instagram_quota: ['GET','/v1/instagram/quota'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], create_idea_column: ['POST','/v1/idea-columns'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], calendar_posts: ['GET','/v1/calendar'], import_posts_csv: ['POST','/v1/posts/import-csv'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], run_automations: ['POST','/v1/automations/run'], automation_status: ['GET','/v1/automations/status'], list_automation_runs: ['GET','/v1/automations/runs'], test_automation: ['POST','/v1/automations/test'], list_workspaces: ['GET','/v1/workspaces'], create_workspace: ['POST','/v1/workspaces'], create_connect_link: ['POST','/v1/connect-links'], list_connect_links: ['GET','/v1/connect-links'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], list_api_keys: ['GET','/v1/api-keys'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], list_shopee_affiliate_products: ['GET','/v1/shopee/products'], create_shopee_affiliate_product: ['POST','/v1/shopee/products'], shopee_credentials_status: ['GET','/v1/shopee/credentials'], shopee_product_offers: ['GET','/v1/shopee/product-offers'], shopee_generate_short_link: ['POST','/v1/shopee/generate-short-link'], shopee_import_offer: ['POST','/v1/shopee/products/import-offer'], shopee_conversion_report: ['GET','/v1/shopee/conversion-report'], sync_x_account: ['POST','/v1/accounts/sync-x'], x_status: ['GET','/v1/x/status'], x_profile: ['GET','/v1/x/profile'], list_x_posts: ['GET','/v1/x/posts'], list_x_mentions: ['GET','/v1/x/mentions'], x_insights: ['GET','/v1/x/insights'], x_quota: ['GET','/v1/x/quota'], x_cost_estimate: ['POST','/v1/x/cost-estimate'], reply_x_post: ['POST','/v1/x/reply'], sync_telegram_account: ['POST','/v1/accounts/sync-telegram'], telegram_status: ['GET','/v1/telegram/status'], telegram_history: ['GET','/v1/telegram/history'], telegram_insights: ['GET','/v1/telegram/insights'], reply_telegram_message: ['POST','/v1/telegram/reply'], sync_discord_account: ['POST','/v1/accounts/sync-discord'], discord_status: ['GET','/v1/discord/status'], discord_profile: ['GET','/v1/discord/profile'], list_discord_guilds: ['GET','/v1/discord/guilds'], list_discord_channels: ['GET','/v1/discord/channels'], list_discord_posts: ['GET','/v1/discord/posts'], discord_insights: ['GET','/v1/discord/insights'], reply_discord_message: ['POST','/v1/discord/reply'] };
           let route = analyticsRoute(name,args) || routes[name];
           if (['get_idea','get_link','get_automation','get_reply'].includes(name)) {
             const base = { get_idea:'/v1/ideas/', get_link:'/v1/links/', get_automation:'/v1/automations/', get_reply:'/v1/replies/' }[name];
@@ -2414,6 +2812,18 @@ async function handleRequestInner(request, env) {
             else if (name==='tiktok_history') route = ['GET','/v1/accounts/'+encodeURIComponent(String(args.account_id || ''))+'/history?limit='+encodeURIComponent(String(args.limit || 20))+(args.cursor?'&cursor='+encodeURIComponent(String(args.cursor)):'')];
             else if (name==='tiktok_platform_posts') { const q=new URLSearchParams(); for (const k of ['account_id','account_ids','workspace_id','from','to','limit']) if(args[k]!==undefined)q.set(k,String(args[k])); if(args.external_only)q.set('external_only','true'); route=['GET','/v1/platform-posts'+(q.toString()?'?'+q:'')]; }
             else if (name==='tiktok_creator_lookup') route = ['GET','/v1/tiktok/creators/lookup?handle='+encodeURIComponent(String(args.handle || ''))];
+          } else if (name==='account_publishing_limit') {
+            route = ['GET','/v1/accounts/'+encodeURIComponent(String(args.account_id || ''))+'/publishing-limit'];
+          } else if (name==='account_history') {
+            route = ['GET','/v1/accounts/'+encodeURIComponent(String(args.account_id || ''))+'/history?limit='+encodeURIComponent(String(args.limit || 25))+(args.cursor?'&cursor='+encodeURIComponent(String(args.cursor)):'')];
+          } else if (name==='account_best_times') {
+            route = ['GET','/v1/accounts/'+encodeURIComponent(String(args.account_id || ''))+'/best-times?timezone='+encodeURIComponent(String(args.timezone || 'Asia/Jakarta'))+'&days='+encodeURIComponent(String(args.days || 90))];
+          } else if (name==='platform_posts') {
+            const q=new URLSearchParams(); for (const k of ['account_id','account_ids','workspace_id','platform','from','to','limit']) if(args[k]!==undefined)q.set(k,String(args[k])); if(args.external_only)q.set('external_only','true'); route=['GET','/v1/platform-posts'+(q.toString()?'?'+q:'')];
+          } else if (name==='instagram_stories') {
+            route = ['GET','/v1/accounts/'+encodeURIComponent(String(args.account_id || ''))+'/stories'];
+          } else if (name==='facebook_posts') {
+            const q=new URLSearchParams(); for (const k of ['destination_id','cursor','limit']) if(args[k]!==undefined)q.set(k,String(args[k])); route=['GET','/v1/facebook/posts'+(q.toString()?'?'+q:'')];
           } else if (name==='get_instagram_contact') {
             route = ['GET','/v1/accounts/'+encodeURIComponent(String(args.account_id || ''))+'/contacts/'+encodeURIComponent(String(args.platform_id || ''))];
           } else if (name==='get_webhook' || name==='list_webhook_deliveries') {
@@ -2942,6 +3352,163 @@ async function handleRequestInner(request, env) {
       }
       return new Response(metaCallbackPage({ ok: true, platform: 'Pinterest', destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': clearState } });
     }
+
+    if (path === '/auth/x/start') {
+      const connectState = await connectAttemptState(env, request, url, 'x');
+      if (connectState === 'invalid') return connectInvalidPage();
+      const xUser = connectState ? null : await currentUser(env, request).catch(() => null);
+      if (!connectState && !xUser) return new Response(null, { status: 302, headers: { location: '/login' } });
+      if (!xConfigured(env)) return new Response(metaCallbackPage({ ok: false, platform: 'X', error: { error_message: 'X belum dikonfigurasi di BeresKonten (X_CLIENT_ID belum terpasang). Buat app di developer console X, daftarkan redirect URI /auth/x/callback, isi kredit pay-per-use, lalu pasang X_CLIENT_ID (dan X_CLIENT_SECRET bila confidential client) sebagai secret Worker. Posting X berbayar dari kredit app pemilik: estimasi USD 0,015/post tanpa URL dan USD 0,20/post berisi URL.' } }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      if (!tokenEncryptionKeyValid(env)) return callbackFailure(503, 'token_storage_unavailable');
+      const redirect = trustedOrigin(request, url) + '/auth/x/callback';
+      const state = connectState || crypto.randomUUID();
+      const pkce = await xPkcePair();
+      const headers = new Headers({ location: xAuthUrl(env, redirect, state, pkce.challenge) });
+      headers.append('set-cookie', oauthStateCookie('bk_x_state', state));
+      headers.append('set-cookie', oauthStateCookie('bk_x_verifier', pkce.verifier));
+      return new Response(null, { status: 302, headers });
+    }
+    if (path === '/auth/x/callback') {
+      const connectCtx = await connectContext(env, request, url, 'x');
+      if (connectCtx?.invalid) return connectInvalidPage();
+      const clearCookies = [oauthStateCookie('bk_x_state', '', 0), oauthStateCookie('bk_x_verifier', '', 0)];
+      const xFail = async (msg) => { await failConnectAttempt(env, connectCtx); const h = new Headers({ 'content-type': 'text/html; charset=utf-8' }); for (const c of clearCookies) h.append('set-cookie', c); return new Response(metaCallbackPage({ ok: false, platform: 'X', error: { error_message: msg } }), { headers: h }); };
+      if (!url.searchParams.get('code')) return await xFail('Otorisasi X dibatalkan atau belum diberikan. Coba hubungkan ulang.');
+      const verifier = (request.headers.get('cookie') || '').match(/bk_x_verifier=([^;]+)/)?.[1];
+      if (!verifier) return await xFail('Sesi PKCE X tidak ditemukan di browser ini. Mulai lagi dari dashboard di browser yang sama.');
+      const xUser = connectCtx ? null : await currentUser(env, request).catch(() => null);
+      if (!connectCtx && !xUser) return await xFail('Sesi utama berakhir sebelum akun X tersambung. Masuk lagi lalu ulangi dari dashboard.');
+      if (!xConfigured(env)) return await xFail('X belum dikonfigurasi di BeresKonten (X_CLIENT_ID belum terpasang).');
+      const redirect = trustedOrigin(request, url) + '/auth/x/callback';
+      let data;
+      try { data = await xExchangeCode(env, url.searchParams.get('code'), redirect, decodeURIComponent(verifier)); }
+      catch (e) { return await xFail(reconnectMessage); }
+      const connId = crypto.randomUUID();
+      try {
+        await saveCallbackConnection(env, connectCtx, xUser, connId, 'x',
+          data.access_token, data.refresh_token, '', data.scope, Date.now() + (data.expires_in || 7200) * 1000);
+      } catch (e) { return callbackSaveFailure(env, connectCtx, 'x', e); }
+      let synced = [];
+      try {
+        const out = await syncXDestination(env, upsertDestination, { accessToken: data.access_token, connectionId: connId, ownerUserId: connectCtx?.ownerUserId || xUser?.id || null, workspaceId: connectCtx?.workspaceId || null });
+        synced = out.destinations;
+        if (out.profile?.id) await env.DB.prepare('UPDATE connections SET open_id = ? WHERE id = ?').bind(String(out.profile.id), connId).run().catch(() => {});
+      } catch (e) { return incompleteSync(env, connectCtx, connId); }
+      if (!synced?.length) return incompleteSync(env, connectCtx, connId);
+      if (connectCtx) {
+        if (!(await completeConnectAttempt(env, connectCtx))) return incompleteSync(env, connectCtx, connId);
+        return connectDoneResponse(env, connectCtx, 'x', synced, clearCookies);
+      }
+      const h = new Headers({ 'content-type': 'text/html; charset=utf-8' });
+      for (const c of clearCookies) h.append('set-cookie', c);
+      return new Response(metaCallbackPage({ ok: true, platform: 'X', destinations: synced }), { headers: h });
+    }
+    if (path === '/auth/discord/start') {
+      const connectState = await connectAttemptState(env, request, url, 'discord');
+      if (connectState === 'invalid') return connectInvalidPage();
+      const dcUser = connectState ? null : await currentUser(env, request).catch(() => null);
+      if (!connectState && !dcUser) return new Response(null, { status: 302, headers: { location: '/login' } });
+      if (!discordConfigured(env)) return new Response(metaCallbackPage({ ok: false, platform: 'Discord', error: { error_message: 'Discord belum dikonfigurasi di BeresKonten (DISCORD_CLIENT_ID/DISCORD_CLIENT_SECRET/DISCORD_BOT_TOKEN belum lengkap). Buat aplikasi di Discord Developer Portal, aktifkan bot, daftarkan redirect URI /auth/discord/callback, lalu pasang ketiganya sebagai secret Worker.' } }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      if (!tokenEncryptionKeyValid(env)) return callbackFailure(503, 'token_storage_unavailable');
+      const redirect = trustedOrigin(request, url) + '/auth/discord/callback';
+      const state = connectState || crypto.randomUUID();
+      return new Response(null, { status: 302, headers: { location: discordAuthUrl(env, redirect, state), 'set-cookie': oauthStateCookie('bk_dc_state', state) } });
+    }
+    if (path === '/auth/discord/callback') {
+      const connectCtx = await connectContext(env, request, url, 'discord');
+      if (connectCtx?.invalid) return connectInvalidPage();
+      const clearState = oauthStateCookie('bk_dc_state', '', 0);
+      const dcFail = async (msg) => { await failConnectAttempt(env, connectCtx); return new Response(metaCallbackPage({ ok: false, platform: 'Discord', error: { error_message: msg } }), { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': clearState } }); };
+      if (!url.searchParams.get('code')) return await dcFail('Undangan bot Discord dibatalkan atau belum diberikan. Coba hubungkan ulang.');
+      const dcUser = connectCtx ? null : await currentUser(env, request).catch(() => null);
+      if (!connectCtx && !dcUser) return await dcFail('Sesi utama berakhir sebelum Discord tersambung. Masuk lagi lalu ulangi dari dashboard.');
+      if (!discordConfigured(env)) return await dcFail('Discord belum dikonfigurasi di BeresKonten.');
+      const redirect = trustedOrigin(request, url) + '/auth/discord/callback';
+      let data;
+      try { data = await discordExchangeCode(env, url.searchParams.get('code'), redirect); }
+      catch (e) { return await dcFail(reconnectMessage); }
+      const connId = crypto.randomUUID();
+      try {
+        await saveCallbackConnection(env, connectCtx, dcUser, connId, 'discord',
+          data.access_token, data.refresh_token, '', data.scope, Date.now() + (data.expires_in || 604800) * 1000);
+      } catch (e) { return callbackSaveFailure(env, connectCtx, 'discord', e); }
+      let synced = [];
+      try {
+        const out = await syncDiscordDestinations(env, upsertDestination, {
+          accessToken: data.access_token, connectionId: connId,
+          guildIdHint: url.searchParams.get('guild_id') || null,
+          ownerUserId: connectCtx?.ownerUserId || dcUser?.id || null, workspaceId: connectCtx?.workspaceId || null,
+        });
+        synced = out.destinations;
+        const profile = await discordUserProfile(env, data.access_token).catch(() => null);
+        if (profile?.id) await env.DB.prepare('UPDATE connections SET open_id = ? WHERE id = ?').bind(String(profile.id), connId).run().catch(() => {});
+      } catch (e) { return incompleteSync(env, connectCtx, connId); }
+      if (!synced?.length) return incompleteSync(env, connectCtx, connId);
+      if (connectCtx) {
+        if (!(await completeConnectAttempt(env, connectCtx))) return incompleteSync(env, connectCtx, connId);
+        return connectDoneResponse(env, connectCtx, 'discord', synced, [clearState]);
+      }
+      return new Response(metaCallbackPage({ ok: true, platform: 'Discord', destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': clearState } });
+    }
+    if (path === '/auth/telegram/start' && method === 'GET') {
+      const connectState = await connectAttemptState(env, request, url, 'telegram');
+      if (connectState === 'invalid') return connectInvalidPage();
+      const tgUser = connectState ? null : await currentUser(env, request).catch(() => null);
+      if (!connectState && !tgUser) return new Response(null, { status: 302, headers: { location: '/login' } });
+      const attemptId = connectState ? connectState.slice(5) : '';
+      return page('Hubungkan Telegram', `
+        <p>Hubungkan <strong>bot milikmu sendiri</strong> dari BotFather ke channel/group Telegram.
+        Bot harus menjadi administrator channel dengan hak <em>post messages</em>, atau anggota group yang boleh mengirim pesan.
+        Token bot disimpan terenkripsi dan tidak pernah ditampilkan lagi.</p>
+        <form method="post" action="/auth/telegram/connect">
+          <input type="hidden" name="connect_attempt" value="${attemptId}">
+          <p><label>Token bot dari BotFather<br><input name="bot_token" type="password" required autocomplete="off" placeholder="123456789:AA..."></label></p>
+          <p><label>Channel/group (@username, id numerik, atau tautan t.me publik)<br><input name="chat_id" required placeholder="@channelku"></label></p>
+          <p><button class="primary" type="submit">Validasi &amp; hubungkan Telegram</button></p>
+        </form>
+        <p>Telegram Bot API tidak menyediakan history/view channel umum; BeresKonten hanya menampilkan metadata chat, jumlah member, dan delivery lokal.</p>`);
+    }
+    if (path === '/auth/telegram/connect' && method === 'POST') {
+      const form = await request.formData().catch(() => null);
+      const attemptId = String(form?.get('connect_attempt') || '');
+      let connectCtx = null;
+      if (attemptId) {
+        const probe = new URL(url); probe.searchParams.set('state', 'bkcl_' + attemptId);
+        connectCtx = await connectContext(env, request, probe, 'telegram');
+        if (!connectCtx || connectCtx.invalid) return connectInvalidPage();
+      }
+      const tgUser = connectCtx ? null : await currentUser(env, request).catch(() => null);
+      if (!connectCtx && !tgUser) return new Response(null, { status: 302, headers: { location: '/login' } });
+      if (!tokenEncryptionKeyValid(env)) return callbackFailure(503, 'token_storage_unavailable');
+      const connId = crypto.randomUUID();
+      let savedConnection = false;
+      try {
+        const out = await connectTelegramBot(env, {
+          token: String(form?.get('bot_token') || '').trim(),
+          chatId: String(form?.get('chat_id') || '').trim(),
+          saveConnection: async (_env, conn) => {
+            const saved = await saveCallbackConnection(env, connectCtx, tgUser, connId, 'telegram',
+              conn.accessToken, null, conn.externalId, conn.scope, null);
+            savedConnection = true;
+            return saved;
+          },
+          upsertDestination,
+          opts: { ownerUserId: connectCtx?.ownerUserId || tgUser?.id || null, workspaceId: connectCtx?.workspaceId || null },
+        });
+        if (connectCtx) {
+          if (!(await completeConnectAttempt(env, connectCtx))) return incompleteSync(env, connectCtx, connId);
+          return connectDoneResponse(env, connectCtx, 'telegram', [out.destination]);
+        }
+        return new Response(metaCallbackPage({ ok: true, platform: 'Telegram', destinations: [out.destination] }),
+          { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      } catch (e) {
+        if (savedConnection) return incompleteSync(env, connectCtx, connId);
+        // Validasi form gagal: attempt connect-link tetap hidup agar klien
+        // bisa memperbaiki token/chat tanpa minta tautan baru.
+        return page('Telegram belum tersambung', `<p role="alert">${String(e.message || 'Validasi Telegram gagal').replace(/[<>&"]/g, '')}</p>
+          <p><a class="primary" href="/auth/telegram/start${attemptId ? '?connect_attempt=' + encodeURIComponent(attemptId) : ''}">Coba lagi</a></p>`);
+      }
+    }
     if (path === '/auth/logout') { await destroySession(env, request); const h = new Headers({ location: '/login' }); h.append('set-cookie', 'bk_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax'); h.append('set-cookie', 'bk_tiktok_conn=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax'); return new Response(null, { status: 302, headers: h }); }
       const brandAsset = brandAssetResponse(path); if (brandAsset) return brandAsset;
       if (path === '/googlef9f24a794e08daa6.html') return new Response('google-site-verification: googlef9f24a794e08daa6.html\n', { headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -3205,7 +3772,8 @@ async function handleRequestInner(request, env) {
           const spaces = await accessibleWorkspaces(env,{ id:apiUserId });
           const provider = analyticsProviders(env,apiUserId,{
             threadsConnection, connectionToken, instagramContext, facebookContext, youtubeContext,
-            thGet, igGet, ytGet, graphGetFallback, graphGet, linkedinInsights, pinterestInsights,
+            thGet, igGet, ytGet, graphGetFallback, graphGet, linkedinInsights, pinterestInsights, linkedinAudience, pinterestAudience,
+            xInsights, telegramInsights, discordInsights,
           });
           return json(await analyticsRequest({
             db:env.DB, user:apiUserId, spaces, provider, op:operation, path, query:url.searchParams, body,
@@ -3325,7 +3893,13 @@ async function handleRequestInner(request, env) {
             return json({ destination_id: destination?.id || null, platform: 'linkedin', profile: await linkedinProfile(env, token) });
           }
           if (path === '/v1/linkedin/posts' && method === 'GET') return json({ data: await linkedinPosts(env, destination, Math.min(Number(url.searchParams.get('limit')) || 25, 100), apiUserId) });
+          const liPostMatch = path.match(/^\/v1\/linkedin\/posts\/(.+)$/);
+          if (liPostMatch && method === 'GET') return json({ data: await linkedinPostById(env, destination, decodeURIComponent(liPostMatch[1]), apiUserId) });
           if (path === '/v1/linkedin/insights' && method === 'GET') return json(await linkedinInsights(env, destination, url.searchParams.get('post_id'), apiUserId));
+          if (path === '/v1/linkedin/publishing-limit' && method === 'GET') return json({ data: await linkedinPublishingLimit(env, destination, apiUserId) });
+          if (path === '/v1/linkedin/audience' && method === 'GET') return json({ data: await linkedinAudience(env, destination, apiUserId) });
+          if (path === '/v1/linkedin/comments' && method === 'GET') return json(await linkedinOrganizationComments(env, destination, url.searchParams.get('post_id'), { limit: url.searchParams.get('limit'), ownerUserId: apiUserId }));
+          if (path === '/v1/linkedin/comments' && method === 'POST') return json({ data: await linkedinOrganizationComment(env, destination, { postId: body.post_id || body.platform_post_id, text: body.text, parentCommentId: body.parent_comment_id || body.comment_id || null, ownerUserId: apiUserId }) }, 201);
           return fail(405, 'method_not_allowed', 'Method tidak didukung untuk ' + path);
         } catch (err) { return fail(err.status || (err.code === 'needs_reauth' ? 401 : 502), err.code || 'failed', err.message); }
       }
@@ -3367,10 +3941,113 @@ async function handleRequestInner(request, env) {
           }
           if (path === '/v1/pinterest/boards' && method === 'GET') {
             const token = await pinterestToken(env, destination?.connection_id, apiUserId);
-            return json({ data: await pinterestBoards(env, token, Math.min(Number(url.searchParams.get('limit')) || 100, 100)) });
+            const boards = await pinterestBoards(env, token, Math.min(Number(url.searchParams.get('limit')) || 100, 100));
+            return json({ data: boards.map(normalizePinterestBoard),
+              boards_write: (await pinterestPublishingLimit(env, destination, apiUserId)).boards_write });
+          }
+          if (path === '/v1/pinterest/boards' && method === 'POST') {
+            return json({ data: await pinterestCreateBoard(env, destination, body, apiUserId) }, 201);
           }
           if (path === '/v1/pinterest/pins' && method === 'GET') return json({ data: await pinterestPins(env, destination, Math.min(Number(url.searchParams.get('limit')) || 25, 100), apiUserId) });
+          const pinMatch = path.match(/^\/v1\/pinterest\/pins\/(.+)$/);
+          if (pinMatch && method === 'GET') return json({ data: await pinterestPinById(env, destination, decodeURIComponent(pinMatch[1]), apiUserId) });
           if (path === '/v1/pinterest/insights' && method === 'GET') return json(await pinterestInsights(env, destination, { pin_id: url.searchParams.get('pin_id'), start_date: url.searchParams.get('start_date'), end_date: url.searchParams.get('end_date'), metric_types: url.searchParams.get('metric_types'), ownerUserId: apiUserId }));
+          if (path === '/v1/pinterest/publishing-limit' && method === 'GET') return json({ data: await pinterestPublishingLimit(env, destination, apiUserId) });
+          if (path === '/v1/pinterest/audience' && method === 'GET') return json({ data: await pinterestAudience(env, destination, { start_date: url.searchParams.get('start_date'), end_date: url.searchParams.get('end_date'), ownerUserId: apiUserId }) });
+          return fail(405, 'method_not_allowed', 'Method tidak didukung untuk ' + path);
+        } catch (err) { return fail(err.status || (err.code === 'needs_reauth' ? 401 : 502), err.code || 'failed', err.message); }
+      }
+
+      if (path === '/v1/accounts/sync-x' && method === 'POST') {
+        try { const out = await syncXDestination(env, upsertDestination, { ownerUserId: apiUserId }); return json({ data: out.destinations, profile: out.profile }); }
+        catch (err) { return fail(err.status || (err.code === 'needs_reauth' ? 401 : 502), err.code || 'failed', err.message); }
+      }
+      if (path === '/v1/accounts/sync-discord' && method === 'POST') {
+        try { const out = await syncDiscordDestinations(env, upsertDestination, { ownerUserId: apiUserId, guildIdHint: body.guild_id || null }); return json({ data: out.destinations, notes: out.notes }); }
+        catch (err) { return fail(err.status || (err.code === 'needs_reauth' ? 401 : 502), err.code || 'failed', err.message); }
+      }
+      if (path === '/v1/accounts/sync-telegram' && method === 'POST') {
+        try {
+          const destination = await destinationByPlatform(env, 'telegram', body.destination_id, apiUserId);
+          const status = await telegramChatStatus(env, destination, apiUserId);
+          const saved = await upsertDestination(env, {
+            platform: 'telegram', name: status.chat.title || destination.name,
+            chat_id: status.chat.id, username: status.chat.username,
+            metadata: { kind: status.chat.type, title: status.chat.title, description: status.chat.description,
+              bot_id: status.bot.id, bot_username: status.bot.username, bot_status: status.bot_member_status,
+              can_post_messages: status.can_post_messages, member_count: status.member_count, connect_mode: status.connect_mode },
+          }, { ownerUserId: apiUserId, workspaceId: destination.workspace_id, connectionId: destination.connection_id });
+          return json({ data: [saved], status });
+        } catch (err) { return fail(err.status || (err.code === 'needs_reauth' ? 401 : 502), err.code || 'failed', err.message); }
+      }
+      if (path.startsWith('/v1/x/')) {
+        try {
+          const destId = url.searchParams.get('destination_id') || body.destination_id;
+          let destination = null;
+          try { destination = await destinationByPlatform(env, 'x', destId, apiUserId); }
+          catch (e) { if (destId || !['/v1/x/status', '/v1/x/quota', '/v1/x/cost-estimate'].includes(path)) throw e; }
+          if (path === '/v1/x/status' && method === 'GET') return json({ platform: 'x', configured: xConfigured(env), destination_id: destination?.id || null, note: xConfigured(env) ? 'X terkonfigurasi; posting berbayar pay-per-use dari kredit app pemilik.' : 'X belum dikonfigurasi: X_CLIENT_ID belum dipasang di Worker.' });
+          if (path === '/v1/x/quota' && method === 'GET') return json(await xQuota(env, destination, apiUserId));
+          if (path === '/v1/x/cost-estimate' && method === 'POST') return json(xCostEstimate({ text: body.text || body.content || '', threadParts: body.thread_parts || [], replyToId: body.reply_to_id || null }));
+          if (path === '/v1/x/profile' && method === 'GET') {
+            const token = await xToken(env, destination?.connection_id, apiUserId);
+            return json({ destination_id: destination?.id || null, platform: 'x', profile: await xProfile(env, token) });
+          }
+          if (path === '/v1/x/posts' && method === 'GET') return json(await xPosts(env, destination, { limit: Number(url.searchParams.get('limit')) || 25, paginationToken: url.searchParams.get('pagination_token') }, apiUserId));
+          if (path === '/v1/x/mentions' && method === 'GET') return json({ data: await xMentions(env, destination, { limit: Number(url.searchParams.get('limit')) || 25 }, apiUserId) });
+          if (path === '/v1/x/insights' && method === 'GET') return json(await xInsights(env, destination, { postId: url.searchParams.get('post_id'), limit: Number(url.searchParams.get('limit')) || 10 }, apiUserId));
+          if (path === '/v1/x/reply' && method === 'POST') {
+            if (!body.reply_to_id || !body.text) return fail(400, 'invalid', 'reply_to_id dan text wajib diisi');
+            return json({ ok: true, platform: 'x', ...(await xReply(env, destination, { text: body.text, replyToId: body.reply_to_id }, apiUserId)) });
+          }
+          return fail(405, 'method_not_allowed', 'Method tidak didukung untuk ' + path);
+        } catch (err) { return fail(err.status || (err.code === 'needs_reauth' ? 401 : 502), err.code || 'failed', err.message); }
+      }
+      if (path.startsWith('/v1/telegram/')) {
+        try {
+          const destId = url.searchParams.get('destination_id') || body.destination_id;
+          let destination = null;
+          try { destination = await destinationByPlatform(env, 'telegram', destId, apiUserId); }
+          catch (e) { if (destId || path !== '/v1/telegram/status') throw e; }
+          if (path === '/v1/telegram/status' && method === 'GET') {
+            return json(destination ? await telegramChatStatus(env, destination, apiUserId) : telegramStatus(env));
+          }
+          if (path === '/v1/telegram/history' && method === 'GET') return json(await telegramHistory(env, destination, apiUserId, { limit: Number(url.searchParams.get('limit')) || 25 }));
+          if (path === '/v1/telegram/insights' && method === 'GET') return json(await telegramInsights(env, destination, apiUserId));
+          if (path === '/v1/telegram/reply' && method === 'POST') {
+            if (!body.reply_to_id || !body.text) return fail(400, 'invalid', 'reply_to_id (message_id) dan text wajib diisi');
+            return json({ ok: true, platform: 'telegram', ...(await telegramReply(env, destination, { text: body.text, replyToId: body.reply_to_id }, apiUserId)) });
+          }
+          return fail(405, 'method_not_allowed', 'Method tidak didukung untuk ' + path);
+        } catch (err) { return fail(err.status || (err.code === 'needs_reauth' ? 401 : 502), err.code || 'failed', err.message); }
+      }
+      if (path.startsWith('/v1/discord/')) {
+        try {
+          const destId = url.searchParams.get('destination_id') || body.destination_id;
+          let destination = null;
+          try { destination = await destinationByPlatform(env, 'discord', destId, apiUserId); }
+          catch (e) { if (destId || !['/v1/discord/status', '/v1/discord/guilds'].includes(path)) throw e; }
+          if (path === '/v1/discord/status' && method === 'GET') return json({ platform: 'discord', configured: discordConfigured(env), destination_id: destination?.id || null, note: discordConfigured(env) ? 'Discord terkonfigurasi; bot diundang lewat OAuth dengan permission least-privilege.' : 'Discord belum dikonfigurasi: DISCORD_CLIENT_ID/DISCORD_CLIENT_SECRET/DISCORD_BOT_TOKEN belum lengkap di Worker.' });
+          if (path === '/v1/discord/profile' && method === 'GET') {
+            const token = await discordUserToken(env, destination?.connection_id, apiUserId);
+            return json({ destination_id: destination?.id || null, platform: 'discord', profile: await discordUserProfile(env, token) });
+          }
+          if (path === '/v1/discord/guilds' && method === 'GET') {
+            const token = await discordUserToken(env, destination?.connection_id, apiUserId);
+            const [mine, bots] = await Promise.all([discordUserGuilds(env, token), discordBotGuilds(env)]);
+            const botSet = new Set(bots.map((g) => String(g.id)));
+            return json({ data: mine.map((g) => ({ id: g.id, name: g.name, icon: g.icon || null, owner: Boolean(g.owner), permissions: g.permissions, bot_present: botSet.has(String(g.id)) })) });
+          }
+          if (path === '/v1/discord/channels' && method === 'GET') {
+            const { results } = await env.DB.prepare("SELECT * FROM destinations WHERE platform = 'discord' AND user_id = ? ORDER BY name LIMIT 100").bind(apiUserId).all().catch(() => ({ results: [] }));
+            return json({ data: (results || []).map(publicDestination) });
+          }
+          if (path === '/v1/discord/posts' && method === 'GET') return json({ data: await discordMessages(env, destination, { limit: Number(url.searchParams.get('limit')) || 25, before: url.searchParams.get('before') }, apiUserId) });
+          if (path === '/v1/discord/insights' && method === 'GET') return json(await discordInsights(env, destination, apiUserId));
+          if (path === '/v1/discord/reply' && method === 'POST') {
+            if (!body.reply_to_id || !body.text) return fail(400, 'invalid', 'reply_to_id (message_id) dan text wajib diisi');
+            return json({ ok: true, platform: 'discord', ...(await discordReply(env, destination, { text: body.text, replyToId: body.reply_to_id }, apiUserId)) });
+          }
           return fail(405, 'method_not_allowed', 'Method tidak didukung untuk ' + path);
         } catch (err) { return fail(err.status || (err.code === 'needs_reauth' ? 401 : 502), err.code || 'failed', err.message); }
       }
@@ -3383,11 +4060,32 @@ async function handleRequestInner(request, env) {
             return json({ platform: 'youtube', channel: (d.items || [])[0] || null });
           }
           if (path === '/v1/youtube/videos' && method === 'GET') {
+            const destId = url.searchParams.get('destination_id') || body.destination_id || null;
+            if (destId) {
+              const dest = await ownedDestination(env, apiUserId, destId);
+              if (!dest || dest.platform !== 'youtube') return fail(404, 'not_found', 'Akun YouTube tidak ditemukan');
+              const page = await wavePlatformPage(env, apiUserId, dest,
+                { cursor: url.searchParams.get('cursor'), limit });
+              return json({ data: page.data, next_cursor: page.has_more ? page.cursor : null, source: page.source });
+            }
             const ch = (await ytGet('channels?part=contentDetails&mine=true', token)).items?.[0];
             const uploads = ch?.contentDetails?.relatedPlaylists?.uploads;
             if (!uploads) return json({ data: [] });
-            const pl = await ytGet(`playlistItems?part=snippet,contentDetails&playlistId=${uploads}&maxResults=${limit}`, token);
-            return json({ data: (pl.items || []).map(i => ({ video_id: i.contentDetails?.videoId, title: i.snippet?.title, published_at: i.snippet?.publishedAt, thumbnail_url: i.snippet?.thumbnails?.medium?.url || null })) });
+            const pageToken = url.searchParams.get('cursor');
+            const pl = await ytGet(`playlistItems?part=snippet,contentDetails&playlistId=${encodeURIComponent(uploads)}&maxResults=${limit}${pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : ''}`, token);
+            const ids = (pl.items || []).map(i => i.contentDetails?.videoId).filter(Boolean);
+            const videos = ids.length
+              ? (await ytGet(`videos?part=snippet,statistics,contentDetails,status&id=${ids.map(encodeURIComponent).join(',')}`, token)).items || [] : [];
+            const byId = new Map(videos.map(v => [v.id, v]));
+            return json({ data: ids.map(id => { const v = byId.get(id) || {}; return {
+              video_id: id, title: v.snippet?.title || null, description: v.snippet?.description || null,
+              published_at: v.snippet?.publishedAt || null,
+              thumbnail_url: v.snippet?.thumbnails?.medium?.url || null,
+              duration: v.contentDetails?.duration || null,
+              privacy_status: v.status?.privacyStatus || null,
+              statistics: v.statistics || null,
+              share_url: 'https://www.youtube.com/watch?v=' + id }; }),
+              next_cursor: pl.nextPageToken || null });
           }
           if (path === '/v1/youtube/video-status' && method === 'GET') {
             const vid = url.searchParams.get('video_id'); if (!vid) return fail(400, 'invalid', 'video_id wajib diisi');
@@ -3417,7 +4115,10 @@ async function handleRequestInner(request, env) {
             if (!res.ok || !d.id) throw platformError(d.error?.message || ('Balas komentar YouTube gagal HTTP ' + res.status + ' (butuh scope youtube.force-ssl)'), res.status);
             return json({ ok: true, id: d.id, platform: 'youtube' });
           }
-          if (path === '/v1/youtube/quota' && method === 'GET') return json({ platform: 'youtube', note: 'YouTube tidak menyediakan API sisa kuota. Kuota bawaan proyek 10.000 unit/hari; upload video 1.600 unit, baca daftar 1 unit, komentar 1-50 unit. Cek pemakaian di Google Cloud Console > YouTube Data API v3 > Quotas.', default_daily_units: 10000, upload_units: 1600 });
+          if (path === '/v1/youtube/quota' && method === 'GET') {
+            const destId = url.searchParams.get('destination_id') || body.destination_id || null;
+            return json(youtubeQuotaInfo(destId ? await localTodayUtc(env, destId) : null));
+          }
         } catch (err) { return fail(err.status || (err.code === 'needs_reauth' ? 401 : 502), err.code || 'failed', err.message); }
       }
       const socialErr = (err) => fail(err.status || (err.code === 'needs_reauth' ? 401 : 502), err.code || 'failed', err.message);
@@ -3426,21 +4127,57 @@ async function handleRequestInner(request, env) {
           const { destination, userId, token } = await threadsContext(env, url.searchParams.get('destination_id') || body.destination_id, apiUserId);
           const limit = Math.min(Number(url.searchParams.get('limit')) || 25, 100);
           if (path === '/v1/threads/profile' && method === 'GET') return json({ destination_id: destination?.id || null, platform: 'threads', profile: await thGet('me?fields=id,username,name,threads_profile_picture_url,threads_biography', token) });
-          if (path === '/v1/threads/posts' && method === 'GET') return json({ data: (await thGet(`${graphId(userId)}/threads?fields=id,media_type,media_url,permalink,owner,username,text,timestamp,shortcode,thumbnail_url,children,is_quote_post&limit=${limit}`, token)).data || [] });
+          if (path === '/v1/threads/posts' && method === 'GET') {
+            const after = url.searchParams.get('cursor');
+            const raw = await thGet(`${graphId(userId)}/threads?fields=${WAVE_FIELDS.threads}&limit=${limit}${after ? '&after=' + encodeURIComponent(after) : ''}`, token);
+            return json({ data: raw.data || [], next_cursor: raw.paging?.next ? raw.paging?.cursors?.after || null : null });
+          }
           if (path === '/v1/threads/insights' && method === 'GET') {
             const metric = url.searchParams.get('metric') || 'views,likes,replies,reposts,quotes,followers_count';
             return json({ destination_id: destination?.id || null, platform: 'threads', data: (await thGet(`${graphId(userId)}/threads_insights?metric=${encodeURIComponent(metric)}`, token)).data || [] });
           }
           if (path === '/v1/threads/quota' && method === 'GET') return json({ destination_id: destination?.id || null, platform: 'threads', data: (await thGet(`${graphId(userId)}/threads_publishing_limit?fields=quota_usage,config`, token)).data || [] });
-          if (path === '/v1/threads/mentions' && method === 'GET') return json({ data: (await thGet(`${graphId(userId)}/mentions?fields=id,username,text,permalink,timestamp&limit=${limit}`, token)).data || [] });
+          if (path === '/v1/threads/mentions' && method === 'GET') {
+            const after = url.searchParams.get('cursor');
+            const raw = await thGet(`${graphId(userId)}/mentions?fields=${WAVE_FIELDS.threads}&limit=${limit}${after ? '&after=' + encodeURIComponent(after) : ''}`, token);
+            return json({ data: raw.data || [], next_cursor: raw.paging?.next ? raw.paging?.cursors?.after || null : null,
+              note: 'Status open/ignored/replied lokal tersedia di GET /v1/mentions.' });
+          }
           if (path === '/v1/threads/replies' && method === 'GET') {
             const postId = url.searchParams.get('post_id'); if (!postId) return fail(400, 'invalid', 'post_id wajib diisi');
             const kind = url.searchParams.get('conversation') ? 'conversation' : 'replies';
-            return json({ data: (await thGet(`${graphId(postId)}/${kind}?fields=id,username,text,permalink,timestamp,media_type&limit=${limit}`, token)).data || [] });
+            const after = url.searchParams.get('cursor');
+            const raw = await thGet(`${graphId(postId)}/${kind}?fields=${WAVE_FIELDS.threads}&limit=${limit}${after ? '&after=' + encodeURIComponent(after) : ''}`, token);
+            let data = raw.data || [];
+            const q = (url.searchParams.get('q') || '').trim().toLowerCase();
+            if (q) data = data.filter(r => String(r.text || '').toLowerCase().includes(q)
+              || String(r.username || '').toLowerCase().includes(q));
+            return json({ data, next_cursor: raw.paging?.next ? raw.paging?.cursors?.after || null : null,
+              ...(q ? { filtered_locally: true, note: 'Threads API tidak membuka pencarian balasan; q menyaring halaman balasan resmi ini.' } : {}) });
           }
           if (path === '/v1/threads/reply' && method === 'POST') {
             if (!body.post_id || !body.text) return fail(400, 'invalid', 'post_id dan text wajib diisi');
-            if (body.media_url) { try { validatePublicHttpsUrl(body.media_url, 'media_url'); } catch (e) { return fail(400, e.code, e.message); } } const c = await graphCall(`https://graph.threads.net/v1.0/${graphId(userId)}/threads`, token, { media_type: body.media_url ? 'IMAGE' : 'TEXT', ...(body.media_url ? { image_url: body.media_url } : {}), text: body.text, reply_to_id: body.post_id });
+            const replyMedia = Array.isArray(body.media_items) && body.media_items.length
+              ? body.media_items : body.media_url ? [{ url: body.media_url, type: body.media_type }] : [];
+            for (const item of replyMedia) {
+              try { validatePublicHttpsUrl(item.url, 'media_url'); } catch (e) { return fail(400, e.code, e.message); }
+            }
+            let replyPlan;
+            try {
+              replyPlan = threadsPlan(replyMedia, body.text, {
+                ...(body.poll_options ? { poll_options: body.poll_options } : {}),
+                ...(body.link_url ? { link_url: body.link_url } : {}),
+                ...(body.reply_control ? { reply_control: body.reply_control } : {}),
+                ...(body.topic_tag ? { topic_tag: body.topic_tag } : {}),
+              }, body.post_id);
+            } catch (e) { return fail(e.status || 422, e.code || 'unsupported_post_content', e.message); }
+            const replyChildren = [];
+            for (const childPayload of replyPlan.childPayloads) {
+              const child = await graphCall(`https://graph.threads.net/v1.0/${graphId(userId)}/threads`, token, childPayload);
+              replyChildren.push(String(child.id));
+            }
+            const c = await graphCall(`https://graph.threads.net/v1.0/${graphId(userId)}/threads`, token,
+              { ...replyPlan.parentPayload, ...(replyChildren.length ? { children: replyChildren } : {}) });
             await new Promise(r => setTimeout(r, 30000));
             for (let i = 0; i < 12; i++) { const st = await graphGet(`https://graph.threads.net/v1.0/${graphId(c.id)}?fields=status,error_message`, token).catch(() => null); if (!st || st.status === 'FINISHED') break; if (st.status === 'ERROR' || st.status === 'EXPIRED') return fail(400, 'platform_error', 'Container Threads gagal: ' + (st.error_message || st.status)); await new Promise(r => setTimeout(r, 5000)); }
             const pub = await graphCall(`https://graph.threads.net/v1.0/${graphId(userId)}/threads_publish`, token, { creation_id: c.id });
@@ -3458,7 +4195,28 @@ async function handleRequestInner(request, env) {
           const { destination, igId, token } = await instagramContext(env, url.searchParams.get('destination_id') || body.destination_id, apiUserId);
           const limit = Math.min(Number(url.searchParams.get('limit')) || 25, 100);
           if (path === '/v1/instagram/profile' && method === 'GET') return json({ destination_id: destination.id, platform: 'instagram', profile: await igGet(`${graphId(igId)}?fields=id,username,name,profile_picture_url,biography,website,followers_count,follows_count,media_count`, token) });
-          if (path === '/v1/instagram/media' && method === 'GET') return json({ data: (await igGet(`${graphId(igId)}/media?fields=id,caption,media_type,media_url,permalink,thumbnail_url,timestamp,username,like_count,comments_count&limit=${limit}`, token)).data || [] });
+          if (path === '/v1/instagram/media' && method === 'GET') {
+            const after = url.searchParams.get('cursor');
+            const raw = await igGet(`${graphId(igId)}/media?fields=${WAVE_FIELDS.instagram}&limit=${limit}${after ? '&after=' + encodeURIComponent(after) : ''}`, token);
+            return json({ data: raw.data || [], next_cursor: raw.paging?.next ? raw.paging?.cursors?.after || null : null });
+          }
+          if (path === '/v1/instagram/stories' && method === 'GET') {
+            const raw = await igGet(`${graphId(igId)}/stories?fields=id,media_type,media_product_type,media_url,permalink,thumbnail_url,timestamp,username&limit=${limit}`, token);
+            return json({ destination_id: destination.id, platform: 'instagram', data: raw.data || [],
+              note: 'Story aktif 24 jam; insight hanya tersedia selama story hidup dan dapat ditolak Meta bila penonton terlalu sedikit.' });
+          }
+          if (path === '/v1/instagram/story-insights' && method === 'GET') {
+            const mediaId = url.searchParams.get('media_id'); if (!mediaId) return fail(400, 'invalid', 'media_id wajib diisi');
+            const allowed = ['views', 'reach', 'replies', 'shares', 'navigation', 'follows', 'profile_visits', 'profile_activity', 'reposts', 'total_interactions'];
+            const metrics = (url.searchParams.get('metric') || 'views,reach,replies,shares,total_interactions')
+              .split(',').map(m => m.trim()).filter(Boolean);
+            if (!metrics.length || metrics.some(m => !allowed.includes(m))) {
+              return fail(400, 'invalid_metric', 'Metrik story: ' + allowed.join(', '));
+            }
+            const breakdown = metrics.includes('navigation') ? '&breakdown=story_navigation_action_type' : '';
+            return json({ media_id: mediaId, platform: 'instagram',
+              data: (await igGet(`${graphId(mediaId)}/insights?metric=${encodeURIComponent(metrics.join(','))}${breakdown}`, token)).data || [] });
+          }
           if (path === '/v1/instagram/insights' && method === 'GET') {
             const metric = url.searchParams.get('metric') || 'reach,profile_views,accounts_engaged,total_interactions';
             const period = url.searchParams.get('period') || 'day';
@@ -3485,6 +4243,55 @@ async function handleRequestInner(request, env) {
           }
         } catch (err) { return socialErr(err); }
       }
+      if (path.startsWith('/v1/facebook/')) {
+        try {
+          const { destination, pageId, token, metaToken } = await facebookContext(env, url.searchParams.get('destination_id') || body.destination_id, apiUserId);
+          const limit = Math.min(Number(url.searchParams.get('limit')) || 25, 100);
+          const fb = (suffix) => graphGetFallback(`https://graph.facebook.com/v21.0/${graphId(pageId)}${suffix}`, token, metaToken);
+          if (path === '/v1/facebook/profile' && method === 'GET') return json({ destination_id: destination.id, platform: 'facebook', profile: await fb('?fields=id,name,username,about,description,category,link,website,followers_count,fan_count,picture{url},cover{source},is_published,verification_status') });
+          if (path === '/v1/facebook/posts' && method === 'GET') {
+            const after = url.searchParams.get('cursor');
+            const raw = await fb(`/published_posts?fields=${encodeURIComponent(WAVE_FIELDS.facebook)}&limit=${limit}${after ? '&after=' + encodeURIComponent(after) : ''}`);
+            const known = await knownDeliveries(env, destination.id);
+            return json({ data: (raw.data || []).map(r => normalizeWavePost('facebook', r, destination, known)),
+              next_cursor: raw.paging?.next ? raw.paging?.cursors?.after || null : null });
+          }
+          if (path === '/v1/facebook/insights' && method === 'GET') {
+            const allowed = ['page_media_view', 'page_total_media_view_unique', 'page_post_engagements', 'page_views_total', 'page_follows', 'page_follows_country', 'page_follows_city', 'page_video_views'];
+            const metrics = (url.searchParams.get('metric') || 'page_media_view,page_post_engagements,page_views_total,page_follows')
+              .split(',').map(m => m.trim()).filter(Boolean);
+            if (!metrics.length || metrics.some(m => !allowed.includes(m))) {
+              return fail(400, 'invalid_metric', 'Metrik Fanspage: ' + allowed.join(', '));
+            }
+            const period = metrics.some(m => m.endsWith('_country') || m.endsWith('_city')) ? 'lifetime' : 'day';
+            return json({ destination_id: destination.id, platform: 'facebook',
+              data: (await fb(`/insights?metric=${encodeURIComponent(metrics.join(','))}&period=${period}`)).data || [] });
+          }
+          if (path === '/v1/facebook/quota' && method === 'GET') {
+            return json({ data: await wavePublishingLimit(env, apiUserId, destination) });
+          }
+          if (path === '/v1/facebook/comments' && method === 'GET') {
+            const postId = url.searchParams.get('post_id');
+            if (postId) {
+              if (String(postId).includes('_') && !String(postId).startsWith(String(pageId) + '_')) return fail(404, 'not_found', 'Post Fanspage tidak ditemukan untuk akun ini');
+              const raw = await graphGetFallback(`https://graph.facebook.com/v21.0/${graphId(postId)}/comments?fields=id,message,from{id,name},created_time,like_count,comment_count,is_hidden,permalink_url&limit=${limit}`, token, metaToken);
+              return json({ data: raw.data || [], next_cursor: raw.paging?.next ? raw.paging?.cursors?.after || null : null });
+            }
+            const feed = await fb(`/published_posts?fields=id,permalink_url,comments.limit(50){id,message,from{id,name},created_time,like_count,comment_count,is_hidden,permalink_url}&limit=${Math.min(limit, 25)}`);
+            const data = [];
+            for (const post of feed.data || []) for (const c of post.comments?.data || []) {
+              data.push({ ...c, post_id: post.id, permalink: c.permalink_url || post.permalink_url || null, platform: 'facebook' });
+            }
+            return json({ data });
+          }
+          if (path === '/v1/facebook/reply' && method === 'POST') {
+            const commentId = body.comment_id || body.id;
+            if (!commentId || !body.text) return fail(400, 'invalid', 'comment_id dan text wajib diisi');
+            const r = await graphCall(`https://graph.facebook.com/v21.0/${graphId(commentId)}/comments`, token, { message: body.text });
+            return json({ ok: true, id: r.id, platform: 'facebook' });
+          }
+        } catch (err) { return socialErr(err); }
+      }
       // --- Komentar & inbox terpadu (state lokal engagement) ---
       if (path === '/v1/comments' || path.startsWith('/v1/comments/')
           || path.startsWith('/v1/inbox/')) {
@@ -3503,7 +4310,7 @@ async function handleRequestInner(request, env) {
             const wanted = Array.isArray(body.account_ids)
               ? body.account_ids.map(String).slice(0, 100) : null;
             let destinations = await engagementDestinations(env, apiUserId, wsIds,
-              ['facebook', 'instagram', 'youtube', 'threads', 'tiktok', 'linkedin', 'pinterest']);
+              ['facebook', 'instagram', 'youtube', 'threads', 'tiktok', 'linkedin', 'pinterest', 'x', 'discord', 'telegram']);
             if (wanted) destinations = destinations.filter((d) => wanted.includes(d.id));
             if (body.platform) destinations = destinations.filter((d) => d.platform === body.platform);
             const result = await syncEngagement(env, {
@@ -3543,6 +4350,14 @@ async function handleRequestInner(request, env) {
                     return mutateTikTokBusinessComment(env, destination, 'reply', {
                       video_id: row.platform_post_id, comment_id: row.platform_comment_id, text: message });
                   }
+                  if (row.platform === 'linkedin') {
+                    const destination = await ownedDestination(env, apiUserId, row.destination_id);
+                    if (!destination) throw Object.assign(new Error('Akun LinkedIn tidak ditemukan'), { code: 'not_found', status: 404 });
+                    const out = await linkedinOrganizationComment(env, destination, {
+                      postId: row.platform_post_id, text: message,
+                      parentCommentId: row.platform_comment_id || null, ownerUserId: apiUserId });
+                    return { id: out.comment_id };
+                  }
                   if (row.platform === 'threads' || row.platform === 'youtube') {
                     const target = row.platform === 'threads' ? '/v1/threads/reply' : '/v1/youtube/reply';
                     const payload = row.platform === 'threads'
@@ -3558,6 +4373,13 @@ async function handleRequestInner(request, env) {
                       new Error(data.error?.message || 'Balas komentar gagal'),
                       { code: data.error?.code || 'failed', status: inner.status });
                     return data;
+                  }
+                  if (['x', 'discord', 'telegram'].includes(row.platform)) {
+                    const destination = await ownedDestination(env, apiUserId, row.destination_id);
+                    if (!destination) throw Object.assign(new Error('Akun tujuan tidak ditemukan'), { code: 'not_found', status: 404 });
+                    const replyFn = row.platform === 'x' ? xReply : row.platform === 'discord' ? discordReply : telegramReply;
+                    const result = await replyFn(env, destination, { text: message, replyToId: row.platform_comment_id }, apiUserId);
+                    return { id: result.provider_message_id };
                   }
                   throw Object.assign(new Error(`Balas komentar ${row.platform} belum didukung`),
                     { code: 'platform_not_supported', status: 422 });
@@ -3576,6 +4398,22 @@ async function handleRequestInner(request, env) {
                   if (action === 'hide' && row.platform === 'instagram') {
                     const { token } = await instagramContext(env, row.destination_id, apiUserId);
                     return graphCall(`https://graph.facebook.com/v21.0/${graphId(row.platform_comment_id)}`, token, { hide: v });
+                  }
+                  if (action === 'hide' && row.platform === 'threads') {
+                    const { token } = await threadsContext(env, row.destination_id, apiUserId);
+                    return graphCall(`https://graph.threads.net/v1.0/${graphId(row.platform_comment_id)}/manage_reply`, token, { hide: v });
+                  }
+                  if (action === 'hide' && row.platform === 'youtube') {
+                    const { token } = await youtubeContext(env, row.destination_id, apiUserId);
+                    const res = await fetch('https://www.googleapis.com/youtube/v3/comments/setModerationStatus?'
+                      + new URLSearchParams({ id: row.platform_comment_id,
+                          moderationStatus: v ? 'rejected' : 'published' }),
+                      { method: 'POST', headers: { authorization: 'Bearer ' + token } });
+                    if (!res.ok) {
+                      const data = await res.json().catch(() => ({}));
+                      throw platformError(data.error?.message || `Moderasi komentar YouTube gagal HTTP ${res.status} (butuh scope youtube.force-ssl)`, res.status);
+                    }
+                    return { ok: true };
                   }
                   if (action === 'like' && row.platform === 'facebook') {
                     const { token } = await facebookContext(env, row.destination_id, apiUserId);
@@ -3653,7 +4491,7 @@ async function handleRequestInner(request, env) {
                 return json(await sendDm(env, {
                   ...engArgs, conversationId: id, body,
                   idempotencyKey: request.headers.get('idempotency-key'),
-                  action: (conv, message) => dmPlatformAction(env, apiUserId, conv, message),
+                  action: (conv, message, attachment) => dmPlatformAction(env, apiUserId, conv, message, attachment),
                 }), 201);
               } catch (err) {
                 if (err.message_row) {
@@ -3687,7 +4525,7 @@ async function handleRequestInner(request, env) {
             try {
               return json(await retryDm(env, {
                 ...engArgs, messageId: decodeURIComponent(msgMatch[1]),
-                action: (conv, message) => dmPlatformAction(env, apiUserId, conv, message),
+                action: (conv, message, attachment) => dmPlatformAction(env, apiUserId, conv, message, attachment),
               }));
             } catch (err) {
               if (err.message_row) {
@@ -3698,8 +4536,32 @@ async function handleRequestInner(request, env) {
             }
           }
           if (msgMatch && msgMatch[2] === 'react' && method === 'POST') {
-            return fail(422, 'platform_not_supported',
-              'Reaksi DM tidak disediakan API resmi Meta yang terhubung saat ini');
+            const reaction = body.remove === true || body.reaction === null ? null
+              : typeof body.reaction === 'string' ? body.reaction.trim() : '';
+            if (reaction !== null && !['love', 'like', 'laugh', 'wow', 'sad', 'angry', 'dislike'].includes(reaction)
+                && [...reaction].length > 2) {
+              return fail(400, 'invalid_reaction', 'reaction wajib love/like/laugh/wow/sad/angry/dislike, satu emoji, atau remove:true');
+            }
+            const { message, conv } = await getDmMessage(env,
+              { ...engArgs, messageId: decodeURIComponent(msgMatch[1]) });
+            if (!['instagram', 'facebook'].includes(conv.platform)) {
+              return fail(422, 'platform_not_supported', `Reaksi DM ${conv.platform} tidak disediakan API resmi yang terhubung`);
+            }
+            if (!message.platform_message_id || !conv.contact_platform_id) {
+              return fail(422, 'platform_message_missing', 'Pesan belum punya id platform/kontak untuk direaksi');
+            }
+            const payload = dmReactionPayload(conv.contact_platform_id, message.platform_message_id, reaction);
+            if (conv.platform === 'instagram') {
+              const { igId, token } = await instagramContext(env, conv.destination_id, apiUserId);
+              await graphCall(`https://graph.facebook.com/v21.0/${graphId(igId)}/messages`, token, payload);
+            } else {
+              const { pageId, token } = await facebookContext(env, conv.destination_id, apiUserId);
+              await graphCall(`https://graph.facebook.com/v21.0/${graphId(pageId)}/messages`, token,
+                { ...payload, messaging_type: 'RESPONSE' });
+            }
+            const updated = await setDmReaction(env,
+              { ...engArgs, messageId: message.id, reaction });
+            return json({ ok: true, data: updated });
           }
           const attMatch = path.match(/^\/v1\/inbox\/messages\/([^/]+)\/attachments\/(\d+)$/);
           if (attMatch && method === 'GET') {
@@ -3887,11 +4749,12 @@ async function handleRequestInner(request, env) {
       const contactMatch = path.match(/^\/v1\/accounts\/([^/]+)\/contacts\/([^/]+)$/);
       if (contactMatch && method === 'GET') {
         const destination = await ownedDestination(env, apiUserId, decodeURIComponent(contactMatch[1]));
-        if (!destination || destination.platform !== 'instagram') return fail(404, 'not_found', 'Akun Instagram tidak ditemukan');
+        if (!destination || !['instagram', 'facebook'].includes(destination.platform)) return fail(404, 'not_found', 'Akun Instagram/Facebook tidak ditemukan');
         const wsIds = await accessibleWsIds(env, apiUserId);
-        const contact = await getInstagramContact(env, { userId: apiUserId, workspaceIds: wsIds,
-          destinationId: destination.id, contactPlatformId: decodeURIComponent(contactMatch[2]) });
-        return contact ? json({ data: contact }) : fail(404, 'not_found', 'Kontak Instagram belum pernah tersinkronisasi dari percakapan DM akun ini');
+        const contact = await getDmContact(env, { userId: apiUserId, workspaceIds: wsIds,
+          destinationId: destination.id, platform: destination.platform,
+          contactPlatformId: decodeURIComponent(contactMatch[2]) });
+        return contact ? json({ data: contact }) : fail(404, 'not_found', 'Kontak belum pernah tersinkronisasi dari percakapan DM akun ini');
       }
       const tiktokBusinessMatch = path.match(/^\/v1\/accounts\/([^/]+)\/tiktok-business\/(status|comments|comments\/reply|comments\/like|comments\/hide|comments\/delete|insights\/account|insights\/videos|audience|webhook\/subscribe)$/);
       if (tiktokBusinessMatch) {
@@ -3970,96 +4833,178 @@ async function handleRequestInner(request, env) {
           if (tiktokMatch[2] === 'videos') return json(await tiktokVideos(token, { cursor: url.searchParams.get('cursor'), limit: url.searchParams.get('limit') }));
         } catch (err) { return fail(err.status || 502, err.code || 'tiktok_failed', err.message); }
       }
-      const tikTokExact = path.match(/^\/v1\/accounts\/([^/]+)\/(best-times|history|posts)(?:\/([^/]+)(\/media)?)?$/);
-      if (tikTokExact && method === 'GET') {
-        const destination = await ownedDestination(env, apiUserId, decodeURIComponent(tikTokExact[1]));
-        if (!destination || destination.platform !== 'tiktok') return fail(404, 'not_found', 'Akun TikTok tidak ditemukan');
+      const accountExact = path.match(/^\/v1\/accounts\/([^/]+)\/(best-times|history|posts|publishing-limit|stories|boards)(?:\/([^/]+)(\/media)?)?$/);
+      const waveLimit = path.match(/^\/v1\/accounts\/([^/]+)\/(instagram|facebook|threads|youtube|linkedin|pinterest)\/publishing-limit$/);
+      const ALL_PLATFORMS = ['tiktok', ...WAVE_PLATFORMS, 'linkedin', 'pinterest'];
+      if ((accountExact || waveLimit) && (method === 'GET' || (accountExact?.[2] === 'boards' && method === 'POST'))) {
+        const match = accountExact || waveLimit;
+        const kind = waveLimit ? 'publishing-limit' : accountExact[2];
+        const destination = await ownedDestination(env, apiUserId, decodeURIComponent(match[1]));
+        if (!destination || !ALL_PLATFORMS.includes(destination.platform)
+            || (waveLimit && destination.platform !== waveLimit[2])
+            || (kind === 'boards' && destination.platform !== 'pinterest')) {
+          return fail(404, 'not_found', 'Akun tidak ditemukan untuk rute ini');
+        }
         try {
-          const token = await connectionToken(env, 'tiktok', {
-            connectionId: destination.connection_id, ownerUserId: apiUserId, destination,
-          });
-          if (!token) return fail(401, 'needs_reauth', 'TikTok belum terhubung atau token kedaluwarsa');
-          if (tikTokExact[2] === 'best-times') {
-            const videos = [];
-            let cursor; let truncated = false;
+          if (kind === 'boards') {
+            if (method === 'POST') return json({ data: await pinterestCreateBoard(env, destination, body, apiUserId) }, 201);
+            const token = await pinterestToken(env, destination.connection_id, apiUserId);
+            const boards = await pinterestBoards(env, token, Math.min(Number(url.searchParams.get('limit')) || 100, 100));
+            return json({ data: boards.map(normalizePinterestBoard), account_id: destination.id,
+              boards_write: (await pinterestPublishingLimit(env, destination, apiUserId)).boards_write });
+          }
+          if (kind === 'publishing-limit') {
+            if (destination.platform === 'tiktok') {
+              const token = await connectionToken(env, 'tiktok', { connectionId: destination.connection_id, ownerUserId: apiUserId, destination });
+              if (!token) return fail(401, 'needs_reauth', 'TikTok belum terhubung atau token kedaluwarsa');
+              return json({ data: { account_id: destination.id, platform: 'tiktok',
+                ...(await tiktokPublishingLimit(token, env)), local_today_utc: await localTodayUtc(env, destination.id) } });
+            }
+            if (destination.platform === 'linkedin') return json({ data: await linkedinPublishingLimit(env, destination, apiUserId) });
+            if (destination.platform === 'pinterest') return json({ data: await pinterestPublishingLimit(env, destination, apiUserId) });
+            return json({ data: await wavePublishingLimit(env, apiUserId, destination) });
+          }
+          if (kind === 'stories') {
+            if (destination.platform !== 'instagram') return fail(422, 'platform_not_supported', `Stories ${destination.platform} tidak dibuka API resmi yang terhubung`);
+            const { igId, token } = await instagramContext(env, destination.id, apiUserId);
+            const raw = await igGet(`${graphId(igId)}/stories?fields=id,media_type,media_product_type,media_url,permalink,thumbnail_url,timestamp,username&limit=100`, token);
+            return json({ data: raw.data || [], account_id: destination.id, platform: 'instagram',
+              note: 'Story aktif 24 jam; insight lewat /v1/instagram/story-insights selama story hidup.' });
+          }
+          if (destination.platform === 'tiktok') {
+            const token = await connectionToken(env, 'tiktok', { connectionId: destination.connection_id, ownerUserId: apiUserId, destination });
+            if (!token) return fail(401, 'needs_reauth', 'TikTok belum terhubung atau token kedaluwarsa');
+            if (kind === 'best-times') {
+              const videos = []; let cursor; let truncated = false;
+              const days = Math.min(Math.max(Number(url.searchParams.get('days')) || 90, 7), 365);
+              const cutoff = Date.now() - days * 86400000;
+              for (let page = 0; page < 25; page++) {
+                const result = await tiktokVideos(token, { cursor, limit: 20 });
+                videos.push(...result.data);
+                const oldest = Math.min(...result.data.map((v) => Number(v.create_time) * 1000).filter(Number.isFinite));
+                if (!result.has_more || !result.cursor || oldest < cutoff) { truncated = Boolean(result.has_more && oldest >= cutoff); break; }
+                cursor = result.cursor; if (page === 24) truncated = true;
+              }
+              return json({ data: { account_id: destination.id, platform: 'tiktok', truncated,
+                ...tikTokBestTimes(videos, { timezone: url.searchParams.get('timezone') || 'Asia/Jakarta', days }) } });
+            }
+            if (accountExact[3]) {
+              const video = await tiktokVideo(token, decodeURIComponent(accountExact[3]));
+              const known = await knownTikTokDeliveries(env, destination.id);
+              const post = normalizeTikTokPlatformPost(video, destination, known);
+              return json({ data: accountExact[4] ? { account_id: destination.id, platform_post_id: post.platform_post_id,
+                ...post.media, share_url: post.share_url, embed_link: post.embed_link } : post });
+            }
+            const page = await tikTokPlatformPage(env, apiUserId, destination, { cursor: url.searchParams.get('cursor'), limit: url.searchParams.get('limit') || 20 });
+            return json({ ...page, next_cursor: page.has_more ? page.cursor : null });
+          }
+          if (['linkedin', 'pinterest'].includes(destination.platform)) {
+            const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 25, 1), 100);
+            if (kind === 'best-times') {
+              const page = await platformHistoryPage(env, apiUserId, destination, { limit: 100 });
+              const days = Math.min(Math.max(Number(url.searchParams.get('days')) || 90, 7), 365);
+              return json({ data: { account_id: destination.id, truncated: page.data.length >= 100,
+                ...platformBestTimes(page.data, { timezone: url.searchParams.get('timezone') || 'Asia/Jakarta', days, platform: destination.platform }) } });
+            }
+            if (accountExact[3]) {
+              const postId = decodeURIComponent(accountExact[3]);
+              const known = await knownPlatformDeliveries(env, destination.id);
+              const raw = destination.platform === 'linkedin'
+                ? await linkedinPostById(env, destination, postId, apiUserId)
+                : { ...(await pinterestPinById(env, destination, postId, apiUserId)) };
+              if (destination.platform === 'pinterest') raw.text = raw.description;
+              const post = normalizePlatformPost(destination.platform, raw, destination, known);
+              return json({ data: accountExact[4] ? { account_id: destination.id, platform_post_id: post.platform_post_id,
+                ...post.media, share_url: post.share_url, link: post.link } : post });
+            }
+            const page = await platformHistoryPage(env, apiUserId, destination, { limit });
+            return json({ ...page, next_cursor: null });
+          }
+          if (accountExact[3]) {
+            const post = await waveSinglePost(env, apiUserId, destination, decodeURIComponent(accountExact[3]));
+            return json({ data: accountExact[4] ? { account_id: destination.id, platform: destination.platform,
+              platform_post_id: post.platform_post_id, ...post.media, share_url: post.share_url } : post });
+          }
+          if (kind === 'best-times') {
             const days = Math.min(Math.max(Number(url.searchParams.get('days')) || 90, 7), 365);
             const cutoff = Date.now() - days * 86400000;
-            for (let page = 0; page < 25; page++) {
-              const result = await tiktokVideos(token, { cursor, limit: 20 });
-              videos.push(...result.data);
-              const oldest = Math.min(...result.data.map((v) => Number(v.create_time) * 1000).filter(Number.isFinite));
-              if (!result.has_more || !result.cursor || oldest < cutoff) { truncated = Boolean(result.has_more && oldest >= cutoff); break; }
-              cursor = result.cursor;
-              if (page === 24) truncated = true;
+            const collected = []; let cursor; let truncated = false;
+            for (let pageNo = 0; pageNo < 10; pageNo++) {
+              const page = await wavePlatformPage(env, apiUserId, destination, { cursor, limit: 50 });
+              collected.push(...page.data);
+              const oldest = Math.min(...page.data.map((post) => Date.parse(post.published_at || '')).filter(Number.isFinite));
+              if (!page.has_more || !page.cursor || oldest < cutoff) { truncated = Boolean(page.has_more && oldest >= cutoff); break; }
+              cursor = page.cursor; if (pageNo === 9) truncated = true;
             }
-            return json({ data: { account_id: destination.id, truncated,
-              ...tikTokBestTimes(videos, { timezone: url.searchParams.get('timezone') || 'Asia/Jakarta', days }) } });
+            return json({ data: { account_id: destination.id, platform: destination.platform, truncated,
+              ...bestTimesFromPosts(collected, { timezone: url.searchParams.get('timezone') || 'Asia/Jakarta', days }) } });
           }
-          if (tikTokExact[3]) {
-            const video = await tiktokVideo(token, decodeURIComponent(tikTokExact[3]));
-            const known = await knownTikTokDeliveries(env, destination.id);
-            const post = normalizeTikTokPlatformPost(video, destination, known);
-            return json({ data: tikTokExact[4] ? { account_id: destination.id,
-              platform_post_id: post.platform_post_id, ...post.media,
-              share_url: post.share_url, embed_link: post.embed_link } : post });
-          }
-          const page = await tikTokPlatformPage(env, apiUserId, destination, {
-            cursor: url.searchParams.get('cursor'), limit: url.searchParams.get('limit') || 20,
-          });
+          const page = await wavePlatformPage(env, apiUserId, destination, { cursor: url.searchParams.get('cursor'), limit: url.searchParams.get('limit') || 25 });
           return json({ ...page, next_cursor: page.has_more ? page.cursor : null });
-        } catch (err) { return fail(err.status || 502, err.code || 'tiktok_failed', err.message); }
+        } catch (err) { return fail(err.status || 502, err.code || 'platform_failed', err.message); }
       }
       if (path === '/v1/platform-posts' && method === 'GET') {
         try {
           const requested = [url.searchParams.get('account_id'), url.searchParams.get('account_ids')]
             .filter(Boolean).join(',').split(',').map((id) => id.trim()).filter(Boolean);
           if (requested.length > 5) return fail(400, 'invalid_accounts', 'Pilih maksimal 5 akun');
+          const platformFilter = (url.searchParams.get('platform') || '').toLowerCase() || null;
+          if (platformFilter && !ALL_PLATFORMS.includes(platformFilter)) {
+            return fail(400, 'invalid_platform', 'platform tidak dikenal');
+          }
           let destinations;
           if (requested.length) {
             destinations = [];
             for (const id of [...new Set(requested)]) {
               const destination = await ownedDestination(env, apiUserId, id);
-              if (!destination || destination.platform !== 'tiktok') return fail(404, 'not_found', 'Akun TikTok tidak ditemukan');
+              if (!destination || !ALL_PLATFORMS.includes(destination.platform)
+                  || (platformFilter && destination.platform !== platformFilter)) {
+                return fail(404, 'not_found', 'Akun tidak ditemukan untuk platform-posts');
+              }
               destinations.push(destination);
             }
           } else {
+            const platforms = platformFilter ? [platformFilter] : ALL_PLATFORMS;
             const { results } = await env.DB.prepare(
-              "SELECT * FROM destinations WHERE platform='tiktok' ORDER BY created_at,id LIMIT 50").all();
-            const [wsIds, legacy] = await Promise.all([
-              accessibleWsIds(env, apiUserId), legacyOwnerId(env).catch(() => null)]);
+              `SELECT * FROM destinations WHERE platform IN (${platforms.map(() => '?').join(',')}) ORDER BY created_at,id LIMIT 50`)
+              .bind(...platforms).all();
+            const [wsIds, legacy] = await Promise.all([accessibleWsIds(env, apiUserId), legacyOwnerId(env).catch(() => null)]);
             destinations = (results || []).filter((row) => canAccessDestination(row, apiUserId, wsIds, legacy));
             const workspaceId = url.searchParams.get('workspace_id');
             if (workspaceId) destinations = destinations.filter((row) => row.workspace_id === workspaceId);
             destinations = destinations.slice(0, 5);
           }
           const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 50, 1), 100);
-          const pages = [];
-          const errors = [];
+          const pages = []; const errors = [];
           for (const destination of destinations) {
             try {
               let cursor; const collected = [];
-              for (let page = 0; page < 5 && collected.length < limit; page++) {
-                const result = await tikTokPlatformPage(env, apiUserId, destination, { cursor, limit: 20 });
+              for (let pageNo = 0; pageNo < 5 && collected.length < limit; pageNo++) {
+                const result = destination.platform === 'tiktok'
+                  ? await tikTokPlatformPage(env, apiUserId, destination, { cursor, limit: 20 })
+                  : ['linkedin', 'pinterest'].includes(destination.platform)
+                    ? await platformHistoryPage(env, apiUserId, destination, { cursor, limit: 20 })
+                    : await wavePlatformPage(env, apiUserId, destination, { cursor, limit: 50 });
                 collected.push(...result.data);
                 if (!result.has_more || !result.cursor) break;
                 cursor = result.cursor;
               }
               pages.push({ data: collected });
-            } catch (err) { errors.push({ account_id: destination.id, code: err.code || 'tiktok_failed', message: err.message }); }
+            } catch (err) { errors.push({ account_id: destination.id, platform: destination.platform,
+              code: err.code || 'platform_failed', message: err.message }); }
           }
-          const from = url.searchParams.get('from');
-          const to = url.searchParams.get('to');
+          const from = url.searchParams.get('from'); const to = url.searchParams.get('to');
           if ((from && !Number.isFinite(Date.parse(from))) || (to && !Number.isFinite(Date.parse(to)))
             || (from && to && Date.parse(from) >= Date.parse(to))) {
             return fail(400, 'invalid_date_range', 'from dan to wajib tanggal valid dengan from sebelum to');
           }
-          let data = mergeTikTokPlatformPosts(pages);
+          let data = mergeWavePosts(pages);
           if (from) data = data.filter((post) => post.published_at && post.published_at >= new Date(from).toISOString());
           if (to) data = data.filter((post) => post.published_at && post.published_at < new Date(to).toISOString());
           if (url.searchParams.get('external_only') === 'true') data = data.filter((post) => post.external);
-          return json({ data: data.slice(0, limit), accounts: destinations.map((row) => row.id),
-            errors, source: 'tiktok_display_api',
-            note: 'Post eksternal ditandai external=true. Cover TikTok bersifat sementara; file media asli tidak dibuka Display API.' });
+          return json({ data: data.slice(0, limit), accounts: destinations.map((row) => row.id), errors,
+            source: 'official_platform_apis',
+            note: 'Post eksternal ditandai external=true. URL media hanya yang dibuka API resmi platform.' });
         } catch (err) { return fail(err.status || 502, err.code || 'platform_posts_failed', err.message); }
       }
       if (path === '/v1/tiktok/creators/lookup' && method === 'GET') {
@@ -4096,9 +5041,6 @@ async function handleRequestInner(request, env) {
             const platforms = [];
             for (const raw of requested) {
               const name = String(raw || '').trim().toLowerCase();
-              if (name === 'x' || name === 'discord') {
-                return fail(422, 'platform_not_supported', `Platform ${name} belum didukung BeresKonten`);
-              }
               const canonical = normalizeConnectPlatform(name === 'linkedin_page' ? 'linkedin' : name);
               if (!canonical) return fail(400, 'invalid_platform', `Platform tidak dikenal: ${name}`);
               if (!platforms.includes(canonical)) platforms.push(canonical);
@@ -4218,7 +5160,7 @@ async function handleRequestInner(request, env) {
           const runs = await listAutomationRuns(env, apiUserId, { workspace_id: listed.workspace_id, limit: 10 });
           const ws = await accessibleWsIds(env, apiUserId); const ph = ws.map(() => '?').join(',') || "''";
           const { results: accounts } = await env.DB.prepare(
-            `SELECT id, platform, name, username FROM destinations WHERE platform IN ('instagram','facebook') AND (user_id = ? OR workspace_id IN (${ph})) ORDER BY platform, created_at`
+            `SELECT id, platform, name, username FROM destinations WHERE platform IN ('instagram','facebook','threads','youtube','tiktok') AND (user_id = ? OR workspace_id IN (${ph})) ORDER BY platform, created_at`
           ).bind(apiUserId, ...ws).all().catch(() => ({ results: [] }));
           return json({
             workspace_id: listed.workspace_id,
@@ -4289,6 +5231,15 @@ async function handleRequestInner(request, env) {
       }
       if (path === '/v1/media/upload' && method === 'POST') return fail(400,'media_file_required','POST /v1/media/upload wajib multipart/form-data field file; untuk URL pakai POST /v1/media/from-url');
       if (path === '/v1/comments/reply' && method === 'POST') {
+        if (body.platform === 'linkedin') {
+          try {
+            const destination = await destinationByPlatform(env, 'linkedin', body.destination_id, apiUserId);
+            const out = await linkedinOrganizationComment(env, destination, {
+              postId: body.post_id || body.platform_post_id, text: body.text,
+              parentCommentId: body.comment_id || body.id || null, ownerUserId: apiUserId });
+            return json({ ok: true, platform: 'linkedin', id: out.comment_id, ...out });
+          } catch (err) { return fail(err.status || 502, err.code || 'linkedin_comment_failed', err.message); }
+        }
         if (body.platform === 'youtube') return handleRequest(new Request(url.origin + '/v1/youtube/reply', { method: 'POST', headers: { authorization: request.headers.get('authorization') || '', 'content-type': 'application/json' }, body: JSON.stringify({ comment_id: body.comment_id || body.id, text: body.text, destination_id: body.destination_id || null }) }), env);
         if (body.platform === 'threads' || body.platform === 'instagram') {
           const target = body.platform === 'threads' ? '/v1/threads/reply' : '/v1/instagram/reply';
@@ -4336,7 +5287,7 @@ async function handleRequestInner(request, env) {
         catch (err) { return fail(err.status || 400, err.code || 'account_activate_failed', err.message); }
       }
       const delAcc = path.match(/^\/v1\/accounts\/([^/]+)$/);
-      if (delAcc && method === 'GET' && !['sync-meta','sync-threads','sync-youtube','sync-linkedin','sync-pinterest'].includes(delAcc[1])) {
+      if (delAcc && method === 'GET' && !['sync-meta','sync-threads','sync-youtube','sync-linkedin','sync-pinterest','sync-x','sync-discord','sync-telegram'].includes(delAcc[1])) {
         const account = await getAccount(env, apiUserId, decodeURIComponent(delAcc[1]));
         return account ? json({ data: account }) : fail(404, 'not_found', 'Akun tidak ditemukan untuk user ini');
       }
@@ -4373,6 +5324,15 @@ async function handleRequestInner(request, env) {
         if (!PLATFORMS.includes(body.platform)) return fail(400, 'invalid_platform', `platform harus salah satu: ${PLATFORMS.join(', ')}`);
         if (!body.name) return fail(400, 'invalid_name', 'name wajib diisi');
         if (body.platform === 'telegram' && !body.chat_id) return fail(400, 'invalid_chat_id', 'chat_id wajib untuk Telegram, mis. @namachannel');
+        // Destination X/Discord/Telegram tidak boleh diklaim manual hanya
+        // dengan id: wajib lewat connect/sync yang memverifikasi kepemilikan
+        // (OAuth X, undangan bot Discord, bot token sendiri Telegram).
+        if (['x', 'discord'].includes(body.platform) && !body.connection_id) {
+          return fail(422, 'connect_required', `Destination ${body.platform} wajib dibuat lewat connect/sync resmi, bukan manual. Buka /auth/${body.platform}/start lalu sinkronkan.`);
+        }
+        if (body.platform === 'telegram' && !body.connection_id) {
+          return fail(422, 'connect_required', 'Destination Telegram baru wajib lewat form bot sendiri di /auth/telegram/start agar kepemilikan bot dan izin chat terverifikasi (getChat/getChatMember).');
+        }
         // Workspace tujuan wajib workspace yang bisa diakses pemanggil;
         // destination manual tidak boleh menempel ke workspace orang lain
         // (dan karenanya tidak bisa memakai token koneksi workspace itu).
@@ -4562,11 +5522,39 @@ async function handleRequestInner(request, env) {
         let postLink = body.link_url || null;
         let postAlt = body.alt_text ? String(body.alt_text).trim() : null;
         try {
-          if (postTitle && postTitle.length > 100) throw Object.assign(new Error('title maksimal 100 karakter'), {code:'invalid_title',status:400});
-          if (postAlt && postAlt.length > 500) throw Object.assign(new Error('alt_text maksimal 500 karakter'), {code:'invalid_alt_text',status:400});
+          // Teks efektif per tujuan LinkedIn (varian khusus atau teks
+          // utama) ditolak di muka bila >3000, bukan dipotong diam-diam.
+          for (const dest of destRows.filter((d) => d.platform === 'linkedin')) {
+            const effectiveText = body.caption_variants?.[dest.id] || body.text;
+            if (String(effectiveText || '').length > LINKEDIN_TEXT_LIMIT) {
+              throw Object.assign(new Error(`Teks LinkedIn maksimal ${LINKEDIN_TEXT_LIMIT} karakter untuk tujuan ${dest.id}; pendekkan atau buat caption khusus`), { code: 'linkedin_text_too_long', status: 400 });
+            }
+            const opt = body.target_options?.[dest.id] || {};
+            if (String(dest.chat_id || '').startsWith('urn:li:organization:') && opt.visibility && opt.visibility !== 'PUBLIC') {
+              throw Object.assign(new Error('Post Page LinkedIn hanya visibility PUBLIC'), { code: 'invalid_visibility', status: 400 });
+            }
+          }
+          if (postTitle && destRows.some((d) => d.platform === 'pinterest') && postTitle.length > 100) throw Object.assign(new Error('title maksimal 100 karakter'), {code:'invalid_title',status:400});
+          if (postAlt && destRows.some((d) => d.platform === 'pinterest') && postAlt.length > 500) throw Object.assign(new Error('alt_text maksimal 500 karakter'), {code:'invalid_alt_text',status:400});
           if (body.media_url) validateHttpsUrl(body.media_url, 'media_url');
-          if (postLink) postLink = destRows.some(d => d.platform === 'pinterest') ? validateShopeeAffiliateUrl(postLink) : validateHttpsUrl(postLink, 'link_url').toString();
-          if (destRows.some(d => d.platform === 'pinterest') && postLink) { assertNoFalseClaims(postTitle, body.text, postAlt); body.text = addAffiliateDisclosure(body.text); }
+          if (postLink) {
+            // Link non-Shopee sah (Pin umum / article LinkedIn). Aturan
+            // affiliate Shopee hanya bila link memang Shopee.
+            postLink = validateHttpsUrl(postLink, 'link_url').toString();
+            if (isShopeeLink(postLink)) {
+              postLink = validateShopeeAffiliateUrl(postLink);
+              if (destRows.some((d) => d.platform === 'pinterest')) {
+                assertNoFalseClaims(postTitle, body.text, postAlt);
+                body.text = addAffiliateDisclosure(body.text);
+              }
+            }
+          }
+          for (const dest of destRows) {
+            const opt = body.target_options?.[dest.id] || {};
+            if (opt.link_url && isShopeeLink(opt.link_url) && dest.platform === 'pinterest') {
+              assertNoFalseClaims(opt.title || postTitle, body.caption_variants?.[dest.id] || body.text, opt.alt_text || postAlt);
+            }
+          }
         } catch (e) { return await idemFail(e.status || 400, e.code || 'invalid_post', e.message); }
         await ensurePinterestPostColumns(env); await ensurePostSchema(env);
         try { await reservePostQuota(env, apiUserId, 1); }
@@ -4664,6 +5652,13 @@ async function handleRequestInner(request, env) {
           for (const destId of validationDestIds) validationDests.push(await ownedDestination(env, apiUserId, destId));
           try { validatePostContentForDestinations(nextContent, validationDests.filter(Boolean)); }
           catch (err) { return fail(err.status || 422, err.code || 'unsupported_post_content', err.message); }
+          for (const dest of validationDests.filter((d) => d?.platform === 'linkedin')) {
+            const variants = body.caption_variants || JSON.parse(post.caption_variants || '{}');
+            const effectiveText = variants[dest.id] || body.text || post.text;
+            if (String(effectiveText || '').length > LINKEDIN_TEXT_LIMIT) {
+              return fail(400, 'linkedin_text_too_long', `Teks LinkedIn maksimal ${LINKEDIN_TEXT_LIMIT} karakter untuk tujuan ${dest.id}`);
+            }
+          }
           if ('media_items' in body) fields.media_items = JSON.stringify(body.media_items);
           if ('target_media' in body) fields.target_media = JSON.stringify(body.target_media);
           if ('thread_parts' in body) fields.thread_parts = JSON.stringify(body.thread_parts);
@@ -4884,6 +5879,18 @@ async function handleRequestInner(request, env) {
               local_today_utc: Object.fromEntries((local.results || []).map((r) => [r.status, Number(r.n)])),
               local_note: 'Hitungan lokal BeresKonten hari ini UTC; bukan sisa kuota TikTok.' });
           } catch (err) { return fail(err.status || 502, err.code || 'tiktok_failed', err.message); }
+        }
+        if (qDest && qDest.platform === 'x') {
+          try { return json(await xQuota(env, qDest, apiUserId)); }
+          catch (err) { return fail(err.status || 502, err.code || 'x_failed', err.message); }
+        }
+        if (qDest && qDest.platform === 'telegram') {
+          return json({ destination_id: qDest.id, platform: 'telegram', quota_available: false,
+            note: 'Telegram Bot API tidak menyediakan kuota/sisa kirim; batas laju kira-kira 1 pesan/detik per chat dan 429 membawa retry_after.' });
+        }
+        if (qDest && qDest.platform === 'discord') {
+          return json({ destination_id: qDest.id, platform: 'discord', quota_available: false,
+            note: 'Discord tidak menyediakan API sisa kuota posting; rate limit per route dikembalikan sebagai 429 dengan retry_after.' });
         }
         if (qDest && qDest.platform !== 'facebook') return fail(422, 'platform_not_supported', `Kuota ${qDest.platform} tidak disediakan API resmi yang terhubung`);
         try {

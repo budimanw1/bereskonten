@@ -63,13 +63,32 @@ async function liveFeed(db,user,d,op,q,id,provider) {
     if (!['TOP','RECENT'].includes(params.search_type) || !['KEYWORD','TAG'].includes(params.search_mode)) {
       reject('invalid_search','Pilih top/recent dan keyword/tag.');
     }
+    if (q.media_type) {
+      params.media_type = q.media_type.toUpperCase();
+      if (!['TEXT','IMAGE','VIDEO'].includes(params.media_type)) reject('invalid_search','media_type harus text, image, atau video.');
+    }
+    if (q.author_username) {
+      const author = q.author_username.replace(/^@/, '');
+      if (!/^[A-Za-z0-9._]{1,64}$/.test(author)) reject('invalid_search','author_username tidak valid.');
+      params.author_username = author;
+    }
+    for (const key of ['since','until']) {
+      if (!q[key]) continue;
+      const seconds = /^\d+$/.test(q[key]) ? Number(q[key])
+        : Math.floor(Date.parse(q[key]) / 1000);
+      if (!Number.isFinite(seconds) || seconds <= 0) reject('invalid_search',key + ' wajib Unix detik atau tanggal ISO.');
+      params[key] = seconds;
+    }
+    if (params.since && params.until && params.since >= params.until) {
+      reject('invalid_search','since harus sebelum until.');
+    }
   }
-  const subject = JSON.stringify([user,d.workspace_id,d.id,kind,q.status]);
+  const subject = JSON.stringify([user,d.workspace_id,d.id,kind,q.status,params.q,params.search_type,params.search_mode,params.media_type,params.author_username,params.since,params.until]);
   if (q.cursor) params.after = graphCursor(q.cursor,subject);
   const page = await remote(() => provider.feed(d,kind,params));
   const data = kind === 'mentions' ? await mentionState(db,user,d,{ items:page.data,status:q.status }) : page.data;
   const after = page.after;
-  const next = kind !== 'search' && typeof after === 'string' && after.length && after.length <= 2048 && after !== params.after
+  const next = typeof after === 'string' && after.length && after.length <= 2048 && after !== params.after
     ? btoa(JSON.stringify([subject,after])) : null;
   return { ...identity(d),source:'threads',data,next_cursor:next };
 }
@@ -198,7 +217,7 @@ async function execute({ db,user,spaces,provider,op,path,query,body }) {
   if (op.operationId === 'getAccountAudience') {
     const breakdown = q.breakdown || (d.platform === 'youtube' ? 'age' : 'country');
     if (!op.fields.breakdown.enum.includes(breakdown)) reject('invalid_breakdown','Pilih country, city, age atau gender.');
-    return { ...identity(d),breakdown,...await remote(() => provider.metrics(d,{ breakdown })) };
+    return { ...identity(d),breakdown,...await remote(() => provider.metrics(d,{ breakdown, breakdownExplicit:Boolean(q.breakdown) })) };
   }
   if (op.operationId === 'getAccountInsights') {
     return { ...identity(d),...await remote(() => provider.metrics(d,{ detail:true })) };

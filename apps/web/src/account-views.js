@@ -121,6 +121,9 @@ export function accountsView(data = {}, notice = '', connect = {}) {
     ['youtube', 'YouTube', 'Channel', 'youtube'],
     ['linkedin', 'LinkedIn', 'Profil atau Page', 'linkedin'],
     ['pinterest', 'Pinterest', 'Akun bisnis / board', 'pinterest'],
+    ['x', 'X', 'Akun X · posting berbayar pay-per-use', 'x'],
+    ['telegram', 'Telegram', 'Channel/group via bot sendiri', 'telegram'],
+    ['discord', 'Discord', 'Channel server via bot', 'discord'],
   ];
   const accounts = Array.isArray(data.data) ? data.data.map(displayAccount) : [];
   const s = data.summary || {};
@@ -184,7 +187,7 @@ export function accountsView(data = {}, notice = '', connect = {}) {
             <span class="connect-progress" role="status"></span>${icon('right')}
           </a>`).join('')}
         </div>
-        <p id="connect-note">Instagram dan Facebook memakai koneksi Meta.</p>
+        <p id="connect-note">Instagram dan Facebook memakai koneksi Meta. X berbayar pay-per-use dari kredit app pemilik (estimasi USD 0,015/post tanpa URL, USD 0,20/post berisi URL). Telegram memakai bot milikmu sendiri dari BotFather. Discord mengundang bot ke server (perlu Manage Server).</p>
         <button type="button" class="connect-row connect-link-row" id="connect-link-open"
           aria-haspopup="dialog" aria-controls="connect-link-dialog">
           ${icon('link')}<span><strong>Sambungkan lewat tautan</strong><small>Untuk HP/komputer lain atau klien</small></span>
@@ -207,7 +210,7 @@ export function accountsView(data = {}, notice = '', connect = {}) {
 function connectLinkBlock(connect = {}, full = false) {
   const links = (connect.links || []).filter(l => l.status === 'pending');
   const workspaces = connect.workspaces || [];
-  const platformName = p => ({ meta: 'Facebook / Instagram (Meta)', threads: 'Threads', tiktok: 'TikTok', youtube: 'YouTube', linkedin: 'LinkedIn', pinterest: 'Pinterest' }[p] || p);
+  const platformName = p => ({ meta: 'Facebook / Instagram (Meta)', threads: 'Threads', tiktok: 'TikTok', youtube: 'YouTube', linkedin: 'LinkedIn', pinterest: 'Pinterest', x: 'X', telegram: 'Telegram', discord: 'Discord' }[p] || p);
   const rows = links.length ? `<ul class="account-list">${links.map(l =>
     `<li><strong>${esc(l.label || platformName(l.platform))}</strong>
     <span>${esc(platformName(l.platform))}${l.workspace_name ? ' · ' + esc(l.workspace_name) : ''} · ${l.single_use ? 'sekali pakai' : 'bisa dipakai ulang'} · berlaku sampai ${esc(String(l.expires_at).slice(0, 10))}</span>
@@ -226,6 +229,9 @@ function connectLinkBlock(connect = {}, full = false) {
         <option value="youtube">YouTube (Channel)</option>
         <option value="linkedin">LinkedIn (Profil atau Page)</option>
         <option value="pinterest">Pinterest (Akun bisnis / board)</option>
+        <option value="x">X (posting berbayar pay-per-use)</option>
+        <option value="telegram">Telegram (bot sendiri dari BotFather)</option>
+        <option value="discord">Discord (undang bot ke server)</option>
       </select></label>
       ${workspaces.length > 1 ? `<label>Workspace<select class="bk-input" name="workspace_id">${workspaces.map(w =>
         `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('')}</select></label>` : ''}

@@ -10,9 +10,13 @@ Content-Type: application/json
 ## Tujuan (destinations)
 
 ```bash
-# Tambah channel Telegram (otomatis)
-curl -X POST localhost:3210/v1/destinations -H "Authorization: Bearer $KEY" \
-  -d '{"platform":"telegram","name":"Channel Promo","chat_id":"@promoku"}'
+# Destination X/Discord/Telegram tidak diklaim manual: hubungkan lewat
+# /auth/x/start (OAuth2 PKCE), /auth/discord/start (undang bot), atau
+# /auth/telegram/start (form bot sendiri dari BotFather), lalu sinkronkan:
+curl -X POST localhost:3210/v1/accounts/sync-x -H "Authorization: Bearer $KEY" -d '{}'
+curl -X POST localhost:3210/v1/accounts/sync-discord -H "Authorization: Bearer $KEY" -d '{}'
+curl -X POST localhost:3210/v1/accounts/sync-telegram -H "Authorization: Bearer $KEY" \
+  -d '{"destination_id":"<id-telegram>"}'
 
 # Tambah Instagram (manual sampai izin API resmi didapat)
 curl -X POST localhost:3210/v1/destinations -H "Authorization: Bearer $KEY" \
@@ -22,7 +26,30 @@ curl localhost:3210/v1/destinations -H "Authorization: Bearer $KEY"
 curl -X POST localhost:3210/v1/destinations/<id>/test -H "Authorization: Bearer $KEY"
 ```
 
-Respons destination menyertakan `capability`: `automatic` (Telegram) atau `action_needed` (platform lain).
+Respons destination menyertakan `capability`: `automatic` untuk platform
+dengan adapter resmi (termasuk X, Telegram, Discord) atau `action_needed`.
+
+## X, Telegram, Discord
+
+- X: OAuth2 PKCE terpisah, token terenkripsi, post teks/media/reply/thread,
+  history/mention/insight metrik publik, `GET /v1/x/quota`, dan
+  `POST /v1/x/cost-estimate`. Posting berbayar pay-per-use dari kredit app
+  pemilik (estimasi USD 0,015/post tanpa URL, USD 0,20/post berisi URL,
+  thread per post; tarif dapat berubah). Tanpa `X_CLIENT_ID` statusnya
+  belum dikonfigurasi; BeresKonten tidak melakukan pembayaran/top-up.
+- Telegram: bot token milik pengguna dari BotFather disimpan terenkripsi,
+  divalidasi `getMe`/`getChat`/`getChatMember`, kirim
+  sendMessage/photo/video/document/media group. Bot API tidak menyediakan
+  history/view channel umum; history/insight hanya metadata chat, jumlah
+  member, dan delivery lokal.
+- Discord: OAuth bot invite least-privilege, channel tersinkron hanya yang
+  dapat diposting bot, post teks/media/embed/thread tanpa mention bawaan.
+  Tanpa app/bot statusnya belum dikonfigurasi. View guild tidak tersedia
+  resmi; isi pesan orang lain dapat kosong tanpa Message Content intent.
+- Opsi per target: `reply_to_id` (X/Telegram/Discord), `parse_mode`,
+  `disable_notification`, `protect_content`, `message_thread_id`
+  (Telegram), `embed_*`, `thread_name`, `applied_tags` (Discord).
+  Thread parts didukung Threads, X, dan Discord.
 
 ## Konten (posts)
 
@@ -108,11 +135,11 @@ Akun yang tidak terlihat tidak dapat dipilih melalui ID eksternal atau cursor.
 | GET `/v1/accounts/{id}/insights` | Metrik asli platform. Profil yang terbaca dapat disertai `insights_error` atau `page_insights_error` jika metrik ditolak. |
 | GET `/v1/accounts/{id}/post-insights` | Delivery berstatus published dalam BeresKonten, diurutkan menurut waktu pembuatan delivery dan ID menurun. Filter waktu publikasi ISO 8601 `from` inklusif dan `to` eksklusif. |
 | GET `/v1/posts/{id}/insights` | Per tujuan yang masih dapat diakses, opsional `account_id`. Tanpa ID publikasi yang terkonfirmasi, `missing_receipt` dan metrik null. |
-| GET `/v1/accounts/{id}/audience` | `breakdown` country/city/age/gender pada Instagram atau Threads, age/gender untuk penonton YouTube. Tidak mengubah persentase menjadi jumlah orang. |
+| GET `/v1/accounts/{id}/audience` | `breakdown` country/city/age/gender pada Instagram atau Threads, country/city follower Fanspage (umur/gender dihapus Meta), age/gender/country penonton YouTube. Tidak mengubah persentase menjadi jumlah orang. |
 | POST `/v1/insights/sync` | JSON `{"account_id":"ID_AKUN"}`, opsional workspace_id. Membaca metrik akun sekali, sinkron, perlu workspace:update untuk workspace bersama. |
 | GET `/v1/insights/sync?account_id=ID_AKUN` | Alias GET `/v1/insights/status` dengan parameter sama. Status never_run, running, interrupted, completed atau failed, waktu mulai dan selesai, result atau error_code. |
 | GET `/v1/feed` | Post milik akun Threads. Pilih account_id atau destination_id. Tanpa ID, akun Threads pertama dalam cakupan akses. |
-| GET `/v1/accounts/{id}/threads/search?q=...` | Alias `/v1/feed/search?account_id=...&q=...`. Kata kunci atau tag (search_mode keyword/tag), urutan search_type top/recent. Satu halaman. |
+| GET `/v1/accounts/{id}/threads/search?q=...` | Alias `/v1/feed/search?account_id=...&q=...`. Kata kunci atau tag (search_mode keyword/tag), urutan search_type top/recent, filter media_type/author_username/since/until, cursor lanjutan. |
 | GET `/v1/mentions` | Pilihan akun seperti feed. Filter status open/ignored/replied berlaku pada halaman platform yang dibaca. Halaman kosong masih bisa memiliki cursor lanjutan. |
 | PATCH `/v1/mentions/{id}` | JSON `{"account_id":"ID_AKUN","status":"ignored"}`. Hanya ID yang pernah terbaca oleh pengguna pada akun itu. Perlu inbox:send untuk workspace bersama. Penanda replied bersifat lokal dan tidak mengirim balasan. |
 
@@ -150,6 +177,43 @@ dalam teks pihak ketiga. Tidak ada balasan, publikasi, atau perubahan OAuth.
 ```bash
 curl localhost:3210/v1/insights/summary -H "Authorization: Bearer $KEY"
 ```
+
+## Gelombang Instagram/Facebook/Threads/YouTube
+
+- Opsi per target: Instagram `format` feed/reels/story, `share_to_feed`,
+  `cover_url`, `thumb_offset_ms`; Facebook `format` feed/video/reels dan
+  `title`; Threads `poll_options` (2-4, teks saja), `link_url` sebagai
+  link_attachment (teks saja), `reply_control`, `topic_tag`,
+  `quote_post_id`, `reply_to_id`, `is_made_with_ai`; YouTube `description`.
+  Carousel Instagram/Threads menerima campuran foto/video berurutan.
+  Facebook menerima beberapa foto atau satu video/Reels; campuran
+  foto/video dan Story Fanspage ditolak karena tidak dibuka API resmi.
+- Exact-path per akun TikTok/Instagram/Facebook/Threads/YouTube:
+  `GET /v1/accounts/{id}/publishing-limit`, `best-times`, `history`,
+  `posts`, `posts/{postId}`, `posts/{postId}/media`, plus
+  `GET /v1/platform-posts` lintas platform dengan filter `platform`.
+  Sisa kuota YouTube dan Fanspage tidak dibuka API resmi; respons
+  melaporkan kuota bawaan/header pemakaian dan hitungan lokal berlabel,
+  bukan sisa karangan.
+- Instagram: `GET /v1/accounts/{id}/stories`, `/v1/instagram/stories`,
+  dan `/v1/instagram/story-insights?media_id=...` selama story hidup.
+  Insight post dipilih menurut media_product_type (story/reels/feed).
+- Facebook: `/v1/facebook/profile|posts|insights|quota|comments` dan
+  `POST /v1/facebook/reply`. Metrik memakai nama terkini
+  `page_media_view` dan kawan-kawan, bukan `page_impressions` lama.
+- Komentar/DM/otomasi: sembunyikan komentar Threads lewat manage_reply
+  dan YouTube lewat moderasi resmi; DM Meta menerima teks atau satu
+  `attachment {type,url}`; reaksi DM memakai sender_action react/unreact
+  resmi. Aturan otomasi Threads/YouTube adalah balasan publik resmi
+  (wajib akun dan public_reply_text), bukan DM. Kontak DM tersinkronisasi
+  tersedia untuk Instagram dan Facebook.
+- Semua jalur tetap bergantung izin/review platform aktual
+  (instagram_content_publish, instagram_manage_comments/messages/insights,
+  pages_manage_posts, pages_read_engagement, pages_messaging,
+  threads_content_publish, threads_manage_replies, threads_read_replies,
+  threads_manage_insights, threads_manage_mentions,
+  threads_keyword_search, youtube.upload, youtube.force-ssl,
+  yt-analytics.readonly). Kode tidak mengarang akses yang belum disetujui.
 
 ## Shopee Affiliate
 
@@ -237,7 +301,7 @@ curl "localhost:3210/v1/shopee/products/<id>/stats?days=30" -H "Authorization: B
 
 ## MCP, role workspace, dan header keamanan
 
-- MCP menyediakan 178 tools; daftar lengkap ada di `docs/mcp-tools.md`.
+- MCP menyediakan 213 tools; daftar lengkap ada di `docs/mcp-tools.md`.
 - Role workspace: owner semua izin; admin operasional termasuk undang/hapus
   member dan otomasi, tetapi tidak billing, hapus workspace, atau kelola
   admin lain; member membaca serta membuat/mengubah/menerbitkan post, ide,
@@ -272,7 +336,7 @@ Pembuatan, daftar, dan penonaktifan voucher hanya untuk API key scope
 `admin`: `POST|GET /v1/billing/vouchers` dan
 `DELETE /v1/billing/vouchers/{code}`. MCP menyediakan
 `validate_voucher`, `create_billing_invoice`, `list_billing_invoices`,
-`get_billing_invoice`, dan `cancel_billing_invoice`; total 178 tools.
+`get_billing_invoice`, dan `cancel_billing_invoice`; total 213 tools.
 
 ## Monitoring error
 
@@ -548,3 +612,37 @@ tetap di profile asal; akun dengan post terjadwal ditolak 409. Akun di
 atas batas paket berstatus `plan_suspended`, tidak diterbitkan, dan dapat
 diaktifkan lewat `POST /v1/accounts/{id}/activate`, opsional dengan
 `replace_account_id`.
+
+
+## LinkedIn dan Pinterest
+
+- Exact per akun: `GET /v1/accounts/{id}/history|posts|posts/{postId}|posts/{postId}/media|best-times`
+  dan `GET /v1/platform-posts` kini mencakup TikTok, LinkedIn, dan Pinterest
+  dari API resmi masing-masing; asal eksternal/BeresKonten ditandai, metrik
+  dan media asli hanya yang diberikan platform (LinkedIn memberi URN media).
+- `GET /v1/accounts/{id}/publishing-limit` (LinkedIn/Pinterest) melaporkan
+  konfigurasi, scope yang diminta vs tercatat diberikan, batas konten, dan
+  `quota: null` karena sisa kuota tidak dibuka API resmi.
+- `GET /v1/accounts/{id}/audience`: LinkedIn Page dan Pinterest memberi
+  ringkasan resmi; demografi eksplisit (`breakdown`) untuk keduanya ditolak
+  422 jujur, profil pribadi LinkedIn tidak punya analytics organik terbuka.
+- Board Pinterest: `GET /v1/accounts/{id}/boards` dan `GET /v1/pinterest/boards`
+  selalu bisa dibaca dengan `boards:read`. `POST` board hanya jalan bila
+  `PINTEREST_ENABLE_BOARDS_WRITE=1` dan grant koneksi memuat `boards:write`;
+  tanpa itu 403 `boards_write_not_enabled`/`needs_reauth`, tidak ada board karangan.
+- LinkedIn: teks efektif >3.000 karakter ditolak saat buat/edit/delivery,
+  bukan dipotong. Opsi target `visibility` (PUBLIC/CONNECTIONS; Page hanya
+  PUBLIC), `link_url` article/link, `media_type` photo/video/article/link,
+  `cover_image_url`, `alt_text`, `title`, `description`. Video lewat
+  Videos API initializeUpload → PUT per bagian (ETag) → finalizeUpload →
+  poll AVAILABLE. Komentar hanya organisasi: `GET/POST /v1/linkedin/comments`
+  (Community Management API, `r/w_organization_social_feed`), terhubung ke
+  sinkronisasi dan balasan komentar terpadu.
+- Pinterest: Pin gambar atau video (register media → upload multipart →
+  poll succeeded → create Pin `video_id` + cover), `alt_text` maks 500,
+  judul maks 100, deskripsi maks 800, satu media, `board_id` opsi wajib sama
+  dengan board destination tersinkron. Link boleh non-Shopee; aturan
+  disclosure/klaim affiliate hanya berlaku untuk link Shopee.
+- Residual izin: app LinkedIn Developer dan Community Management API,
+  app Pinterest Trial→Standard, serta grant `boards:write` bila fitur buat
+  board diaktifkan. Tanpa itu route menjawab jujur, bukan data contoh.

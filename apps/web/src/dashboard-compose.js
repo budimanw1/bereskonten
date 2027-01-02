@@ -4,7 +4,7 @@ import { composeClient } from './dashboard-compose-client.js';
 
 const networks = {
   instagram:'Instagram', facebook:'Facebook', threads:'Threads', tiktok:'TikTok',
-  youtube:'YouTube', linkedin:'LinkedIn', pinterest:'Pinterest', telegram:'Telegram'
+  youtube:'YouTube', linkedin:'LinkedIn', pinterest:'Pinterest', telegram:'Telegram', x:'X', discord:'Discord'
 };
 
 function target(d) {

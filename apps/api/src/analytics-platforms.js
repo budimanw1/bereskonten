@@ -41,7 +41,8 @@ function counts(post) {
 
 export function analyticsProviders(env, userId, deps) {
   const { threadsConnection, connectionToken, instagramContext, facebookContext, youtubeContext,
-    thGet, igGet, ytGet, graphGetFallback, graphGet, linkedinInsights, pinterestInsights } = deps;
+    thGet, igGet, ytGet, graphGetFallback, graphGet, linkedinInsights, pinterestInsights, linkedinAudience, pinterestAudience,
+    xInsights, telegramInsights, discordInsights } = deps;
   const enc = encodeURIComponent;
   async function threads(d, scope) {
     if (!d.connection_id || !d.chat_id) unavailable('needs_reauth');
@@ -56,13 +57,13 @@ export function analyticsProviders(env, userId, deps) {
     const scope = { search:'threads_keyword_search', mentions:'threads_manage_mentions', feed:'threads_basic' }[kind];
     const token = await threads(d,scope);
     const path = kind === 'search' ? 'keyword_search' : enc(d.chat_id) + (kind === 'mentions' ? '/mentions' : '/threads');
-    const selection = kind === 'mentions' ? fields : fields + ',media_type,media_url,owner,shortcode,thumbnail_url,children,is_quote_post';
+    const selection = kind === 'mentions' ? fields + ',media_type,permalink' : fields + ',media_type,media_url,owner,shortcode,thumbnail_url,children,is_quote_post,topic_tag,link_attachment_url,has_replies,hide_status,reply_audience,poll_attachment,alt_text,is_reply,root_post,replied_to,quoted_post,reposted_post';
     const raw = await thGet(path + '?' + new URLSearchParams({ ...params, fields:selection }),token);
     if (!Array.isArray(raw.data)) unavailable('data_unavailable');
     const data = raw.data.filter(row => row?.id).map(row => {
       const item = {};
       for (const key of selection.split(',')) {
-        if (key === 'children' && row.children?.data) item.children = { data:row.children.data.map(child => ({ id:child.id })) };
+        if (key === 'children' && row.children?.data) item.children = { data:row.children.data.map(child => ({ id:child.id,media_type:child.media_type ?? null,media_url:child.media_url ?? null,thumbnail_url:child.thumbnail_url ?? null })) };
         else if (key !== 'children' && Object.hasOwn(row,key)) item[key] = row[key];
       }
       return item;
@@ -70,17 +71,30 @@ export function analyticsProviders(env, userId, deps) {
     return { data, after:raw.paging?.next ? raw.paging.cursors?.after : null };
   }
 
-  async function metrics(d, { post, breakdown, detail = false } = {}) {
+  async function metrics(d, { post, breakdown, breakdownExplicit = false, detail = false } = {}) {
     const platform = d.platform;
-    if (!['instagram','threads','youtube','linkedin','pinterest','facebook','tiktok'].includes(platform)) unavailable();
-    if (!d.connection_id || !d.chat_id) unavailable('needs_reauth');
-    if (breakdown && !['threads','instagram','youtube'].includes(platform)) unavailable();
+    if (!['instagram','threads','youtube','linkedin','pinterest','facebook','tiktok','x','telegram','discord'].includes(platform)) unavailable();
+    if (!d.chat_id || (platform !== 'telegram' && !d.connection_id)) unavailable('needs_reauth');
+    if (breakdown && ['linkedin','pinterest'].includes(platform)) {
+      if (breakdownExplicit) unavailable();
+      const audience = platform === 'linkedin' ? await linkedinAudience(env,d,userId) : await pinterestAudience(env,d,{ ownerUserId:userId });
+      return { insights:audience, audience, demographics_available:false, breakdown_available:false };
+    }
+    if (breakdown && !['threads','instagram','youtube','facebook'].includes(platform)) unavailable();
     if (platform === 'threads' || platform === 'instagram') {
       const th = platform === 'threads';
       const token = th ? await threads(d,'threads_manage_insights') :
         checked(await instagramContext(env,d.id,userId),d).token;
       const get = th ? thGet : igGet;
-      const params = new URLSearchParams({ metric:metric[platform][post ? 1 : 0] });
+      let postMetric = metric[platform][post ? 1 : 0];
+      if (!th && post && !breakdown) {
+        const kind = await get(enc(post) + '?fields=media_type,media_product_type',token).catch(() => null);
+        const product = String(kind?.media_product_type || '').toUpperCase();
+        if (product === 'STORY') postMetric = 'views,reach,replies,shares,total_interactions';
+        else if (product === 'REELS') postMetric = 'views,reach,likes,comments,shares,saved,total_interactions,ig_reels_avg_watch_time';
+        else if (kind) postMetric = 'views,reach,saved,likes,comments,shares,total_interactions';
+      }
+      const params = new URLSearchParams({ metric:postMetric });
       if (!th && !post) {
         params.set('period',breakdown ? 'lifetime' : 'day');
         params.set('metric_type','total_value');
@@ -110,13 +124,13 @@ export function analyticsProviders(env, userId, deps) {
         if (!video?.statistics || video.snippet?.channelId !== d.chat_id) unavailable('data_unavailable');
         return { insights:video.statistics };
       }
-      const dimension = { age:'ageGroup', gender:'gender' }[breakdown];
+      const dimension = { age:'ageGroup', gender:'gender', country:'country' }[breakdown];
       if (breakdown && !dimension) unavailable();
       const end = new Date().toISOString().slice(0,10);
       const start = new Date(Date.now()-27*86400000).toISOString().slice(0,10);
       const q = new URLSearchParams({ ids:'channel==MINE', startDate:start, endDate:end,
-        metrics:dimension ? 'viewerPercentage' : 'views,estimatedMinutesWatched,averageViewDuration,subscribersGained,subscribersLost,likes,comments,shares',
-        dimensions:dimension || 'day', sort:dimension || 'day' });
+        metrics:dimension === 'country' ? 'views,estimatedMinutesWatched,averageViewDuration' : dimension ? 'viewerPercentage' : 'views,estimatedMinutesWatched,averageViewDuration,subscribersGained,subscribersLost,likes,comments,shares',
+        dimensions:dimension || 'day', sort:dimension === 'country' ? '-views' : dimension || 'day', ...(dimension === 'country' ? { maxResults:'25' } : {}) });
       const channel = detail ? (await ytGet('channels?part=snippet,statistics,contentDetails,status&mine=true',token).catch(() => null))?.items?.[0] : null;
       try {
         const data = await graphGet('https://youtubeanalytics.googleapis.com/v2/reports?' + q,token);
@@ -180,6 +194,39 @@ export function analyticsProviders(env, userId, deps) {
       if (post ? data.likes == null && data.comments == null : !data.statistics?.length) unavailable('data_unavailable');
       return { insights:post ? { likes:data.likes, comments:data.comments } : data.statistics };
     }
+    if (platform === 'x') {
+      if (!xInsights) unavailable();
+      const data = await xInsights(env,d,{ postId:post || null },userId);
+      if (post) {
+        const m = data.post?.public_metrics;
+        if (!m) unavailable('data_unavailable');
+        return { insights:m, note:data.note || null };
+      }
+      const insights = { ...(data.profile?.public_metrics || {}), recent_totals:data.recent_totals,
+        recent_posts_count:data.recent_posts_count, impression_coverage:data.impression_coverage };
+      if (!Object.keys(data.profile?.public_metrics || {}).length && !data.recent_posts_count) unavailable('data_unavailable');
+      return { insights, note:data.note || null };
+    }
+    if (platform === 'telegram') {
+      // Bot API tidak menyediakan view/insight post; hanya member count
+      // resmi + delivery lokal. Post tunggal dinyatakan tidak tersedia.
+      if (post) unavailable('data_unavailable');
+      if (!telegramInsights) unavailable();
+      const data = await telegramInsights(env,d,userId);
+      return { insights:{ member_count:data.member_count, local_deliveries:data.local_deliveries,
+        views_available:false }, note:data.note };
+    }
+    if (platform === 'discord') {
+      if (!discordInsights) unavailable();
+      const data = await discordInsights(env,d,userId);
+      if (post) {
+        const msg = (data.recent_messages || []).find((m) => String(m.id) === String(post));
+        if (!msg) unavailable('data_unavailable');
+        return { insights:{ reactions:msg.reactions, views_available:false }, note:data.note };
+      }
+      return { insights:{ guild:data.guild, recent_reaction_total:data.recent_reaction_total,
+        views_available:false }, note:data.note };
+    }
     if (platform === 'pinterest') {
       const { analytics, start_date, end_date } = await pinterestInsights(env,d,{ pin_id:post, ownerUserId:userId });
       if (!analytics || !Object.keys(analytics).length) unavailable('data_unavailable');
@@ -187,6 +234,17 @@ export function analyticsProviders(env, userId, deps) {
     }
     const { pageId, token, metaToken } = checked(await facebookContext(env,d.id,userId),d);
     const fb = path => graphGetFallback(graph + enc(post || pageId) + path,token,metaToken);
+    if (breakdown) {
+      // Meta menghapus demografi umur/gender Fanspage; negara/kota
+      // follower adalah yang masih dibuka resmi.
+      const name = { country:'page_follows_country', city:'page_follows_city' }[breakdown];
+      if (!name) unavailable();
+      const { data } = await fb(`/insights?metric=${name}&period=lifetime`);
+      if (!data?.length || !data.some(row => row.values?.some(v => v.value && Object.keys(v.value).length))) {
+        unavailable('data_unavailable');
+      }
+      return { insights:data };
+    }
     const engagement = 'shares,likes.limit(0).summary(true),comments.limit(0).summary(true)';
     if (post) {
       const insights = counts(await fb('?fields=' + engagement));
@@ -204,7 +262,7 @@ export function analyticsProviders(env, userId, deps) {
       }
     }
     try {
-      const { data } = await fb('/insights?metric=page_impressions,page_engaged_users,page_post_engagements&period=day');
+      const { data } = await fb('/insights?metric=page_media_view,page_post_engagements,page_views_total,page_follows&period=day');
       if (!data?.length) unavailable('data_unavailable');
       return { insights:data, ...(detail && { ...extra, page_insights:data, page_insights_error:null }) };
     } catch (error) {

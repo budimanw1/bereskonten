@@ -105,6 +105,12 @@ Gunakan `tools/list` di `POST /mcp` untuk daftar tool BeresKonten terkini.
 - `instagram_comments` — Komentar Instagram, semua media terbaru atau satu media_id
 - `reply_instagram_comment` — Balas komentar Instagram (butuh instagram_manage_comments)
 - `instagram_quota` — Kuota terbit Instagram 24 jam
+- `account_publishing_limit` — Batas/kuota terbit resmi akun TikTok/Instagram/Facebook/Threads/YouTube
+- `account_history` — Riwayat post resmi akun TikTok/Instagram/Facebook/Threads/YouTube
+- `account_best_times` — Jam terbaik akun dari riwayat post resmi
+- `platform_posts` — Post eksternal dan BeresKonten lintas TikTok/Instagram/Facebook/Threads/YouTube
+- `instagram_stories` — Story Instagram aktif 24 jam
+- `facebook_posts` — Post Fanspage ternormalisasi
 - `schedule_post` — Jadwalkan post yang sudah dibuat
 - `get_post_status` — Status post dan pengiriman per tujuan
 - `sync_youtube_channel` — Sinkronkan channel YouTube terhubung jadi tujuan posting
@@ -119,6 +125,13 @@ Gunakan `tools/list` di `POST /mcp` untuk daftar tool BeresKonten terkini.
 - `linkedin_profile` — Profil LinkedIn terhubung
 - `list_linkedin_posts` — Daftar postingan LinkedIn tujuan (butuh r_member_social terbatas atau r_organization_social untuk Page)
 - `linkedin_insights` — Insights LinkedIn: statistik Page, atau ringkasan suka/komentar bila post_id diisi; profil pribadi tidak punya API analytics terbuka
+- `linkedin_publishing_limit` — Status jujur LinkedIn: konfigurasi, scope diminta vs diberikan, batas 3000, kuota null
+- `linkedin_audience` — Audiens Page LinkedIn resmi; profil pribadi tidak tersedia
+- `list_linkedin_organization_comments` — Komentar organisasi LinkedIn satu post (post_id wajib)
+- `create_linkedin_organization_comment` — Komentar sebagai Page organisasi LinkedIn
+- `pinterest_publishing_limit` — Status jujur Pinterest termasuk boards:write dan tier akses
+- `pinterest_audience` — Follower/monthly views + analytics Pinterest resmi
+- `create_pinterest_board` — Buat board Pinterest; hanya bila boards:write diaktifkan konfigurasi dan diberikan koneksi
 - `sync_pinterest_account` — Sinkronkan akun dan board Pinterest jadi tujuan posting (satu tujuan per board)
 - `pinterest_profile` — Profil Pinterest terhubung
 - `list_pinterest_boards` — Daftar board Pinterest terhubung
@@ -183,3 +196,26 @@ Gunakan `tools/list` di `POST /mcp` untuk daftar tool BeresKonten terkini.
 - `tiktok_history` — Riwayat post dengan asal eksternal atau BeresKonten
 - `tiktok_platform_posts` — Post eksternal dan BeresKonten untuk kalender
 - `tiktok_creator_lookup` — Status akses lookup kreator TikTok One
+
+- `sync_x_account` — Sinkronkan akun X terhubung (OAuth2 PKCE); posting berbayar pay-per-use
+- `x_status` — Status konfigurasi X
+- `x_profile` — Profil akun X terhubung
+- `list_x_posts` — History post akun X sendiri; read berbayar per resource
+- `list_x_mentions` — Mention ke akun X terhubung
+- `x_insights` — Metrik publik profil/post X sejauh izin resmi
+- `x_quota` — Kuota, tarif pay-per-use, dan usage X bila bearer app dipasang
+- `x_cost_estimate` — Estimasi biaya per post/thread X tanpa pembayaran
+- `reply_x_post` — Balas post X; reply ke pihak lain dibatasi aturan self-serve
+- `sync_telegram_account` — Validasi ulang bot/chat Telegram destination
+- `telegram_status` — Status bot/chat Telegram destination
+- `telegram_history` — Metadata chat Telegram + delivery lokal
+- `telegram_insights` — Jumlah member Telegram + delivery lokal; view tidak tersedia
+- `reply_telegram_message` — Balas pesan di channel/group Telegram
+- `sync_discord_account` — Sinkronkan channel Discord yang dapat diposting bot
+- `discord_status` — Status konfigurasi Discord
+- `discord_profile` — Profil pengguna Discord terhubung
+- `list_discord_guilds` — Guild pengguna Discord dan kehadiran bot
+- `list_discord_channels` — Channel Discord tersinkron yang dapat diposting bot
+- `list_discord_posts` — Pesan channel Discord yang dapat dibaca bot
+- `discord_insights` — Member approximasi guild + reaksi Discord; view tidak tersedia
+- `reply_discord_message` — Balas pesan di channel Discord tanpa mention bawaan

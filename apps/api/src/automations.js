@@ -1,6 +1,7 @@
-// Backend inbox + otomatisasi komentar BeresKonten (Facebook, Instagram, TikTok).
-// Meta memakai DM; TikTok memakai balasan publik Business API karena DM
-// otomatis tidak dibuka API resmi. Anti-spam
+// Backend inbox + otomatisasi komentar BeresKonten.
+// Facebook/Instagram memakai DM privat resmi; TikTok, Threads, dan
+// YouTube memakai balasan publik resmi karena DM otomatis tidak dibuka
+// API resmi platform tersebut. Anti-spam
 // sekali per pengguna per postingan per aturan, semua hasil tercatat.
 // Pemicu: webhook Meta (/webhooks/meta) atau polling manual runAutomations.
 import { ensureMainWorkspace } from './workspaces.js';
@@ -77,9 +78,9 @@ const publicAutomation = (a) => ({
   name: a.name || null, dm_text: a.reply, reply: a.reply, link_url: a.link_url || null,
   public_reply_text: a.public_reply_text || null,
   post_id: a.post_id || null, enabled: Boolean(a.enabled),
-  action: (a.platform || 'instagram') === 'tiktok' ? 'public_reply' : 'dm',
-  execution_note: (a.platform || 'instagram') === 'tiktok'
-    ? 'Balasan publik lewat TikTok Business Accounts API; DM otomatis tidak tersedia.' : null,
+  action: ['tiktok', 'threads', 'youtube', 'x', 'discord'].includes(a.platform || 'instagram') ? 'public_reply' : 'dm',
+  execution_note: ['tiktok', 'threads', 'youtube', 'x', 'discord'].includes(a.platform || 'instagram')
+    ? 'Balasan publik lewat API resmi platform; DM otomatis tidak tersedia.' : null,
   created_at: a.created_at, updated_at: a.updated_at || null,
 });
 
@@ -89,8 +90,11 @@ function cleanAutomation(input, existing = {}) {
   const reply = String(input.dm_text ?? input.reply ?? existing.reply ?? '').trim();
   if (!reply || reply.length > 1000) throw fail(400, 'invalid_reply', 'dm_text/reply wajib 1-1000 karakter');
   const platform = String(input.platform ?? existing.platform ?? 'instagram').toLowerCase();
-  if (!['facebook', 'instagram', 'tiktok'].includes(platform)) {
-    throw fail(400, 'invalid_platform', 'platform harus facebook, instagram, atau tiktok');
+  if (platform === 'telegram') {
+    throw fail(400, 'platform_not_supported', 'Otomasi kata kunci Telegram belum didukung: polling getUpdates dapat mencuri update bot lain dan Bot API tidak memberi history channel. Balas manual lewat /v1/telegram/reply.');
+  }
+  if (!['facebook', 'instagram', 'tiktok', 'threads', 'youtube', 'x', 'discord'].includes(platform)) {
+    throw fail(400, 'invalid_platform', 'platform harus facebook, instagram, tiktok, threads, youtube, x, atau discord');
   }
   const matchType = String(input.match_type ?? existing.match_type ?? 'contains').toLowerCase();
   if (!['contains', 'exact', 'word'].includes(matchType)) {
@@ -107,8 +111,12 @@ function cleanAutomation(input, existing = {}) {
   const publicReply = String(input.public_reply_text ?? existing.public_reply_text ?? '').trim();
   if (publicReply.length > 1000) throw fail(400, 'invalid_public_reply', 'public_reply_text maksimal 1000 karakter');
   const destinationId = input.destination_id !== undefined ? input.destination_id || null : existing.destination_id || null;
-  if (platform === 'tiktok' && !destinationId) throw fail(400, 'destination_required', 'Aturan TikTok wajib memilih satu akun TikTok');
-  if (platform === 'tiktok' && !publicReply) throw fail(400, 'public_reply_required', 'Aturan TikTok wajib public_reply_text karena balasannya publik, bukan DM');
+  if (['tiktok', 'threads', 'youtube', 'x', 'discord'].includes(platform) && !destinationId) {
+    throw fail(400, 'destination_required', `Aturan ${platform} wajib memilih satu akun/channel ${platform}`);
+  }
+  if (['tiktok', 'threads', 'youtube', 'x', 'discord'].includes(platform) && !publicReply) {
+    throw fail(400, 'public_reply_required', `Aturan ${platform} wajib public_reply_text karena balasannya publik, bukan DM`);
+  }
   const name = String(input.name ?? existing.name ?? '').trim();
   if (name.length > 100) throw fail(400, 'invalid_name', 'name maksimal 100 karakter');
   return {
@@ -136,8 +144,8 @@ export async function listAutomations(env, userId, workspaceId) {
 }
 
 async function validateDestination(env, userId, workspace, fields) {
-  if (fields.platform === 'tiktok' && !fields.destination_id) {
-    throw fail(400, 'destination_required', 'Aturan TikTok wajib memilih akun TikTok tujuan');
+  if (['tiktok', 'threads', 'youtube', 'x', 'discord'].includes(fields.platform) && !fields.destination_id) {
+    throw fail(400, 'destination_required', `Aturan ${fields.platform} wajib memilih akun tujuan`);
   }
   if (!fields.destination_id) return;
   const dest = await env.DB.prepare('SELECT * FROM destinations WHERE id = ?').bind(fields.destination_id).first().catch(() => null);
@@ -329,11 +337,11 @@ export async function processComment(env, comment, sendDm, replyComment = null) 
       outcomes.push({ automation_id: rule.id, status: 'skipped_rate_limit' });
       continue;
     }
-    const text = comment.platform === 'tiktok'
+    const text = ['tiktok', 'threads', 'youtube', 'x', 'discord'].includes(comment.platform)
       ? String(rule.public_reply_text || '').trim()
       : rule.link_url && !rule.reply.includes(rule.link_url)
         ? `${rule.reply}\n${rule.link_url}` : rule.reply;
-    if (comment.platform === 'tiktok' && !text) {
+    if (['tiktok', 'threads', 'youtube', 'x', 'discord'].includes(comment.platform) && !text) {
       outcomes.push({ automation_id: rule.id, status: 'skipped_public_reply_required' });
       continue;
     }
@@ -346,7 +354,7 @@ export async function processComment(env, comment, sendDm, replyComment = null) 
       const result=await sendDm(rule, comment, text);
       const receipt=result?.message_id || result?.id;
       let publicStatus = null;
-      if (comment.platform !== 'tiktok' && rule.public_reply_text && replyComment) {
+      if (!['tiktok', 'threads', 'youtube', 'x', 'discord'].includes(comment.platform) && rule.public_reply_text && replyComment) {
         try { await replyComment(rule, comment, rule.public_reply_text); publicStatus = 'sent'; }
         catch (e) { publicStatus = 'gagal, periksa izin dan komentar'; }
       }
@@ -384,8 +392,11 @@ export function testAutomation(input = {}) {
   const matched = keywordMatches(text, fields.keyword, fields.match_type);
   const dm = fields.link_url && !fields.reply.includes(fields.link_url)
     ? `${fields.reply}\n${fields.link_url}` : fields.reply;
-  return { matched, keyword: fields.keyword, match_type: fields.match_type,
-    dm_preview: matched ? dm : null, public_reply_preview: matched ? fields.public_reply_text : null };
+  const publicPlatform = ['tiktok', 'threads', 'youtube', 'x', 'discord'].includes(fields.platform);
+  return { matched, keyword: fields.keyword, match_type: fields.match_type, platform: fields.platform,
+    action: publicPlatform ? 'public_reply' : 'dm',
+    dm_preview: matched && !publicPlatform ? dm : null,
+    public_reply_preview: matched ? fields.public_reply_text : null };
 }
 
 export async function recordInboxEvent(env, event) {
