@@ -57,5 +57,7 @@ export const RESOURCE_TABLES = [
   // bukan id aset; id hanya untuk /v1/media/{id} dan subpath-nya.
   [/^\/v1\/media\/(?!usage$|bulk-delete$|uploads$|upload$|from-url$)([^/]+)/, 'media_assets'],
   [/^\/v1\/shopee\/products\/([^/]+)/, 'affiliate_products'],
+  [/^\/v1\/comments\/(?!counts$|sync$|resolve$|resolve-all$|reply$)([^/]+)/, 'engagement_comments'],
+  [/^\/v1\/inbox\/conversations\/(?!resolve$)([^/]+)/, 'engagement_conversations'],
   [/^\/v1\/(?:inbox|comments|automations)(?:\/|$)/, 'destinations'],
 ];

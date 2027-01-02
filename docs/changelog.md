@@ -2,6 +2,21 @@
 
 ## 2 Januari 2027
 
+- Penyetaraan API tahap komentar & inbox terpadu (PR #57): state
+  engagement lokal dari sinkronisasi platform resmi — komentar Facebook,
+  Instagram, YouTube, dan balasan Threads; percakapan dan pesan DM Meta;
+  saved replies. Operasi baru mengikuti bentuk Tebar: counts, ambil/ubah
+  status, balas, sembunyikan (Facebook/Instagram), sukai (Facebook),
+  resolve terpilih/semua, sync dan status sync komentar; daftar/ambil/
+  ubah/resolve percakapan, daftar/kirim pesan dengan Idempotency-Key
+  (hasil tidak jelas ditandai unknown dan tidak di-retry), indikator
+  mengetik, retry DM failed, unduh lampiran lewat CDN platform, dan CRUD
+  saved replies. Reaksi DM menjawab 422 jujur. OpenAPI kini 139 operasi
+  dan MCP 140 tools. Pesan kegagalan callback OAuth (termasuk TikTok)
+  kini spesifik per penyebab: callback dibuka langsung, sesi tidak ada
+  di browser ini/kedaluwarsa, sesi tidak cocok, otorisasi ditolak
+  platform, atau akun gagal disimpan — tanpa menampilkan state/code.
+  Harga tidak berubah, review tidak diajukan, dan tidak ada pembayaran.
 - Penyetaraan API tahap post (PR #56): sembilan operasi post setara
   bentuk Tebar — buat post menerima `content`, `targets[]` dengan konten
   per akun, dan `media_ids`/`media_urls` (satu media; lebih dari satu
