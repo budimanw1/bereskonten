@@ -1,3 +1,5 @@
+import { dashboardAssets } from './dashboard-assets.js';
+import { mediaPanel } from '../../web/src/asset-panels.js';
 import { guardPublishing, grantList, reconnectMessage, expiryMs } from './platform-permissions.js';
 import { reconcile, parentStatus, quarantine, holdRequestAllowed, validHold, deliveryLimit } from './incident-recovery.js';
 import { dueTasks, cronProbe } from './heartbeat.js';
@@ -1406,6 +1408,8 @@ async function handleRequestInner(request, env) {
       if (path === '/admin') { const r = await handleAdmin(env, request, path); if (r) return r; }
       if (path === '/dashboard' || path.startsWith('/dashboard/') || path === '/welcome') {
         const gateUser = await currentUser(env, request);
+        if (path === '/dashboard/integrations/agency') return dashboardAssets(env, request, gateUser, 'agency');
+        if (path === '/dashboard/media/items') return dashboardAssets(env, request, gateUser, 'media');
         if (path === '/dashboard/integrations/webhooks') return dashboardHooks(env, request, gateUser);
         if (!gateUser) return new Response(null, { status: 302, headers: { location: '/login' } });
         if (path === '/dashboard/billing/merchant-qr') {
@@ -2185,6 +2189,10 @@ async function handleRequestInner(request, env) {
         } catch (err) {
           return new Response(shellPage({ title: 'Anggota', active: 'members', user: request.__bkUser, body: membersView(request.__bkUser, { notice: 'Daftar anggota tidak tersedia. Periksa akses workspace dan muat ulang.' }) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
         }
+      }
+      if (path === '/dashboard/media' && method === 'GET') {
+        return new Response(shellPage({ title: 'Media', active: 'main-media', user: request.__bkUser, body: mediaPanel }),
+          { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-store' } });
       }
       if (path === '/dashboard/integrations') return new Response(shellPage({ title: 'Integrasi', active: 'integrations', user: request.__bkUser, body: integrationsView() }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
       if (path === '/dashboard/mcp') return new Response(shellPage({ title: 'Hubungkan BeresKonten ke AI', active: 'mcp', user: request.__bkUser, body: mcpView() }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
