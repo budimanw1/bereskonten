@@ -1,4 +1,4 @@
-// Regresi tahap post penyetaraan API Tebar (PR #55).
+// Regresi tahap post penyetaraan API Tebar (PR #56).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

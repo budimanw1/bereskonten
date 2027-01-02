@@ -1,4 +1,4 @@
-// Penyetaraan API post (PR #55): normalisasi bentuk Tebar
+// Penyetaraan API post (PR #56): normalisasi bentuk Tebar
 // (content/targets/media_ids/media_urls) ke model BeresKonten
 // (text/destination_ids/caption_variants/media_url) dan operasi
 // counts/cancel-scheduled/retry/remove yang aman. Modul ini tidak

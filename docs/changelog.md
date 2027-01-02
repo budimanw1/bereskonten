@@ -2,7 +2,7 @@
 
 ## 2 Januari 2027
 
-- Penyetaraan API tahap post (PR #55): sembilan operasi post setara
+- Penyetaraan API tahap post (PR #56): sembilan operasi post setara
   bentuk Tebar — buat post menerima `content`, `targets[]` dengan konten
   per akun, dan `media_ids`/`media_urls` (satu media; lebih dari satu
   ditolak jujur), daftar post mendukung filter status/akun/rentang,
