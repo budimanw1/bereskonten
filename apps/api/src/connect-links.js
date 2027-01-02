@@ -69,6 +69,15 @@ export async function ensureConnectLinkSchema(env) {
   await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_connect_attempts_link ON connect_link_attempts(connect_link_id, status)').run();
   await addColumn(env, 'connect_links', 'active_attempt_id', 'TEXT');
   await addColumn(env, 'connect_links', 'active_attempt_expires_at', 'TEXT');
+  await addColumn(env, 'connect_links', 'redirect_url', 'TEXT');
+  await addColumn(env, 'connect_links', 'state', 'TEXT');
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS connect_redirect_origins (
+    id TEXT PRIMARY KEY, user_id TEXT NOT NULL, origin TEXT NOT NULL, created_at TEXT NOT NULL
+  )`).run();
+  await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_connect_redirect_origins_user_origin ON connect_redirect_origins(user_id, origin)').run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS connect_settings (
+    user_id TEXT PRIMARY KEY, brand_name TEXT, updated_at TEXT NOT NULL
+  )`).run();
   // Relasi koneksi/destination ke pemilik, workspace, dan tautan asalnya.
   const tables = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('connections','destinations')").all().catch(() => ({ results: [] }));
   const names = new Set((tables.results || []).map((r) => r.name));
@@ -103,6 +112,8 @@ function publicLink(row, origin) {
     expires_at: row.expires_at,
     used_at: row.used_at || null,
     revoked_at: row.revoked_at || null,
+    redirect_url: row.redirect_url || null,
+    state: row.state || null,
     created_at: row.created_at,
     ...(origin && row.token ? { connect_url: `${origin}/connect/${row.token}` } : {}),
   };
@@ -121,8 +132,23 @@ export async function createConnectLink(env, ownerUserId, input = {}, origin = '
   if (!platform) throw err('platform harus salah satu: meta (facebook/instagram), threads, tiktok, youtube, linkedin, pinterest', 'invalid_platform', 400);
   const ws = await ownedWorkspace(env, ownerUserId, input.workspace_id || input.workspaceId);
   await ensureConnectLinkSchema(env);
+  const redirectUrl = input.redirect_url
+    ? await assertRedirectAllowed(env, ownerUserId, input.redirect_url) : null;
+  let state = null;
+  if (input.state !== undefined && input.state !== null && input.state !== '') {
+    state = String(input.state);
+    if (state.length > 512 || /[\u0000-\u001f\u007f]/.test(state)) {
+      throw err('state maksimal 512 karakter tanpa karakter kontrol', 'invalid_state', 400);
+    }
+  }
   let expiresAt;
-  if (input.expires_at) {
+  if (input.expires_minutes !== undefined) {
+    const minutes = Number(input.expires_minutes);
+    if (!Number.isFinite(minutes) || minutes < 5 || minutes > 43200) {
+      throw err('expires_minutes harus 5-43200', 'invalid_expires_minutes', 400);
+    }
+    expiresAt = new Date(Date.now() + minutes * 60000).toISOString();
+  } else if (input.expires_at) {
     const t = Date.parse(input.expires_at);
     if (Number.isNaN(t) || t <= Date.now()) throw err('expires_at harus tanggal ISO di masa depan', 'invalid_expires_at', 400);
     if (t > Date.now() + 30 * 86400000) throw err('expires_at maksimal 30 hari dari sekarang', 'invalid_expires_at', 400);
@@ -141,12 +167,13 @@ export async function createConnectLink(env, ownerUserId, input = {}, origin = '
     id: crypto.randomUUID(), workspace_id: ws.id, owner_user_id: ownerUserId, platform, label,
     single_use: singleUse ? 1 : 0, status: 'pending', use_count: 0,
     expires_at: expiresAt, used_at: null, revoked_at: null, created_at: nowIso(), token,
+    redirect_url: redirectUrl, state,
     workspace_name: ws.name,
   };
   await env.DB.prepare(`INSERT INTO connect_links
-    (id, workspace_id, owner_user_id, platform, label, token_hash, single_use, status, use_count, expires_at, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)`)
-    .bind(row.id, row.workspace_id, ownerUserId, platform, label, await sha256Hex(token), row.single_use, expiresAt, row.created_at).run();
+    (id, workspace_id, owner_user_id, platform, label, token_hash, single_use, status, use_count, expires_at, created_at, redirect_url, state)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?)`)
+    .bind(row.id, row.workspace_id, ownerUserId, platform, label, await sha256Hex(token), row.single_use, expiresAt, row.created_at, redirectUrl, state).run();
   return publicLink(row, origin);
 }
 
@@ -189,8 +216,9 @@ export async function resolveConnectToken(env, token) {
   if (!token || !/^[a-f0-9]{32,128}$/i.test(token)) return { error: 'Tautan sambung tidak valid. Minta tautan baru ke pengelola akunmu.' };
   await ensureConnectLinkSchema(env);
   const row = await env.DB.prepare(
-    `SELECT c.*, w.name AS workspace_name FROM connect_links c
-       LEFT JOIN workspaces w ON w.id = c.workspace_id WHERE c.token_hash = ?`
+    `SELECT c.*, w.name AS workspace_name, s.brand_name AS brand_name FROM connect_links c
+       LEFT JOIN workspaces w ON w.id = c.workspace_id
+       LEFT JOIN connect_settings s ON s.user_id = c.owner_user_id WHERE c.token_hash = ?`
   ).bind(await sha256Hex(token)).first();
   if (!row) return { error: 'Tautan sambung tidak ditemukan. Minta tautan baru ke pengelola akunmu.' };
   if (row.status === 'revoked') return { error: 'Tautan sambung ini sudah dicabut oleh pengelola akun. Minta tautan baru.' };
@@ -257,7 +285,7 @@ export async function connectContext(env, request, url, platform) {
   await ensureConnectLinkSchema(env);
   const row = await env.DB.prepare(
     `SELECT a.id AS attempt_id, a.status AS attempt_status, a.expires_at AS attempt_expires_at,
-            c.id, c.workspace_id, c.owner_user_id, c.platform, c.single_use, c.status, c.expires_at, c.active_attempt_id
+            c.id, c.workspace_id, c.owner_user_id, c.platform, c.single_use, c.status, c.expires_at, c.active_attempt_id, c.redirect_url, c.state
        FROM connect_link_attempts a JOIN connect_links c ON c.id = a.connect_link_id
       WHERE a.id = ?`
   ).bind(attemptId).first().catch(() => null);
@@ -268,6 +296,7 @@ export async function connectContext(env, request, url, platform) {
   return {
     attemptId: row.attempt_id, linkId: row.id, ownerUserId: row.owner_user_id,
     workspaceId: row.workspace_id, platform: row.platform, singleUse: Boolean(row.single_use),
+    redirectUrl: row.redirect_url || null, state: row.state || null,
   };
 }
 
@@ -335,7 +364,7 @@ export function connectPage({ link, token, error, done, destinations = [] } = {}
       ${names ? `<ul>${names}</ul>` : ''}`;
   } else {
     body = `<h1>Sambungkan ${escapeUI(platformLabel)}</h1>
-      <p>Kamu diundang menyambungkan akun ${escapeUI(platformLabel)} ke workspace <strong>${escapeUI(link.workspace_name || 'pengelola')}</strong> di BeresKonten. Kamu tidak perlu membuat akun BeresKonten.</p>
+      <p>Kamu diundang${link.brand_name ? ` oleh <strong>${escapeUI(link.brand_name)}</strong>` : ''} menyambungkan akun ${escapeUI(platformLabel)} ke workspace <strong>${escapeUI(link.workspace_name || 'pengelola')}</strong> di BeresKonten. Kamu tidak perlu membuat akun BeresKonten.</p>
       <p>Setelah menekan tombol di bawah, kamu masuk lewat halaman resmi ${escapeUI(platformLabel)} dan memilih akun yang ingin disambungkan. BeresKonten tidak pernah meminta kata sandimu.</p>
       <p><a class="button" href="/connect/${encodeURIComponent(token)}/start">Sambungkan ${escapeUI(platformLabel)}</a></p>
       <p class="muted">Tautan ini ${link.single_use ? 'hanya bisa dipakai sekali dan ' : ''}berlaku sampai ${escapeUI(new Date(link.expires_at).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }))} WIB. Akses bisa dicabut kapan saja dari pengaturan ${escapeUI(platformLabel)}.</p>`;
@@ -360,4 +389,136 @@ p{margin:0 0 14px;color:var(--bk-muted)}strong{color:var(--bk-navy)}
 <main class="panel">${body}</main>
 <footer class="footer">BeresKonten · Konten tayang, urusan beres.</footer>
 </div></body></html>`;
+}
+
+// --- Redirect origin, connect settings, dan redirect selesai ---
+// Redirect hanya ke origin yang didaftarkan pemilik API key. Ini mencegah
+// connect-link dipakai sebagai open redirect ke situs sembarang.
+
+export function normalizeRedirectOrigin(value) {
+  let url;
+  try { url = new URL(String(value || '').trim()); } catch {
+    throw err('origin harus URL origin valid, mis. https://app.contoh.id', 'invalid_redirect_origin', 400);
+  }
+  const isLocalhost = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLocalhost)) {
+    throw err('origin harus https (http hanya untuk localhost)', 'invalid_redirect_origin', 400);
+  }
+  if (url.username || url.password || url.search || url.hash
+      || (url.pathname && url.pathname !== '/')) {
+    throw err('origin hanya scheme, host, dan port tanpa path/query', 'invalid_redirect_origin', 400);
+  }
+  if (!isLocalhost && (/^\d+\.\d+\.\d+\.\d+$/.test(url.hostname) || url.hostname.endsWith('.local'))) {
+    throw err('origin tidak boleh alamat IP atau host lokal', 'invalid_redirect_origin', 400);
+  }
+  return url.origin;
+}
+
+export async function listRedirectOrigins(env, ownerUserId) {
+  await ensureConnectLinkSchema(env);
+  const { results } = await env.DB.prepare(
+    'SELECT id, origin, created_at FROM connect_redirect_origins WHERE user_id = ? ORDER BY created_at ASC LIMIT 20'
+  ).bind(ownerUserId).all();
+  return results;
+}
+
+export async function createRedirectOrigin(env, ownerUserId, input = {}) {
+  await ensureConnectLinkSchema(env);
+  const origin = normalizeRedirectOrigin(input.origin || input.url);
+  const existing = await env.DB.prepare(
+    'SELECT id, origin, created_at FROM connect_redirect_origins WHERE user_id = ? AND origin = ?'
+  ).bind(ownerUserId, origin).first().catch(() => null);
+  if (existing) return { origin: existing, created: false };
+  const row = { id: crypto.randomUUID(), origin, created_at: nowIso() };
+  const inserted = await env.DB.prepare(
+    `INSERT INTO connect_redirect_origins (id, user_id, origin, created_at)
+     SELECT ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM connect_redirect_origins WHERE user_id = ?) < 20`
+  ).bind(row.id, ownerUserId, origin, row.created_at, ownerUserId).run();
+  if ((inserted?.meta?.changes ?? 0) !== 1) {
+    const raced = await env.DB.prepare(
+      'SELECT id, origin, created_at FROM connect_redirect_origins WHERE user_id = ? AND origin = ?'
+    ).bind(ownerUserId, origin).first().catch(() => null);
+    if (raced) return { origin: raced, created: false };
+    throw err('Maksimal 20 redirect origin', 'redirect_origin_limit_reached', 403);
+  }
+  return { origin: row, created: true };
+}
+
+export async function deleteRedirectOrigin(env, ownerUserId, id) {
+  await ensureConnectLinkSchema(env);
+  const res = await env.DB.prepare(
+    'DELETE FROM connect_redirect_origins WHERE id = ? AND user_id = ?'
+  ).bind(id, ownerUserId).run();
+  if ((res?.meta?.changes ?? 0) !== 1) {
+    throw err('Redirect origin tidak ditemukan', 'redirect_origin_not_found', 404);
+  }
+  return { id, deleted: true };
+}
+
+export async function assertRedirectAllowed(env, ownerUserId, redirectUrl) {
+  let url;
+  try { url = new URL(String(redirectUrl || '').trim()); } catch {
+    throw err('redirect_url tidak valid', 'invalid_redirect_url', 400);
+  }
+  const isLocalhost = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLocalhost)) {
+    throw err('redirect_url harus https (http hanya untuk localhost)', 'invalid_redirect_url', 400);
+  }
+  if (url.username || url.password) {
+    throw err('redirect_url tidak boleh memuat kredensial', 'invalid_redirect_url', 400);
+  }
+  await ensureConnectLinkSchema(env);
+  const allowed = await env.DB.prepare(
+    'SELECT id FROM connect_redirect_origins WHERE user_id = ? AND origin = ?'
+  ).bind(ownerUserId, url.origin).first().catch(() => null);
+  if (!allowed) {
+    throw err('Origin redirect_url belum didaftarkan. Daftarkan dulu lewat POST /v1/connect/redirect-origins.',
+      'redirect_origin_not_allowed', 422);
+  }
+  return url.href;
+}
+
+// URL kembali ke aplikasi klien setelah akun tersambung. Origin diperiksa
+// ulang saat selesai: origin yang sudah dicabut tidak lagi menerima redirect.
+export async function connectRedirectUrl(env, ctx, { platform, destinations = [] } = {}) {
+  if (!ctx?.redirectUrl || !ctx.ownerUserId) return null;
+  let url;
+  try { url = new URL(ctx.redirectUrl); } catch { return null; }
+  await ensureConnectLinkSchema(env);
+  const allowed = await env.DB.prepare(
+    'SELECT id FROM connect_redirect_origins WHERE user_id = ? AND origin = ?'
+  ).bind(ctx.ownerUserId, url.origin).first().catch(() => null);
+  if (!allowed) return null;
+  if (ctx.state) url.searchParams.set('state', ctx.state);
+  url.searchParams.set('status', 'connected');
+  url.searchParams.set('platform', platform || ctx.platform || '');
+  if (ctx.workspaceId) url.searchParams.set('profile_id', ctx.workspaceId);
+  const ids = destinations.map((d) => d?.id).filter(Boolean);
+  if (ids.length) url.searchParams.set('account_ids', ids.join(','));
+  return url.href;
+}
+
+export async function getConnectSettings(env, ownerUserId) {
+  await ensureConnectLinkSchema(env);
+  const row = await env.DB.prepare(
+    'SELECT brand_name, updated_at FROM connect_settings WHERE user_id = ?'
+  ).bind(ownerUserId).first().catch(() => null);
+  return { brand_name: row?.brand_name || null, updated_at: row?.updated_at || null };
+}
+
+export async function updateConnectSettings(env, ownerUserId, input = {}) {
+  await ensureConnectLinkSchema(env);
+  let brandName = null;
+  if (input.brand_name !== undefined && input.brand_name !== null && input.brand_name !== '') {
+    brandName = String(input.brand_name).trim().replace(/\s+/g, ' ');
+    if (brandName.length < 1 || brandName.length > 80 || /[\u0000-\u001f\u007f]/.test(brandName)) {
+      throw err('brand_name wajib 1-80 karakter tanpa karakter kontrol', 'invalid_brand_name', 400);
+    }
+  }
+  const stamp = nowIso();
+  await env.DB.prepare(
+    `INSERT INTO connect_settings (user_id, brand_name, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET brand_name = excluded.brand_name, updated_at = excluded.updated_at`
+  ).bind(ownerUserId, brandName, stamp).run();
+  return { brand_name: brandName, updated_at: stamp };
 }

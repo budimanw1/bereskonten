@@ -303,3 +303,15 @@ export async function disconnectAccount(env, user, accountId) {
   }
   return { ok: true, disconnected: dest.id, platform: dest.platform, connection_removed: connectionRemoved };
 }
+
+// Satu akun terhubung berdasarkan id destination, hanya bila pemanggil
+// memang boleh mengaksesnya (aturan yang sama dengan listAccounts).
+export async function getAccount(env, userId, accountId) {
+  for (let page = 1; page <= 3; page++) {
+    const listed = await listAccounts(env, userId, { page, limit: 100 });
+    const found = listed.data.find((a) => a.id === accountId);
+    if (found) return found;
+    if (page >= listed.total_pages) break;
+  }
+  return null;
+}
