@@ -260,7 +260,7 @@ test('demo publish memakai koneksi cookie demo, bukan global/terbaru', async () 
   const env = await makeEnv();
   fetchCalls.length = 0;
   const form = new URLSearchParams({
-    caption: 'demo', media_url: 'https://example.test/foto.jpg', mode: 'DIRECT_POST',
+    caption: 'demo', media_url: 'https://example.test/foto.jpg', mode: 'DIRECT_POST', privacy_level: 'SELF_ONLY', music_usage_confirmed: '1',
   });
   const res = await call(env, '/demo/publish', {
     method: 'POST', cookie: `bk_session=${SESSION_A}; bk_tiktok_conn=${DEMO_CONN}`, form,

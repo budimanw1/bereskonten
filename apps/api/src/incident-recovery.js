@@ -99,7 +99,7 @@ export const parentStatus=`CASE
   WHEN EXISTS(SELECT 1 FROM deliveries WHERE post_id=posts.id AND status='unknown') THEN 'action_required'
   WHEN NOT EXISTS(SELECT 1 FROM deliveries WHERE post_id=posts.id AND status IS NOT 'published') THEN 'published'
   WHEN EXISTS(SELECT 1 FROM deliveries WHERE post_id=posts.id AND status IN ('action_required','needs_reauth')) THEN 'action_required'
-  WHEN EXISTS(SELECT 1 FROM deliveries WHERE post_id=posts.id AND status IN ('scheduled','retry_wait','sending')) THEN 'scheduled'
+  WHEN EXISTS(SELECT 1 FROM deliveries WHERE post_id=posts.id AND status IN ('scheduled','retry_wait','sending','publishing')) THEN 'scheduled'
   WHEN EXISTS(SELECT 1 FROM deliveries WHERE post_id=posts.id AND status='published') THEN 'partially_published'
   ELSE 'failed' END`;
 function parentUpdate(db,deliveryId,audit,now) {

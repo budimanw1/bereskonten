@@ -48,7 +48,8 @@ export async function ensurePostSchema(env) {
   )`).run();
   for (const [col, def] of [['attempts', 'INTEGER NOT NULL DEFAULT 0'], ['error', 'TEXT'],
     ['next_attempt_at', 'TEXT'], ['provider_message_id', 'TEXT'], ['published_at', 'TEXT'],
-    ['claim_token', 'TEXT'], ['claim_expires_at', 'TEXT']]) {
+    ['claim_token', 'TEXT'], ['claim_expires_at', 'TEXT'],
+    ['provider_status', 'TEXT'], ['provider_post_id', 'TEXT'], ['provider_checked_at', 'TEXT']]) {
     await addColumn(env, 'deliveries', col, def);
   }
   // Satu delivery aktif per post+destination. Gagal dibuat bila data lama

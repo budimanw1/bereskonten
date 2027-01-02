@@ -70,13 +70,18 @@ html:has(.cp dialog[open]){overflow:hidden}
 .cp #cp-review li{padding:.75rem;background:var(--color-bk-page);border-bottom:1px solid var(--color-bk-line)}
 .cp #cp-review p{margin-top:.25rem}
 #view .cp :focus-visible{outline:3px solid var(--bk-focus,#175ac2)!important;outline-offset:3px}
+.cp .cp-tiktok-panel{border:1px solid var(--color-bk-line);border-radius:var(--radius-bk-control);padding:var(--spacing-bk-lg);display:grid;gap:var(--spacing-bk-md)}
+.cp .cp-tiktok-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:var(--spacing-bk-md)}
+.cp .cp-check{display:flex;align-items:flex-start;gap:.625rem;min-height:var(--target);padding:.625rem;border:1px solid var(--color-bk-line);border-radius:var(--radius-bk-control)}
+.cp .cp-creator{display:flex;align-items:center;gap:.75rem}.cp .cp-creator img{width:3rem;height:3rem;border-radius:50%;object-fit:cover}
 @container compose (min-width:53rem){
   .cp .cp-layout{
     grid-template-columns:minmax(0,1.5fr) minmax(20rem,1fr);
-    grid-template-areas:"accounts preview" "content preview" "plan preview"
+    grid-template-areas:"accounts preview" "content preview" "tiktok preview" "plan preview"
   }
   .cp .cp-accounts{grid-area:accounts}
   .cp .cp-content{grid-area:content}
+  .cp .cp-tiktok{grid-area:tiktok}
   .cp .cp-plan{grid-area:plan}
   .cp .cp-preview{grid-area:preview;position:sticky;top:4.5rem}
 }

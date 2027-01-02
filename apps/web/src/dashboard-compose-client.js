@@ -10,6 +10,107 @@ export const composeClient = String.raw`
   const media = get('url'), date = get('date'), key = get('key');
   const send = get('send'), draft = get('draft'), dialog = get('dialog');
   const variants = new Map();
+  const tikTokState = new Map();
+  const privacyLabels = {PUBLIC_TO_EVERYONE:'Semua orang',MUTUAL_FOLLOW_FRIENDS:'Teman saling mengikuti',FOLLOWER_OF_CREATOR:'Pengikut',SELF_ONLY:'Hanya saya'};
+  function tikTokOptions() {
+    const out = {};
+    for (const box of selected().filter(b=>b.dataset.net==='tiktok')) {
+      const state = tikTokState.get(box.dataset.id) || {};
+      const opt = {...(state.options || {})};
+      opt.media_type = isTikTokVideo() ? 'video' : 'photo';
+      if (!opt.title) delete opt.title;
+      if (opt.media_type === 'video') delete opt.photo_cover_index; else delete opt.video_cover_timestamp_ms;
+      out[box.dataset.id] = opt;
+    }
+    return out;
+  }
+  function field(labelText, control, help) {
+    const label=document.createElement('label'); label.className='bk-field'; label.append(labelText,control);
+    if (help) { const small=document.createElement('small'); small.className='bk-help'; small.textContent=help; label.append(small); }
+    return label;
+  }
+  function check(labelText, checked, disabled, onChange) {
+    const label=document.createElement('label'); label.className='cp-check';
+    const input=document.createElement('input'); input.type='checkbox'; input.checked=!!checked; input.disabled=!!disabled;
+    input.addEventListener('change',()=>onChange(input.checked));
+    const span=document.createElement('span'); span.textContent=labelText; label.append(input,span); return label;
+  }
+  async function loadCreator(box, state) {
+    state.loading=true; renderTikTok();
+    try {
+      const response=await fetch('/dashboard/tiktok/creator-info?destination_id='+encodeURIComponent(box.dataset.id),{mode:'same-origin',cache:'no-store'});
+      const body=await response.json().catch(()=>({}));
+      if (!response.ok) throw new Error(body.error?.message || 'Creator-info TikTok belum dapat dibaca.');
+      state.creator=body.data; state.error='';
+      if (state.options.privacy_level && !state.creator.privacy_level_options.includes(state.options.privacy_level)) state.options.privacy_level='';
+      if (state.creator.comment_disabled) state.options.disable_comment=true;
+      if (state.creator.duet_disabled) state.options.disable_duet=true;
+      if (state.creator.stitch_disabled) state.options.disable_stitch=true;
+    } catch (error) { state.error=error.message; }
+    state.loading=false; renderTikTok(); render();
+  }
+  function renderTikTok() {
+    const boxes=selected().filter(b=>b.dataset.net==='tiktok');
+    get('tiktok').hidden=!boxes.length;
+    const panels=get('tiktok-panels'); panels.replaceChildren();
+    for (const box of boxes) {
+      let state=tikTokState.get(box.dataset.id);
+      if (!state) { state={options:{post_mode:'DIRECT_POST',privacy_level:'',music_usage_confirmed:false},creator:null,loading:false,error:''}; tikTokState.set(box.dataset.id,state); loadCreator(box,state); }
+      const panel=document.createElement('section'); panel.className='cp-tiktok-panel'; panel.dataset.tiktokPanel=box.dataset.id;
+      const heading=document.createElement('h3'); heading.textContent=box.dataset.label; panel.append(heading);
+      if (state.loading) { const p=document.createElement('p'); p.className='bk-help'; p.textContent='Membaca creator-info TikTok…'; panel.append(p); }
+      if (state.error) {
+        const p=document.createElement('p'); p.className='cp-warning'; p.setAttribute('role','alert'); p.textContent=state.error;
+        const retry=document.createElement('button'); retry.type='button'; retry.className='bk-button'; retry.textContent='Coba baca lagi'; retry.onclick=()=>loadCreator(box,state);
+        panel.append(p,retry);
+      }
+      if (state.creator) {
+        const creator=document.createElement('div'); creator.className='cp-creator';
+        if (state.creator.creator_avatar_url) { const img=document.createElement('img'); img.src=state.creator.creator_avatar_url; img.alt=''; img.referrerPolicy='no-referrer'; creator.append(img); }
+        const who=document.createElement('p');
+        who.textContent=(state.creator.creator_nickname || state.creator.creator_username || 'Kreator TikTok')+
+          (state.creator.creator_username?' · @'+state.creator.creator_username:'')+
+          (state.creator.max_video_post_duration_sec?' · Video maks '+state.creator.max_video_post_duration_sec+' detik':'');
+        creator.append(who); panel.append(creator);
+      }
+      const grid=document.createElement('div'); grid.className='cp-tiktok-grid';
+      const modeSelect=document.createElement('select'); modeSelect.className='bk-input'; modeSelect.dataset.tiktokMode='';
+      modeSelect.add(new Option('Terbit langsung (Direct Post)','DIRECT_POST'));
+      modeSelect.add(new Option('Kirim ke draf/inbox TikTok','MEDIA_UPLOAD'));
+      modeSelect.value=state.options.post_mode || 'DIRECT_POST';
+      modeSelect.onchange=()=>{state.options.post_mode=modeSelect.value; render();};
+      grid.append(field('Cara kirim',modeSelect,'Draf diselesaikan pemilik akun di aplikasi TikTok.'));
+      const privacy=document.createElement('select'); privacy.className='bk-input'; privacy.dataset.tiktokPrivacy='';
+      privacy.add(new Option('Pilih privasi',''));
+      for (const value of state.creator?.privacy_level_options || []) privacy.add(new Option(privacyLabels[value] || value,value));
+      privacy.value=state.options.privacy_level || '';
+      privacy.disabled=!state.creator;
+      privacy.onchange=()=>{state.options.privacy_level=privacy.value; render();};
+      grid.append(field('Privasi TikTok',privacy,'Wajib dipilih dari opsi resmi akun ini.'));
+      const title=document.createElement('input'); title.className='bk-input'; title.maxLength=isTikTokVideo()?2200:90;
+      title.value=state.options.title || ''; title.placeholder=isTikTokVideo()?'Kosongkan untuk memakai caption':'Judul foto, maks 90 karakter';
+      title.oninput=()=>{state.options.title=title.value;};
+      grid.append(field(isTikTokVideo()?'Judul/caption video':'Judul foto',title,isTikTokVideo()?'Maksimal 2.200 karakter.':'Deskripsi memakai caption utama, maksimal 4.000 karakter.'));
+      const cover=document.createElement('input'); cover.className='bk-input'; cover.type='number'; cover.min='0'; cover.step='1';
+      if (isTikTokVideo()) { cover.value=Math.round((state.options.video_cover_timestamp_ms || 0)/1000); cover.oninput=()=>{state.options.video_cover_timestamp_ms=Math.max(0,Number(cover.value)||0)*1000;}; }
+      else { cover.max='34'; cover.value=state.options.photo_cover_index || 0; cover.oninput=()=>{state.options.photo_cover_index=Math.max(0,Number(cover.value)||0);}; }
+      grid.append(field(isTikTokVideo()?'Cover video (detik)':'Indeks foto cover',cover,isTikTokVideo()?'Detik frame yang menjadi cover.':'0 adalah foto pertama.'));
+      panel.append(grid);
+      const checks=document.createElement('div'); checks.className='cp-tiktok-grid';
+      checks.append(
+        check('Izinkan komentar',!state.options.disable_comment,state.creator?.comment_disabled,v=>{state.options.disable_comment=!v; render();}),
+        check('Izinkan Duet',!state.options.disable_duet,state.creator?.duet_disabled,v=>{state.options.disable_duet=!v; render();}),
+        check('Izinkan Stitch',!state.options.disable_stitch,state.creator?.stitch_disabled,v=>{state.options.disable_stitch=!v; render();}),
+        check('Konten promosi diri/brand sendiri',state.options.brand_organic_toggle,false,v=>{state.options.brand_organic_toggle=v; render();}),
+        check('Konten berbayar/brand pihak ketiga',state.options.brand_content_toggle,false,v=>{state.options.brand_content_toggle=v; render();}),
+        check('Label konten buatan AI',state.options.is_aigc,false,v=>{state.options.is_aigc=v; render();}),
+        check('Musik otomatis untuk foto',state.options.auto_add_music,isTikTokVideo(),v=>{state.options.auto_add_music=v; render();})
+      );
+      panel.append(checks);
+      panel.append(check('Saya menyetujui Music Usage Confirmation TikTok dan memahami musik hanya boleh dipakai sesuai haknya.',state.options.music_usage_confirmed,false,v=>{state.options.music_usage_confirmed=v; render();}));
+      panels.append(panel);
+    }
+  }
   const base = () => (variants.get('') || '').trim();
   const custom = id => (variants.get(id) || '').trim();
   const effective = box => custom(box.dataset.id) || base();
@@ -17,14 +118,15 @@ export const composeClient = String.raw`
   const hints = {
     youtube:'Video publik maksimal 512 MB. Baris pertama menjadi judul, maksimal 100 karakter.',
     pinterest:'Pilih board Pinterest. Baris pertama menjadi judul pin, maksimal 100 karakter.',
-    tiktok:'Mode foto. Visibilitas TikTok dapat dibatasi ke “Hanya saya”.',
+    tiktok:'Foto carousel atau video. Privasi dipilih dari creator-info, tanpa bawaan.',
     instagram:'Gunakan foto publik yang bisa diakses Meta.',
     linkedin:'Teks atau teks dengan satu gambar.',
     facebook:'Teks atau foto untuk Halaman Facebook.',
     threads:'Teks atau satu gambar.',
     telegram:'Teks atau satu foto dengan caption.'
   };
-  const limit = net => ({threads:500, instagram:2200, tiktok:2200, pinterest:800, linkedin:3000,
+  const isTikTokVideo = () => /\.(mp4|mov|webm)(?:\?|$)/i.test(media.value.trim());
+  const limit = net => ({threads:500, instagram:2200, tiktok:isTikTokVideo()?2200:4000, pinterest:800, linkedin:3000,
     youtube:5000, telegram:media.value.trim()?900:3500, facebook:63206})[net];
   const formatted = n => n.toLocaleString('id-ID');
   let busy = false, requestingDraft = false, lastRequest;
@@ -54,6 +156,7 @@ export const composeClient = String.raw`
     options(version,accounts,true);
     options(look,accounts,false);
     edit(version.value);
+    renderTikTok();
   }
   function preview() {
     const box = selected().find(b=>b.dataset.id===look.value);
@@ -82,9 +185,10 @@ export const composeClient = String.raw`
     }
     get('reset').hidden = !version.value || !caption.value;
     const video = nets.includes('youtube');
+    const tikTokVideo = nets.includes('tiktok') && isTikTokVideo();
     const mixed = video && nets.some(net=>net!=='youtube');
     get('media').textContent = mixed ? 'Buat post terpisah untuk YouTube. Akun lainnya memakai gambar.' :
-      video ? 'Wajib berupa URL HTTPS video publik untuk YouTube.' :
+      video ? 'Wajib berupa URL HTTPS video publik untuk YouTube.' : tikTokVideo ? 'Video TikTok dari URL HTTPS publik; satu file per post.' :
       nets.some(net=>photoRequired.includes(net)) ? 'Wajib berupa URL HTTPS foto publik yang sama untuk semua tujuan.' :
       'Opsional. Gunakan URL HTTPS gambar publik untuk semua tujuan.';
     get('media').classList.toggle('cp-warning',mixed);
@@ -152,6 +256,7 @@ export const composeClient = String.raw`
       } catch { return issue('Gunakan URL HTTPS lengkap tanpa kredensial.',media); }
     }
     const video = accounts.some(b=>b.dataset.net==='youtube');
+    const tikTokVideo = accounts.some(b=>b.dataset.net==='tiktok') && isTikTokVideo();
     if (video && accounts.some(b=>b.dataset.net!=='youtube')) {
       return issue('Pisahkan akun YouTube dari tujuan foto karena satu post hanya memuat satu URL media.',media);
     }
@@ -171,7 +276,18 @@ export const composeClient = String.raw`
       }
     }
     if (video && /\.(png|jpe?g|gif|webp|avif)$/i.test(path)) return issue('YouTube membutuhkan video, bukan gambar.',media);
-    if (!video && /\.(mp4|webm|mov|avi|mkv|m4v)$/i.test(path)) return issue('Gunakan media foto untuk akun yang dipilih.',media);
+    if (!video && !tikTokVideo && /\.(mp4|webm|mov|avi|mkv|m4v)$/i.test(path)) return issue('Gunakan media foto untuk akun yang dipilih.',media);
+    if (tikTokVideo && accounts.some(b=>b.dataset.net!=='tiktok' && b.dataset.net!=='youtube')) return issue('Pisahkan video TikTok dari tujuan foto karena satu post hanya memuat satu URL media.',media);
+    if (action!=='draft') {
+      for (const box of accounts.filter(b=>b.dataset.net==='tiktok')) {
+        const state=tikTokState.get(box.dataset.id); const opt=state?.options || {};
+        const panel=editor.querySelector('[data-tiktok-panel="'+box.dataset.id+'"]');
+        if (!state?.creator) return issue('Creator-info TikTok belum terbaca. Periksa koneksi akun lalu coba lagi.',panel?.querySelector('button') || box);
+        if (!opt.privacy_level && (opt.post_mode!=='MEDIA_UPLOAD' || !isTikTokVideo())) return issue('Pilih privasi TikTok; tidak ada pilihan bawaan.',panel?.querySelector('[data-tiktok-privacy]'));
+        if ((opt.brand_content_toggle || opt.brand_organic_toggle) && opt.privacy_level==='SELF_ONLY') return issue('Konten komersial TikTok tidak boleh Hanya saya.',panel?.querySelector('[data-tiktok-privacy]'));
+        if (!opt.music_usage_confirmed) return issue('Setujui Music Usage Confirmation TikTok sebelum melanjutkan.',panel?.querySelector('.cp-check input'));
+      }
+    }
     if (action==='date' && (!date.value || !date.validity.valid || !(Date.parse(date.value+':00+07:00')>Date.now()))) {
       return issue('Pilih tanggal dan waktu yang akan datang dalam WIB.',date);
     }
@@ -225,7 +341,7 @@ export const composeClient = String.raw`
       if (!viaApi) {
         const form = new URLSearchParams({
           destination_id:accounts[0].dataset.id, caption:effective(accounts[0]),
-          media_url:url, scheduled_at:action==='date'?date.value:''
+          media_url:url, scheduled_at:action==='date'?date.value:'', target_options:JSON.stringify(tikTokOptions())
         });
         const response = await fetch('/dashboard/schedule',{method:'POST',body:form,mode:'same-origin'});
         const dest = new URL(response.url);
@@ -238,7 +354,8 @@ export const composeClient = String.raw`
 
       const body = {
         text:base(), destination_ids:accounts.map(b=>b.dataset.id), media_url:url || null,
-        caption_variants:Object.fromEntries(accounts.filter(b=>custom(b.dataset.id)).map(b=>[b.dataset.id,custom(b.dataset.id)]))
+        caption_variants:Object.fromEntries(accounts.filter(b=>custom(b.dataset.id)).map(b=>[b.dataset.id,custom(b.dataset.id)])),
+        target_options:tikTokOptions()
       };
       if (action==='date') body.scheduled_at = date.value+':00+07:00';
       if (action==='queue') {
@@ -306,7 +423,7 @@ export const composeClient = String.raw`
     event.preventDefault();
     event.returnValue='';
   });
-  media.addEventListener('input',render);
+  media.addEventListener('input',()=>{render(); renderTikTok();});
   editor.addEventListener('input',clearError);
   editor.querySelectorAll('[name="cp-mode"]').forEach(r=>r.addEventListener('change',()=>{
     requestingDraft=false;

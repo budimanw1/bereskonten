@@ -121,7 +121,9 @@ export function demoForm(origin) {
 <label>URL foto publik (HTTPS, wajib)<input type="url" required pattern="https://.+" aria-describedby="demo-photo-help" name="media_url" value="${esc(origin)}/bereskonten-og.png"></label>
 <p id="demo-photo-help">Gunakan URL foto publik yang diawali https:// dan boleh dibagikan.</p>
 <label>Tujuan<select name="mode" aria-describedby="demo-mode"><option value="MEDIA_UPLOAD" selected>Draf ke kotak masuk (bawaan aman)</option><option value="DIRECT_POST">Terbit langsung · cek privasi dahulu</option></select></label>
-<p id="demo-mode">Privasi terbit langsung mengikuti konfigurasi layanan dan dapat bersifat publik. Jika belum dipastikan, pilih draf atau hentikan demo.</p>
+<label>Privasi TikTok<select name="privacy_level" required><option value="">Pilih privasi</option><option value="SELF_ONLY">Hanya saya</option><option value="MUTUAL_FOLLOW_FRIENDS">Teman saling mengikuti</option><option value="FOLLOWER_OF_CREATOR">Pengikut</option><option value="PUBLIC_TO_EVERYONE">Semua orang</option></select></label>
+<p id="demo-mode">Pilihan privasi wajib dan divalidasi terhadap creator-info akun. Sandbox dapat membatasi hasil ke Hanya saya.</p>
+<label><input type="checkbox" name="music_usage_confirmed" value="1" required> Saya menyetujui Music Usage Confirmation TikTok.</label>
 <button type="submit">Kirim ke TikTok</button><p role="status" aria-atomic="true"></p></form>
 <script>(() => {
   const form = document.getElementById('demo'), button = form.querySelector('button'), note = form.querySelector('[role=status]');
