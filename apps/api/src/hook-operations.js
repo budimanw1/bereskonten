@@ -12,12 +12,12 @@ const eligible = `j.state='failed' AND j.claims=1 AND j.lease IS NULL AND j.leas
   AND ${refusal} AND a.hook_id=j.hook_id AND a.event=j.event
   AND NOT EXISTS (SELECT 1 FROM hook_attempts other WHERE other.job_id=j.id AND other.attempt<>1)
   AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(s.events) THEN s.events ELSE '[]' END)
-    WHERE type='text' AND value=j.event)
-  AND EXISTS (SELECT 1 FROM posts p WHERE p.id=j.post_id AND p.user_id=j.user_id)
+    WHERE type='text' AND (value=j.event OR j.event='webhook.test'))
+  AND (j.event IN ('account.connected','webhook.test') OR EXISTS (SELECT 1 FROM posts p WHERE p.id=j.post_id AND p.user_id=j.user_id))
   AND EXISTS (SELECT 1 FROM users u WHERE u.id=j.user_id AND COALESCE(u.status,'')!='disabled')`;
 
 const windowAt = now => [new Date(now-day).toISOString(),new Date(now).toISOString()];
-const ready = (env,row) => Object.hasOwn(hookEvents,row.event) &&
+const ready = (env,row) => (Object.hasOwn(hookEvents,row.event) || row.event==='webhook.test') &&
   canSend(env,row.url) && isEncryptedToken(row.signing_key);
 
 export async function queueSnapshot(env,owner,cursor='') {
@@ -61,9 +61,9 @@ export async function requeue(env,owner,input) {
   const denied=()=>Response.json({error:'recovery_unavailable'},{status:409});
   if (!owner || !validId(input?.id) || input.confirmed!==true) return denied();
   const db=env.DB;
-  const row=await db.prepare(`SELECT j.event,j.revision,w.url,s.signing_key ${latest}
+  const row=await db.prepare(`SELECT j.hook_id,j.event,j.revision,w.url,s.signing_key ${latest}
     WHERE j.id=? AND j.user_id=? AND ${eligible}`).bind(input.id,owner,...windowAt(Date.now())).first();
-  if (!row || !ready(env,row)) return denied();
+  if (!row || (input.hookId !== undefined && input.hookId !== row.hook_id) || !ready(env,row)) return denied();
   const now=Date.now();
   const changed=await db.prepare(`UPDATE hook_jobs SET state='queued',due=?
     WHERE id=? AND user_id=? AND state='failed' AND claims=1 AND revision=?

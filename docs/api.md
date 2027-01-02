@@ -353,3 +353,92 @@ milik akun nonaktif ditolak 403 `account_disabled` di REST dan MCP
 terjadwal ditahan cron (delivery tetap `scheduled`/`retry_wait`,
 termasuk post lama tanpa `user_id` yang pemilik workspace-nya
 nonaktif) sampai akun diaktifkan lagi.
+
+## Webhook keluar
+
+Gunakan API key pemilik dengan scope `read` untuk GET dan `write` untuk
+perubahan. Hanya endpoint pemilik yang terlihat. `profile_id` mengikat
+langganan ke workspace milik pemanggil. Null mencakup peristiwa milik
+pemanggil lintas profil. Gunakan ID internal untuk filter daftar.
+Alamat penerima tampil sebagai host tersamar.
+
+| Operasi | Kontrak |
+| --- | --- |
+| GET /v1/webhooks | Daftar dengan profile_id, cursor dan limit 1–100 |
+| POST /v1/webhooks | url HTTPS, events, profile_id dan active opsional. URL saja mendaftarkan endpoint nonaktif. Batas mengikuti konfigurasi dasbor. |
+| GET /v1/webhooks/{id} | Status, revision, peristiwa, profil dan has_secret |
+| PATCH /v1/webhooks/{id} | Gunakan revision terakhir untuk menolak pembaruan usang. active=false menghentikan langganan. Perubahan tujuan/profil membatalkan antrean lama dan mengganti kunci saat aktif. |
+| DELETE /v1/webhooks/{id} | Cabut endpoint dan batalkan pekerjaan yang masih dapat dihentikan. Permintaan yang sudah keluar tidak bisa ditarik. |
+| GET /v1/webhooks/{id}/deliveries | limit 1–50 dan cursor. Status pekerjaan, waktu, status HTTP dan hasil per percobaan. Tidak menampilkan isi respons. |
+| POST /v1/webhooks/{id}/test | Tanpa body. Wajib Idempotency-Key. Memasukkan webhook.test pada endpoint aktif. HTTP 202 menandakan penerimaan permintaan, cek status pengiriman. |
+| POST /v1/webhooks/{id}/deliveries/{deliveryId}/resend | Tanpa body. Pakai hanya setelah memastikan penerima belum memproses event. ID asli dipertahankan. HTTP 409 untuk kasus tidak aman. |
+
+Saat aktivasi, simpan `secret` baru di server penerima. Tidak dapat dibaca
+lagi lewat GET. Idempotency-Key (1–128 huruf, angka, _ atau -) opsional
+untuk pembuatan, disimpan dalam bentuk hash selama endpoint terdaftar.
+Pengulangan kunci yang sama tidak mengembalikan secret. Jika respons
+pertama hilang, rotasi melalui dasbor. Dedup test event berlaku selama
+pekerjaan masih tersimpan. Jangan gunakan kembali kunci lama.
+
+### Pengiriman dan pemulihan
+
+- Body JSON berisi version, id, type, occurred_at dan data. Event post
+  memakai post_id. `account.connected` membawa account_id, profile_id
+  dan platform dari destination nyata. Untuk koneksi tautan, event
+  menunggu transisi completing ke completed. Refresh metadata dengan
+  koneksi yang sama tidak dihitung sebagai koneksi baru. `webhook.test`
+  hanya berisi penanda test=true pada data.
+- Gunakan byte JSON asli. Pesan untuk HMAC-SHA256 terdiri dari timestamp
+  Unix header X-BK-Timestamp, titik dan body mentah. Kunci adalah teks
+  UTF-8 secret 64 karakter heksadesimal. Bandingkan X-BK-Signature dengan
+  v1= diikuti digest hex menggunakan perbandingan waktu konstan. Tolak
+  timestamp usang dan deduplikasi Idempotency-Key yang sama dengan id.
+- Batas waktu lima detik. Hanya 429 dijadwalkan ulang setelah satu dan
+  lima menit, maksimal tiga klaim. Resend manual hanya untuk penolakan
+  pertama 400/401/403/404/405/415/422 kurang dari 24 jam dan revisi sama.
+  Jangan ulangi timeout, kegagalan jaringan, 408/425/5xx, atau lease
+  kedaluwarsa. Rekonsiliasi langsung dengan penerima. Antrean berbatas
+  dan riwayat dipangkas setelah 30 hari. Tidak ada jaminan exactly-once.
+
+### Batas jaringan
+
+Operator harus menyetujui setiap origin HTTPS persis melalui
+`WEBHOOK_ALLOWED_ORIGINS`. Tidak ada wildcard, literal IP, port nonstandar,
+kredensial URL atau redirect lanjutan. Persetujuan redirect OAuth tidak
+memberikan izin webhook. Hanya izinkan domain dengan DNS dan layanan
+yang dikendalikan operator/penerima tepercaya. Hindari proxy terbuka,
+domain bersama yang bisa diambil alih, dan origin dengan perutean privat.
+Pertahankan allowlist kosong di lokal atau runtime tanpa proteksi egress.
+
+Saat dispatch, validasi ulang URL dan revisi lalu gunakan global fetch
+Cloudflare di edge. Proteksi terhadap resolusi IP privat bergantung pada
+[proteksi IP outbound Cloudflare](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#global-fetch-strictly-public).
+Tidak ada pinning DNS di aplikasi. Pemeriksaan DNS awal tidak menjamin IP
+saat koneksi. Jangan buka tujuan sebarang sebelum ada kontrol egress yang
+memvalidasi IP pada koneksi aktual dan menolak jaringan internal.
+
+## Headless connect Agency
+
+`POST /v1/profiles/{id}/connect-links` memakai API key pemilik dengan
+scope write. Kirim headless=true, redirect_url HTTPS terdaftar dan daftar
+platforms yang dipilih. state opsional berupa teks utuh 1–512 karakter,
+tanpa karakter kontrol atau rahasia. Jangan menaruh state di redirect_url.
+Hindari fragmen dan parameter hasil status, error, platform, account_ids,
+profile_id. Terapkan verifikasi state sekali pakai di server klien.
+
+Gunakan data.brand_name dari pengaturan untuk menjelaskan penyambungan
+di situs klien. Informasikan bahwa persetujuan tetap melalui aplikasi
+BeresKonten. Tampilkan hanya data.start_urls yang dikembalikan. Tautan
+rahasia berlaku 30 menit, sekali pakai. Alias Facebook dan Instagram
+berbagi alur Meta. Jangan lakukan pratinjau otomatis pada URL start.
+Periksa data.errors per platform. Kesiapan konfigurasi tidak membuktikan
+persetujuan platform atau grant pengguna.
+
+Tanpa Agency aktif atau jika kuota habis, permintaan ditolak. Origin
+diperiksa saat membuat, memulai, mengklaim dan mengembalikan hasil.
+Bila sukses, status=connected dan account_ids berasal dari hasil sinkronisasi.
+Untuk kegagalan yang tervalidasi, status dapat berupa declined atau failed.
+State OAuth internal tetap terpisah. Tautan kedaluwarsa, pencabutan origin,
+cookie/state tidak valid dan hasil yang tidak pasti dapat berhenti di
+BeresKonten. Kegagalan callback TikTok tetap pada alur yang ada. Cocokkan
+akun melalui API atau webhook bertanda tangan sebelum mempercayai hasil.

@@ -1,3 +1,7 @@
+import { listAccounts } from './accounts.js';
+import { tokenEncryptionKeyValid } from '../../../packages/shared/src/security.js';
+import { linkedinConfigured } from './linkedin.js';
+import { pinterestConfigured } from './pinterest.js';
 import { callbackCleanup } from '../../../packages/ui/src/callback-cleanup.js';
 // Backend Connect with a link: pemilik workspace membuat tautan sambung,
 // klien menyambungkan akun platformnya tanpa login BeresKonten, dan akun itu
@@ -18,7 +22,7 @@ const ALIASES = { facebook: 'meta', instagram: 'meta', fb: 'meta', ig: 'meta' };
 export function normalizeConnectPlatform(value) {
   const p = String(value || '').trim().toLowerCase();
   const canonical = ALIASES[p] || p;
-  return CONNECT_PLATFORMS[canonical] ? canonical : null;
+  return Object.hasOwn(CONNECT_PLATFORMS,canonical) ? canonical : null;
 }
 
 function nowIso() { return new Date().toISOString(); }
@@ -71,6 +75,7 @@ export async function ensureConnectLinkSchema(env) {
   await addColumn(env, 'connect_links', 'active_attempt_expires_at', 'TEXT');
   await addColumn(env, 'connect_links', 'redirect_url', 'TEXT');
   await addColumn(env, 'connect_links', 'state', 'TEXT');
+  await addColumn(env, 'connect_links', 'headless', 'INTEGER NOT NULL DEFAULT 0');
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS connect_redirect_origins (
     id TEXT PRIMARY KEY, user_id TEXT NOT NULL, origin TEXT NOT NULL, created_at TEXT NOT NULL
   )`).run();
@@ -122,7 +127,8 @@ function publicLink(row, origin) {
     redirect_url: row.redirect_url || null,
     state: row.state || null,
     created_at: row.created_at,
-    ...(origin && row.token ? { connect_url: `${origin}/connect/${row.token}` } : {}),
+    ...(row.headless ? { headless:true } : {}),
+    ...(origin && row.token ? { connect_url: `${origin}/connect/${row.token}${row.headless ? "/start" : ""}` } : {}),
   };
 }
 
@@ -135,12 +141,19 @@ async function ownedWorkspace(env, ownerUserId, workspaceId) {
 }
 
 export async function createConnectLink(env, ownerUserId, input = {}, origin = '') {
+  if (input.headless) throw err('Gunakan connect-links pada profil Agency.', 'profile_required', 400);
   const platform = normalizeConnectPlatform(input.platform);
   if (!platform) throw err('platform harus salah satu: meta (facebook/instagram), threads, tiktok, youtube, linkedin, pinterest', 'invalid_platform', 400);
   const ws = await ownedWorkspace(env, ownerUserId, input.workspace_id || input.workspaceId);
   await ensureConnectLinkSchema(env);
   const redirectUrl = input.redirect_url
     ? await assertRedirectAllowed(env, ownerUserId, input.redirect_url) : null;
+  const prepared = await prepareLink(env,ownerUserId,ws,platform,input,origin,redirectUrl,false);
+  await prepared.statement.run();
+  return prepared.link;
+}
+
+async function prepareLink(env,ownerUserId,ws,platform,input,origin,redirectUrl,headless) {
   let state = null;
   if (input.state !== undefined && input.state !== null && input.state !== '') {
     state = String(input.state);
@@ -174,14 +187,14 @@ export async function createConnectLink(env, ownerUserId, input = {}, origin = '
     id: crypto.randomUUID(), workspace_id: ws.id, owner_user_id: ownerUserId, platform, label,
     single_use: singleUse ? 1 : 0, status: 'pending', use_count: 0,
     expires_at: expiresAt, used_at: null, revoked_at: null, created_at: nowIso(), token,
-    redirect_url: redirectUrl, state,
+    redirect_url: redirectUrl, state, headless,
     workspace_name: ws.name,
   };
-  await env.DB.prepare(`INSERT INTO connect_links
-    (id, workspace_id, owner_user_id, platform, label, token_hash, single_use, status, use_count, expires_at, created_at, redirect_url, state)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?)`)
-    .bind(row.id, row.workspace_id, ownerUserId, platform, label, await sha256Hex(token), row.single_use, expiresAt, row.created_at, redirectUrl, state).run();
-  return publicLink(row, origin);
+  const statement = env.DB.prepare(`INSERT INTO connect_links
+    (id, workspace_id, owner_user_id, platform, label, token_hash, single_use, status, use_count, expires_at, created_at, redirect_url, state, headless)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?)`)
+    .bind(row.id, row.workspace_id, ownerUserId, platform, label, await sha256Hex(token), row.single_use, expiresAt, row.created_at, redirectUrl, state, headless ? 1 : 0);
+  return { statement, link:publicLink(row,origin) };
 }
 
 export async function listConnectLinks(env, ownerUserId) {
@@ -251,6 +264,15 @@ export async function resolveConnectToken(env, token) {
 export async function startConnectAttempt(env, token) {
   const { link, error } = await resolveConnectToken(env, token);
   if (error) return { error };
+  if (link.headless) {
+    try {
+      await requireAgency(env,link.owner_user_id,link.workspace_id);
+      await assertRedirectAllowed(env,link.owner_user_id,link.redirect_url);
+      if (!configured(env,link.platform)) throw err('Platform belum tersedia.','platform_unavailable',422);
+    } catch {
+      return { error:'Sambungan tidak tersedia. Minta pengelola memeriksa paket, kapasitas akun, platform, dan origin tujuan.' };
+    }
+  }
   const attempt = {
     id: crypto.randomUUID(), connect_link_id: link.id, platform: link.platform,
     expires_at: new Date(Date.now() + 30 * 60000).toISOString(), created_at: nowIso(),
@@ -292,7 +314,7 @@ export async function connectContext(env, request, url, platform) {
   await ensureConnectLinkSchema(env);
   const row = await env.DB.prepare(
     `SELECT a.id AS attempt_id, a.status AS attempt_status, a.expires_at AS attempt_expires_at,
-            c.id, c.workspace_id, c.owner_user_id, c.platform, c.single_use, c.status, c.expires_at, c.active_attempt_id, c.redirect_url, c.state
+            c.id, c.workspace_id, c.owner_user_id, c.platform, c.single_use, c.status, c.expires_at, c.active_attempt_id, c.redirect_url, c.state, c.headless
        FROM connect_link_attempts a JOIN connect_links c ON c.id = a.connect_link_id
       WHERE a.id = ?`
   ).bind(attemptId).first().catch(() => null);
@@ -303,12 +325,18 @@ export async function connectContext(env, request, url, platform) {
   return {
     attemptId: row.attempt_id, linkId: row.id, ownerUserId: row.owner_user_id,
     workspaceId: row.workspace_id, platform: row.platform, singleUse: Boolean(row.single_use),
-    redirectUrl: row.redirect_url || null, state: row.state || null,
+    redirectUrl: row.redirect_url || null, state: row.state ?? null, headless:Boolean(row.headless),
   };
 }
 
 export async function claimConnectAttempt(env, ctx) {
   if (!ctx || ctx.invalid) return false;
+  if (ctx.headless) {
+    try {
+      await requireAgency(env,ctx.ownerUserId,ctx.workspaceId);
+      await assertRedirectAllowed(env,ctx.ownerUserId,ctx.redirectUrl);
+    } catch { return false; }
+  }
   await ensureConnectLinkSchema(env);
   const stamp = nowIso();
   const [link, attempt] = await env.DB.batch([
@@ -487,7 +515,7 @@ export async function assertRedirectAllowed(env, ownerUserId, redirectUrl) {
 
 // URL kembali ke aplikasi klien setelah akun tersambung. Origin diperiksa
 // ulang saat selesai: origin yang sudah dicabut tidak lagi menerima redirect.
-export async function connectRedirectUrl(env, ctx, { platform, destinations = [] } = {}) {
+export async function connectRedirectUrl(env, ctx, { platform, destinations = [], outcome = "connected" } = {}) {
   if (!ctx?.redirectUrl || !ctx.ownerUserId) return null;
   let url;
   try { url = new URL(ctx.redirectUrl); } catch { return null; }
@@ -497,7 +525,8 @@ export async function connectRedirectUrl(env, ctx, { platform, destinations = []
   ).bind(ctx.ownerUserId, url.origin).first().catch(() => null);
   if (!allowed) return null;
   if (ctx.state) url.searchParams.set('state', ctx.state);
-  url.searchParams.set('status', 'connected');
+  url.searchParams.set('status', outcome);
+  if (ctx.headless && outcome !== 'connected') url.searchParams.set('error',outcome==='declined'?'access_denied':'connect_failed');
   url.searchParams.set('platform', platform || ctx.platform || '');
   if (ctx.workspaceId) url.searchParams.set('profile_id', ctx.workspaceId);
   const ids = destinations.map((d) => d?.id).filter(Boolean);
@@ -528,4 +557,91 @@ export async function updateConnectSettings(env, ownerUserId, input = {}) {
      ON CONFLICT(user_id) DO UPDATE SET brand_name = excluded.brand_name, updated_at = excluded.updated_at`
   ).bind(ownerUserId, brandName, stamp).run();
   return { brand_name: brandName, updated_at: stamp };
+}
+
+function configured(env,platform) {
+  switch (platform) {
+    case 'meta': return !!env.META_APP_SECRET;
+    case 'threads': return !!env.THREADS_APP_SECRET;
+    case 'youtube': return !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
+    case 'tiktok': return !!((env.TIKTOK_SANDBOX_CLIENT_KEY || env.TIKTOK_CLIENT_KEY) &&
+      (env.TIKTOK_SANDBOX_CLIENT_SECRET || env.TIKTOK_CLIENT_SECRET));
+    case 'linkedin': return linkedinConfigured(env);
+    case 'pinterest': return pinterestConfigured(env);
+    default: return false;
+  }
+}
+
+async function requireAgency(env,owner,workspace) {
+  const user = await env.DB.prepare(`SELECT u.status FROM users u JOIN workspaces w ON w.user_id=u.id
+    WHERE u.id=? AND w.id=?`).bind(owner,workspace).first();
+  const summary = user && user.status!=='disabled' ? (await listAccounts(env,owner)).summary : null;
+  if (summary?.plan!=='agency') {
+    throw err('Headless connect memerlukan paket Agency aktif.','agency_required',403);
+  }
+  if (!tokenEncryptionKeyValid(env)) throw err('Penyimpanan token belum siap.','token_storage_unavailable',503);
+  if (summary.total_accounts>=summary.account_limit) throw err('Batas akun tercapai.','account_limit_reached',403);
+}
+
+export async function agencyLinks(env,owner,profile,input,origin) {
+  if (input.headless!==true) throw err('headless harus boolean.','invalid_headless',400);
+  await requireAgency(env,owner,profile.id);
+  if (typeof input.redirect_url!=='string' || !input.redirect_url.trim()) {
+    throw err('Daftarkan origin dan isi redirect_url.','redirect_url_required',400);
+  }
+  if (input.state!=null && (typeof input.state!=='string' || !input.state.length ||
+      new URLSearchParams({ state:input.state }).get('state')!==input.state)) {
+    throw err('state harus teks yang utuh.','invalid_state',400);
+  }
+  if (input.redirect_url.length>2048 || /[\\\x00-\x1f]/.test(input.redirect_url)) {
+    throw err('Periksa URL tujuan.','invalid_redirect_url',400);
+  }
+  const redirect = await assertRedirectAllowed(env,owner,input.redirect_url);
+  const target = new URL(redirect);
+  if (target.protocol!=='https:' || target.hash || ['status','error','account_ids','platform','profile_id','state'].some(k=>target.searchParams.has(k))) {
+    throw err('Gunakan HTTPS tanpa fragmen atau parameter hasil sambungan.','invalid_redirect_url',400);
+  }
+  const requested = input.platforms === undefined ? Object.keys(CONNECT_PLATFORMS) : input.platforms;
+  if (!Array.isArray(requested) || !requested.length || requested.length>6 ||
+      requested.some(p=>typeof p!=='string' || !/^[a-z_]{1,32}$/i.test(p))) {
+    throw err('Pilih 1–6 platform.','invalid_platforms',400);
+  }
+  const prepared = new Map(), start_urls = Object.create(null), errors = [];
+  for (const raw of new Set(requested)) {
+    const name = raw.toLowerCase();
+    const platform = normalizeConnectPlatform(name==='linkedin_page'?'linkedin':name);
+    if (!platform || !configured(env,platform)) {
+      errors.push({ platform:name,code:platform?'platform_not_configured':'platform_not_supported' });
+      continue;
+    }
+    if (!prepared.has(platform)) {
+      prepared.set(platform,await prepareLink(env,owner,profile,platform,{
+        state:input.state,label:profile.name,expires_minutes:30,single_use:true,
+      },origin,redirect,true));
+    }
+    start_urls[name] = prepared.get(platform).link.connect_url;
+  }
+  if (!prepared.size) throw Object.assign(err('Tidak ada platform yang siap.','platform_not_supported',422),{ details:{ errors } });
+  const { brand_name } = await getConnectSettings(env,owner);
+  const batch = [...prepared.values()];
+  await env.DB.batch(batch.map(item=>item.statement));
+  const links = batch.map(item=>item.link);
+  return { profile_id:profile.id,external_id:profile.external_id,headless:true,brand_name,
+    start_urls,errors,links,expires_at:links[0].expires_at,connect_url:links.length===1?links[0].connect_url:null };
+}
+
+// Called only after the provider's state cookie passed validation. Never infer a
+// failed connection from an interrupted or ambiguous token exchange.
+export async function failedAgencyRedirect(env,request,url,provider) {
+  const attempt = url.searchParams.get('state')?.match(/^bkcl_([a-f0-9-]{36})$/)?.[1];
+  const cookie = request.headers.get('cookie')?.match(/(?:^|;\s*)bk_connect=([a-f0-9-]{36})(?:;|$)/)?.[1];
+  if (!attempt || attempt!==cookie) return null;
+  const ctx = await env.DB.prepare(`SELECT c.owner_user_id AS ownerUserId,c.workspace_id AS workspaceId,
+    c.redirect_url AS redirectUrl,c.state,c.headless FROM connect_link_attempts a
+    JOIN connect_links c ON c.id=a.connect_link_id WHERE a.id=? AND a.platform=? AND a.status='failed'
+      AND c.headless=1 AND c.status='pending' AND c.expires_at>? AND c.active_attempt_id IS NULL`)
+    .bind(attempt,provider,nowIso()).first();
+  if (!ctx) return null;
+  return connectRedirectUrl(env,ctx,{ platform:provider,
+    outcome:url.searchParams.get('error')==='access_denied'?'declined':'failed' });
 }

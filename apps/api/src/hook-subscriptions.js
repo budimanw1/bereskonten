@@ -1,9 +1,12 @@
+import { ensureConnectLinkSchema } from './connect-links.js';
+import { ensureAccountSchema } from './accounts.js';
 import { queueLimit, recovered } from './hook-policy.js';
-import { encryptTokenValue, isEncryptedToken } from '../../../packages/shared/src/security.js';
+import { encryptTokenValue, isEncryptedToken, tokenEncryptionKeyValid } from '../../../packages/shared/src/security.js';
 import { validatePublicHttpsUrl } from './http-security.js';
 import { ensurePostSchema } from './calendar.js';
 
 export const hookEvents = Object.freeze({
+  'account.connected':'Akun tersambung',
   'post.scheduled':'Dijadwalkan',
   'post.published':'Tayang',
   'post.partially_published':'Tayang sebagian',
@@ -16,7 +19,8 @@ export function approvedTarget(env, address) {
   const url = validatePublicHttpsUrl(address, 'webhook');
   // Exact operator-approved HTTPS origins only. Never follow redirects or accept IP literals.
   const origins = String(env.WEBHOOK_ALLOWED_ORIGINS || '').split(',').map(x=>x.trim());
-  if (url.hash || url.port || !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(url.hostname) ||
+  if (url.hash || url.port || /[\\\x00-\x20]/.test(address) || url.hostname.includes('..') ||
+      url.hostname.split('.').some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)) || !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(url.hostname) ||
       !origins.includes(url.origin) || /bk_[a-f0-9]{48}/i.test(decodeURIComponent(url.href))) throw new Error('blocked');
   return url.href;
 }
@@ -24,8 +28,7 @@ export function approvedTarget(env, address) {
 export function canSend(env, address) {
   try {
     approvedTarget(env,address);
-    const raw=String(env.TOKEN_ENCRYPTION_KEY||'').trim().replace(/\s+/g,'').replace(/-/g,'+').replace(/_/g,'/');
-    return atob(raw+'='.repeat((4-raw.length%4)%4)).length===32;
+    return tokenEncryptionKeyValid(env);
   } catch { return false; }
 }
 
@@ -33,6 +36,11 @@ export const signingContext = (owner,id) => ({context:'webhook:v1:'+owner+':'+id
 
 export async function ensureOutbox(db) {
   await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS hook_registration (
+      user_id TEXT NOT NULL, key_hash TEXT NOT NULL, request_hash TEXT NOT NULL, hook_id TEXT NOT NULL,
+      PRIMARY KEY(user_id,key_hash))`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS hook_bindings (
+      hook_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, profile_id TEXT, paused TEXT)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS hook_subscriptions (
       hook_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, events TEXT NOT NULL, signing_key TEXT NOT NULL,
       revision TEXT NOT NULL, updated_at TEXT NOT NULL)`),
@@ -60,8 +68,83 @@ export async function ensureOutbox(db) {
     db.prepare('DROP TRIGGER IF EXISTS hook_reconfigured'),
     db.prepare('DROP TRIGGER IF EXISTS hook_cleanup'),
     db.prepare(`CREATE TRIGGER hook_cleanup AFTER DELETE ON webhooks BEGIN
+      DELETE FROM hook_registration WHERE user_id=OLD.user_id AND hook_id=OLD.id;
+      DELETE FROM hook_bindings WHERE hook_id=OLD.id AND user_id=OLD.user_id;
       DELETE FROM hook_subscriptions WHERE hook_id=OLD.id AND user_id=OLD.user_id;
       UPDATE hook_jobs SET state='cancelled' WHERE hook_id=OLD.id AND state IN ('queued','sending');
+    END`)
+  ]);
+  const cols = await db.prepare('PRAGMA table_info(hook_jobs)').all();
+  if (!cols.results.some(c => c.name === 'resource_json')) {
+    await db.prepare('ALTER TABLE hook_jobs ADD COLUMN resource_json TEXT').run()
+      .catch(e => { if (!/duplicate column/i.test(e.message)) throw e; });
+  }
+}
+
+export async function prepareCapture(env,events) {
+  const db=env.DB;
+  await ensurePostSchema(env);
+  if (events.includes('account.connected')) {
+    await ensureAccountSchema(env);
+    await ensureConnectLinkSchema(env);
+  }
+  // CSV imports insert scheduled posts directly. Other paths transition from draft.
+  // Definisi trigger dibuat ulang setiap aktivasi (dalam satu batch
+  // atomik) supaya database lama tidak mempertahankan definisi usang.
+  // json_valid/json_type menjaga events korup tidak memblokir update
+  // status post; cap queued per user mencegah banjir antrean global.
+  const capture = (name, operation, condition) => db.prepare(`CREATE TRIGGER hook_post_${name}
+    AFTER ${operation} ON posts WHEN NEW.user_id IS NOT NULL AND (${condition})
+    BEGIN
+      INSERT INTO hook_jobs(id,hook_id,user_id,revision,event,post_id,occurred_at,due)
+      SELECT lower(hex(randomblob(16))),s.hook_id,s.user_id,s.revision,'post.'||NEW.status,NEW.id,
+             strftime('%Y-%m-%dT%H:%M:%fZ','now'),CAST(strftime('%s','now') AS INTEGER)*1000
+        FROM hook_subscriptions s LEFT JOIN hook_bindings b ON b.hook_id=s.hook_id
+       WHERE (b.profile_id IS NULL OR b.profile_id=NEW.workspace_id) AND s.user_id=NEW.user_id AND s.signing_key!=''
+         AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(s.events) THEN s.events ELSE '[]' END)
+           WHERE type='text' AND value='post.'||NEW.status)
+         AND (SELECT COUNT(*) FROM hook_jobs q WHERE q.user_id=s.user_id AND q.state='queued')<${queueLimit};
+    END`);
+  // Emit only for a destination actually bound to an owned OAuth connection.
+  // A plain metadata refresh (same connection id) is not a new connection.
+  const connected = (name,operation,condition,source) => db.prepare(`CREATE TRIGGER hook_account_${name}
+    AFTER ${operation} WHEN ${condition}
+    BEGIN
+      INSERT INTO hook_jobs(id,hook_id,user_id,revision,event,post_id,resource_json,occurred_at,due)
+      SELECT lower(hex(randomblob(16))),s.hook_id,s.user_id,s.revision,'account.connected','',
+        json_object('account_id',d.id,'profile_id',d.workspace_id,'platform',d.platform),
+        strftime('%Y-%m-%dT%H:%M:%fZ','now'),CAST(strftime('%s','now') AS INTEGER)*1000
+      FROM destinations d JOIN connections c ON c.id=d.connection_id AND c.user_id=d.user_id
+      JOIN hook_subscriptions s ON s.user_id=d.user_id
+      LEFT JOIN hook_bindings b ON b.hook_id=s.hook_id
+      WHERE (${source}) AND length(c.access_token)>0 AND s.signing_key!=''
+        AND (c.workspace_id IS NULL OR c.workspace_id=d.workspace_id)
+        AND (b.profile_id IS NULL OR b.profile_id=d.workspace_id)
+        AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(s.events) THEN s.events ELSE '[]' END)
+          WHERE value='account.connected' AND type='text')
+        AND (SELECT COUNT(*) FROM hook_jobs q WHERE q.user_id=s.user_id AND q.state='queued')<${queueLimit};
+    END`);
+  const direct = 'd.id=NEW.id AND c.connect_link_id IS NULL';
+  await db.batch([
+    ...(events.includes('account.connected') ? [
+      db.prepare('DROP TRIGGER IF EXISTS hook_account_insert'),
+      db.prepare('DROP TRIGGER IF EXISTS hook_account_reconnect'),
+      db.prepare('DROP TRIGGER IF EXISTS hook_account_completed'),
+      connected('insert','INSERT ON destinations','NEW.connection_id IS NOT NULL',direct),
+      connected('reconnect','UPDATE OF connection_id ON destinations','OLD.connection_id IS NOT NEW.connection_id',direct),
+      connected('completed','UPDATE OF status ON connect_link_attempts',
+        "OLD.status='completing' AND NEW.status='completed'",
+        `c.connect_link_id=NEW.connect_link_id AND c.updated_at>=NEW.created_at AND d.updated_at>=NEW.created_at
+         AND EXISTS(SELECT 1 FROM connect_links l WHERE l.id=NEW.connect_link_id
+            AND l.active_attempt_id=NEW.id AND l.owner_user_id=d.user_id AND l.workspace_id=d.workspace_id)`)
+    ] : []),
+    db.prepare('DROP TRIGGER IF EXISTS hook_post_transition'),
+    capture('transition','UPDATE OF status','OLD.status IS NOT NEW.status'),
+    db.prepare('DROP TRIGGER IF EXISTS hook_post_created'),
+    capture('created','INSERT',"NEW.status='scheduled'"),
+    db.prepare('DROP TRIGGER IF EXISTS hook_post_removed'),
+    db.prepare(`CREATE TRIGGER hook_post_removed AFTER DELETE ON posts BEGIN
+      UPDATE hook_jobs SET state='cancelled' WHERE user_id=OLD.user_id AND post_id=OLD.id AND state IN ('queued','sending');
     END`)
   ]);
 }
@@ -90,34 +173,7 @@ export async function saveEvents(env, owner, input) {
       catch { return reject('signing_key_unavailable',503); }
     }
     if (!key || !isEncryptedToken(key)) return reject('signing_key_required');
-    await ensurePostSchema(env);
-    // CSV imports insert scheduled posts directly. Other paths transition from draft.
-    // Definisi trigger dibuat ulang setiap aktivasi (dalam satu batch
-    // atomik) supaya database lama tidak mempertahankan definisi usang.
-    // json_valid/json_type menjaga events korup tidak memblokir update
-    // status post; cap queued per user mencegah banjir antrean global.
-    const capture = (name, operation, condition) => db.prepare(`CREATE TRIGGER hook_post_${name}
-      AFTER ${operation} ON posts WHEN NEW.user_id IS NOT NULL AND (${condition})
-      BEGIN
-        INSERT INTO hook_jobs(id,hook_id,user_id,revision,event,post_id,occurred_at,due)
-        SELECT lower(hex(randomblob(16))),s.hook_id,s.user_id,s.revision,'post.'||NEW.status,NEW.id,
-               strftime('%Y-%m-%dT%H:%M:%fZ','now'),CAST(strftime('%s','now') AS INTEGER)*1000
-          FROM hook_subscriptions s
-         WHERE s.user_id=NEW.user_id AND s.signing_key!=''
-           AND json_valid(s.events) AND json_type(s.events)='array'
-           AND EXISTS (SELECT 1 FROM json_each(s.events) WHERE value='post.'||NEW.status)
-           AND (SELECT COUNT(*) FROM hook_jobs q WHERE q.user_id=s.user_id AND q.state='queued')<${queueLimit};
-      END`);
-    await db.batch([
-      db.prepare('DROP TRIGGER IF EXISTS hook_post_transition'),
-      capture('transition','UPDATE OF status','OLD.status IS NOT NEW.status'),
-      db.prepare('DROP TRIGGER IF EXISTS hook_post_created'),
-      capture('created','INSERT',"NEW.status='scheduled'"),
-      db.prepare('DROP TRIGGER IF EXISTS hook_post_removed'),
-      db.prepare(`CREATE TRIGGER hook_post_removed AFTER DELETE ON posts BEGIN
-        UPDATE hook_jobs SET state='cancelled' WHERE user_id=OLD.user_id AND post_id=OLD.id AND state IN ('queued','sending');
-      END`)
-    ]);
+    await prepareCapture(env,events);
   }
   const revision = crypto.randomUUID();
   const marks = events.map(()=>'?').join(',');

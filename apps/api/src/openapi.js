@@ -1,3 +1,4 @@
+import { hookEvents } from './hook-subscriptions.js';
 import { analyticsOperations, describeAnalytics } from './analytics-contract.js';
 // OpenAPI 3.1 BeresKonten, dihasilkan dari registry operasi yang benar-benar
 // diimplementasikan router. Jangan menambahkan operasi ke registry sebelum
@@ -153,6 +154,11 @@ export const API_OPERATIONS = [
 
   op('get', '/v1/webhooks', 'listWebhooks', 'Webhooks', 'Daftar webhook keluar (host tersamar)'),
   op('post', '/v1/webhooks', 'createWebhook', 'Webhooks', 'Daftarkan webhook keluar', { status: 201 }),
+  op('get', '/v1/webhooks/{id}', 'getWebhook', 'Webhooks', 'Konfigurasi tanpa alamat lengkap dan secret'),
+  op('patch', '/v1/webhooks/{id}', 'updateWebhook', 'Webhooks', 'Ubah langganan, status atau tujuan webhook'),
+  op('get', '/v1/webhooks/{id}/deliveries', 'listWebhookDeliveries', 'Webhooks', 'Status dan percobaan pengiriman per endpoint'),
+  op('post', '/v1/webhooks/{id}/deliveries/{deliveryId}/resend', 'resendWebhookDelivery', 'Webhooks', 'Antrekan ulang penolakan yang aman dengan ID sama', { status:202 }),
+  op('post', '/v1/webhooks/{id}/test', 'testWebhook', 'Webhooks', 'Antrekan webhook.test untuk endpoint aktif', { status:202 }),
   op('delete', '/v1/webhooks/{id}', 'deleteWebhook', 'Webhooks', 'Cabut webhook keluar'),
 
   op('get', '/v1/api-keys', 'listApiKeys', 'Me', 'Daftar API key milik sendiri'),
@@ -268,6 +274,18 @@ export function buildOpenApi(origin = 'https://bereskonten.pages.dev') {
         };
       }
     }
+    if (operation.tag === 'Webhooks') describeWebhook(operation,entry);
+    if (operation.operationId === 'createProfileConnectLinks') {
+      entry['x-api-key-scope']='write';
+      entry.responses[201].content['application/json'].schema = { type:'object',properties:{ data:{
+        type:'object',properties:{
+          profile_id:{type:'string'}, brand_name:{type:['string','null']}, expires_at:{type:'string',format:'date-time'},
+          start_urls:{type:'object',additionalProperties:{type:'string',format:'uri'}},
+          links:{type:'array',items:{type:'object'}},errors:{type:'array',items:{type:'object'}},
+        },
+      } } };
+      entry.responses[503]=errorResponse('Konfigurasi layanan belum siap');
+    }
     describeAnalytics(operation,entry);
     paths[operation.path][operation.method] = entry;
   }
@@ -355,12 +373,13 @@ export function buildOpenApi(origin = 'https://bereskonten.pages.dev') {
           },
         },
         ProfileConnectLinkCreate: {
+          allOf:[{ if:{ required:['headless'],properties:{ headless:{const:true} } },then:{ required:['redirect_url'] } }],
           type: 'object', additionalProperties: false,
           properties: {
             platforms: { type: 'array', minItems: 1, maxItems: 6, items: { $ref: '#/components/schemas/ConnectPlatform' } },
             redirect_url: { type: 'string', format: 'uri' },
             state: { type: 'string', maxLength: 512 },
-            headless: { type: 'boolean', default: false, description: 'Belum tersedia; true ditolak 422 headless_not_available.' },
+            headless: { type: 'boolean', default: false, description: 'Khusus Agency. Lewati halaman pengantar, tetap gunakan persetujuan OAuth dan redirect_url HTTPS terdaftar.' },
           },
         },
         RedirectOriginCreate: {
@@ -442,4 +461,44 @@ export function buildOpenApi(origin = 'https://bereskonten.pages.dev') {
       },
     },
   };
+}
+
+function describeWebhook(op,entry) {
+  const name = op.operationId;
+  const create = name==='createWebhook', update = name==='updateWebhook';
+  const deliveries = name==='listWebhookDeliveries';
+  const text = { type:'string' };
+  const config = {
+    profile_id:{ type:['string','null'] },active:{ type:'boolean' },
+    events:{ type:'array',uniqueItems:true,items:{ type:'string',enum:Object.keys(hookEvents) } },
+  };
+  const endpoint = { type:'object',properties:{ ...config,id:text,host:text,revision:text,created_at:text,has_secret:{ type:'boolean' } } };
+  const delivery = { type:'object',properties:{
+    id:text,event_id:text,event:text,status:text,created_at:text,next_attempt_at:{ type:['string','null'] },
+    attempts:{ type:'array',items:{ type:'object',properties:{ attempt:{type:'integer'},started_at:text,finished_at:text,
+      outcome:text,http_status:{type:['integer','null']} } } },
+  } };
+  entry['x-api-key-scope'] = op.method==='get' ? 'read' : 'write';
+  entry.responses[503]=errorResponse('Penyimpanan atau enkripsi belum siap');
+  const result = entry.responses[op.status || 200].content['application/json'];
+  if (create || name==='testWebhook') entry.parameters.push({
+    name:'Idempotency-Key',in:'header',required:!create,schema:{ type:'string',pattern:'^[A-Za-z0-9_-]{1,128}$' },
+  });
+  if (deliveries || name==='listWebhooks') {
+    entry.parameters.push({name:'limit',in:'query',schema:{ type:'integer',minimum:1,maximum:deliveries?50:100 }},
+      {name:'cursor',in:'query',schema:text});
+    if (!deliveries) entry.parameters.push({name:'profile_id',in:'query',schema:text});
+    result.schema={type:'object',properties:{data:{type:'array',items:deliveries ? delivery : endpoint},next_cursor:{type:['string','null']}}};
+  } else if (create || update) {
+    entry.requestBody = { required:true,content:{ 'application/json':{schema:{
+      type:'object',additionalProperties:false,minProperties:1,required:create?['url']:[],
+      properties:{ ...config,url:{type:'string',format:'uri',maxLength:2048},...(!create && {revision:text}) },
+    }} } };
+    result.schema={type:'object',properties:{ ...endpoint.properties,
+      secret:{ type:'string',readOnly:true,description:'Hanya saat menerbitkan kunci baru. Simpan di server penerima.' } }};
+    if (create) entry.responses[200]={description:'Permintaan sebelumnya, tanpa secret'};
+  } else if (op.method==='post') {
+    delete entry.requestBody;
+    result.schema=delivery;
+  } else if (op.method==='get') result.schema=endpoint;
 }
