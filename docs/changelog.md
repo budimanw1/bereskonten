@@ -2,6 +2,10 @@
 
 ## 2 Januari 2027
 
+- Footer publik kini menyebut BeresKonten dikelola oleh NAIKIN IMPERA
+  DIGITAL, menyambungkan nama produk dengan nama usaha pada NIB untuk
+  review partner platform.
+
 - Kontrak Shopee Seller Chat API disiapkan sebelum izin Chat tersedia.
   Daftar percakapan, baca pesan, kirim teks/gambar/kartu produk/kartu
   order, inbox lokal, dan Webchat Push code 10 terverifikasi tanda tangan

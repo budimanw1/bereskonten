@@ -99,7 +99,7 @@ export function publicHeader(category) {
       </nav>
     </div></header>`;
 }
-export const publicFooter = `<footer><div class="inner"><b>BeresKonten</b><a href="/">Beranda</a>
+export const publicFooter = `<footer><div class="inner"><b>BeresKonten dikelola oleh NAIKIN IMPERA DIGITAL</b><a href="/">Beranda</a>
   <a href="/docs/api-reference">Referensi API</a><a href="/docs/changelog">Changelog</a>
   <a href="/privacy">Privasi</a><a href="/terms">Syarat Layanan</a></div></footer>`;
 
