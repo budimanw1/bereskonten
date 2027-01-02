@@ -150,8 +150,10 @@ if(tools) {
   document.getElementById('clear-tools').onclick=()=>{tools.value='';filterTools();tools.focus();};
   filterTools();
 }
-document.querySelectorAll('[data-copy]').forEach(button=>{
-  button.onclick=async()=>{
+// Includes samples created after the public OpenAPI document arrives.
+document.addEventListener('click',async event=>{
+    const button=event.target.closest?.('.sample button[data-copy]');
+    if (!button) return;
     if (button.hasAttribute('aria-busy')) return;
     button.setAttribute('aria-busy','true');
     const box=button.closest('.sample');
@@ -168,7 +170,6 @@ document.querySelectorAll('[data-copy]').forEach(button=>{
       selection.addRange(range);
       status.textContent='Teks dipilih. Gunakan perintah Salin di perangkatmu.';
     } finally { button.removeAttribute('aria-busy'); }
-  };
 });
 function reveal(){
   const active=contents.querySelector('[aria-current="page"]');

@@ -1,3 +1,5 @@
+import { referenceMarkup, referenceStyles } from './api-reference.js';
+import { referenceClient } from './api-reference-client.js';
 import { escapeUI as esc } from '../../../packages/ui/src/ui-system.js';
 import { guide } from './docs-content.js';
 import { catalog } from './docs-tools.js';
@@ -70,11 +72,12 @@ export function renderDocs(slug, {readingStyles,readingClient,publicHeader,publi
   const nav = groups.filter(([cat])=>cat===section).map(([,heading,ids])=>`<h2>${esc(heading)}</h2>${ids.map(key=>
     `<a href="${url(key)}"${id===key?' aria-current="page"':''}>${esc(guide[key][0])}</a>`).join('')}`).join('');
   const pager = (topic,label,rel)=>!topic?'':`<a rel="${rel}" href="${url(topic.id)}"><span>${label}</span>${esc(guide[topic.id][0])}</a>`;
+  const reference=id==='api-reference';
   const links = index<0 ? related[''] : related[id];
   return `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <title>${esc(tabTitle)}</title><meta name="description" content="${esc(lead)}">
     ${index<0?'<meta name="robots" content="noindex">':''}
-    <link rel="icon" href="/favicon.ico"><style>${readingStyles}${docsStyles}</style></head>
+    <link rel="icon" href="/favicon.ico"><style>${readingStyles}${docsStyles}${reference?referenceStyles:''}</style></head>
     <body>${publicHeader(section)}
       <div class="reading">
         <aside class="doc-list">
@@ -84,12 +87,14 @@ export function renderDocs(slug, {readingStyles,readingClient,publicHeader,publi
         <main id="utama" tabindex="-1">
           <div class="eyebrow"><a href="/docs">Panduan</a> / ${esc(group)}</div>
           <h1>${esc(title)}</h1><p class="intro">${esc(lead)}</p>
+          ${reference?referenceMarkup:''}
           ${parts.map(([heading,text,code])=>`<section><h2>${esc(heading)}</h2><p>${esc(text)}</p>
             ${code?snippet(code,id==='contoh-prompt'):''}</section>`).join('')}
+          ${reference?'<h2>Panduan terkait</h2>':''}
           ${links?cards(links):''}
           ${id==='mcp'?tools():''}
           <div class="page-tools"><a class="cta" href="${routes[id] || '/dashboard'}">${routes[id]?'Buka fitur di dasbor':'Buka dasbor'}</a>
-          <a href="/docs/api-reference">Referensi API</a><a href="/docs/bantuan">Bantuan</a></div>
+          ${reference?'<a href="/docs/changelog">Catatan perubahan</a>':'<a href="/docs/api-reference">Referensi API</a>'}<a href="/docs/bantuan">Bantuan</a></div>
           ${index<0?'':`<nav class="next-links" aria-label="Urutan panduan">${pager(topics[index-1],'← Sebelumnya','prev')}${pager(topics[index+1],'Berikutnya →','next')}</nav>`}
         </main>
       </div>${publicFooter}
@@ -100,6 +105,6 @@ export function renderDocs(slug, {readingStyles,readingClient,publicHeader,publi
         <nav class="results" aria-label="Hasil pencarian">${searchResults()}</nav>
       </dialog>
       <script>${readingClient}
-      ${docsClient}</script>
+      ${docsClient}</script>${reference?`<script>${referenceClient}</script>`:''}
     </body></html>`;
 }
