@@ -2,6 +2,41 @@
 
 ## 2 Januari 2027
 
+- Penyetaraan API tahap komentar & inbox terpadu (PR #57): state
+  engagement lokal dari sinkronisasi platform resmi — komentar Facebook,
+  Instagram, YouTube, dan balasan Threads; percakapan dan pesan DM Meta;
+  saved replies. Operasi baru mengikuti bentuk Tebar: counts, ambil/ubah
+  status, balas, sembunyikan (Facebook/Instagram), sukai (Facebook),
+  resolve terpilih/semua, sync dan status sync komentar; daftar/ambil/
+  ubah/resolve percakapan, daftar/kirim pesan dengan Idempotency-Key
+  (hasil tidak jelas ditandai unknown dan tidak di-retry), indikator
+  mengetik, retry DM failed, unduh lampiran lewat CDN platform, dan CRUD
+  saved replies. Reaksi DM menjawab 422 jujur. OpenAPI kini 139 operasi
+  dan MCP 140 tools. Pesan kegagalan callback OAuth (termasuk TikTok)
+  kini spesifik per penyebab: callback dibuka langsung, sesi tidak ada
+  di browser ini/kedaluwarsa, sesi tidak cocok, otorisasi ditolak
+  platform, atau akun gagal disimpan — tanpa menampilkan state/code.
+  Harga tidak berubah, review tidak diajukan, dan tidak ada pembayaran.
+- Referensi API publik interaktif (PR #55): halaman `/docs/api-reference`
+  membaca `GET /v1/openapi.json` saat dibuka, dengan pencarian, filter
+  kelompok dan metode, detail parameter/skema/respons, dan contoh cURL
+  berpenanda tanpa input atau penyimpanan API key. Jumlah operasi
+  mengikuti spesifikasi live.
+- Penyetaraan API tahap post (PR #56): sembilan operasi post setara
+  bentuk Tebar — buat post menerima `content`, `targets[]` dengan konten
+  per akun, dan `media_ids`/`media_urls` (satu media; lebih dari satu
+  ditolak jujur), daftar post mendukung filter status/akun/rentang,
+  sort, limit dan cursor, `GET /v1/posts/counts` membalas total dan
+  per akun terjadwal, `POST /v1/posts/cancel-scheduled` mengeluarkan
+  satu akun dari post terjadwalnya, `PATCH` menerima
+  draf/terjadwal/gagal dan mengedit gagal mengirim ulang target gagal,
+  `DELETE` membatalkan draf/terjadwal termasuk per `account_ids`,
+  `POST /v1/posts/{id}/retry` mencoba lagi target gagal yang aman, dan
+  `POST /v1/posts/{id}/remove` menghapus post selesai dari riwayat.
+  Delivery `sending`/`unknown` tidak pernah di-retry atau dihapus, dan
+  `claim_token` tidak lagi tampil di respons. Tiga tool MCP baru
+  membuat total 130 tools. Harga tidak berubah, review tidak diajukan,
+  dan tidak ada pembayaran.
 - Penyetaraan API tahap media (PR #54): dua belas operasi media kini ada
   di REST/OpenAPI — `GET /v1/media`, `POST /v1/media` (multipart atau JSON
   `{url}`), `POST /v1/media/upload`, `POST /v1/media/from-url`,
