@@ -60,7 +60,13 @@ export async function ensureTikTokBusinessSchema(env) {
     ON tiktok_business_connections(user_id, business_id)`).run();
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS tiktok_business_webhook_events (
     id TEXT PRIMARY KEY, event_key TEXT NOT NULL UNIQUE, event TEXT NOT NULL,
-    business_id TEXT, destination_id TEXT, received_at TEXT NOT NULL)`).run();
+    business_id TEXT, destination_id TEXT, received_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'processing', error TEXT, attempts INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT)`).run();
+  for (const [column, definition] of [['status', "TEXT NOT NULL DEFAULT 'processing'"], ['error', 'TEXT'],
+    ['attempts', 'INTEGER NOT NULL DEFAULT 1'], ['updated_at', 'TEXT']]) {
+    try { await env.DB.prepare(`ALTER TABLE tiktok_business_webhook_events ADD COLUMN ${column} ${definition}`).run(); } catch {}
+  }
   schemaReadyDbs.add(env.DB);
 }
 
@@ -178,7 +184,7 @@ export async function tiktokBusinessContext(env, destination) {
   return { row, token, businessId: row.business_id };
 }
 
-const commentRows = (comments, videoId) => (comments || []).flatMap((c) => {
+export const normalizeTikTokBusinessComments = (comments, videoId) => (comments || []).flatMap((c) => {
   const map = (row, parent = null) => ({
     platform_comment_id: String(row.comment_id),
     platform_post_id: String(row.video_id || videoId),
@@ -211,9 +217,9 @@ export async function listTikTokBusinessComments(env, destination, input = {}) {
     cursor: Number.isFinite(Number(input.cursor)) ? Math.max(0, Number(input.cursor)) : undefined,
     max_count: Math.min(30, Math.max(1, Number(input.limit) || 20)),
   }});
-  await upsertComments(env, { userId: destination.user_id, destination,
-    rows: commentRows(data.comments, videoId) }).catch(() => null);
-  return { data: data.comments || [], cursor: data.cursor ?? null, has_more: Boolean(data.has_more) };
+  const normalized = normalizeTikTokBusinessComments(data.comments, videoId);
+  const sync = await upsertComments(env, { userId: destination.user_id, destination, rows: normalized });
+  return { data: data.comments || [], normalized, sync, cursor: data.cursor ?? null, has_more: Boolean(data.has_more) };
 }
 
 export async function mutateTikTokBusinessComment(env, destination, action, input = {}) {
@@ -236,6 +242,11 @@ export async function mutateTikTokBusinessComment(env, destination, action, inpu
   if (['create', 'reply'].includes(action) && !text) throw fail(400, 'text_required', 'text wajib diisi.');
   const [path, body] = routes[action];
   const data = await businessFetch(env, path, { method: 'POST', token, body });
+  if (action === 'reply') {
+    await ensureEngagementSchema(env).catch(() => null);
+    await env.DB.prepare(`UPDATE engagement_comments SET reply_status='replied', replied_at=COALESCE(replied_at,?), updated_at=?
+      WHERE destination_id=? AND platform_comment_id=?`).bind(nowIso(), nowIso(), destination.id, commentId).run().catch(() => null);
+  }
   if (['like', 'hide', 'delete'].includes(action)) {
     await ensureEngagementSchema(env).catch(() => null);
     if (action === 'delete') {
@@ -262,8 +273,17 @@ const ACCOUNT_FIELDS = [
   'audience_countries','audience_cities',
 ];
 function dateRange(input = {}) {
-  const valid = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : undefined;
-  return { start_date: valid(input.start_date), end_date: valid(input.end_date) };
+  const valid = (v) => {
+    const text = String(v || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return undefined;
+    const date = new Date(`${text}T00:00:00Z`);
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === text ? text : null;
+  };
+  const start = valid(input.start_date); const end = valid(input.end_date);
+  if (start === null || end === null || (start && end && start > end)) {
+    throw fail(400, 'invalid_date_range', 'start_date dan end_date wajib tanggal nyata dengan start_date tidak sesudah end_date.');
+  }
+  return { start_date: start, end_date: end };
 }
 export async function tiktokBusinessAccountInsights(env, destination, input = {}) {
   const { token, businessId } = await tiktokBusinessContext(env, destination);
@@ -296,15 +316,22 @@ const VIDEO_FIELDS = [
 ];
 export async function tiktokBusinessVideoInsights(env, destination, input = {}) {
   const { token, businessId } = await tiktokBusinessContext(env, destination);
-  const data = await businessFetch(env, '/business/video/list/', { token, query: {
-    business_id: businessId, fields: VIDEO_FIELDS,
-    cursor: Number.isFinite(Number(input.cursor)) ? Math.max(0, Number(input.cursor)) : undefined,
-    max_count: Math.min(20, Math.max(1, Number(input.limit) || 20)),
-  }});
-  const videos = data.videos || data.list || data.items || [];
-  const filtered = input.video_id
-    ? videos.filter((v) => String(v.item_id) === String(input.video_id)) : videos;
-  return { data: filtered, cursor: data.cursor ?? null, has_more: Boolean(data.has_more) };
+  let cursor = Number.isFinite(Number(input.cursor)) ? Math.max(0, Number(input.cursor)) : undefined;
+  const wanted = input.video_id ? String(input.video_id) : null;
+  for (let page = 0; page < (wanted ? 10 : 1); page++) {
+    const data = await businessFetch(env, '/business/video/list/', { token, query: {
+      business_id: businessId, fields: VIDEO_FIELDS, cursor,
+      max_count: Math.min(20, Math.max(1, Number(input.limit) || 20)),
+    }});
+    const videos = data.videos || data.list || data.items || [];
+    const filtered = wanted ? videos.filter((v) => String(v.item_id) === wanted) : videos;
+    if (!wanted || filtered.length || !data.has_more || data.cursor == null) {
+      return { data: filtered, cursor: data.cursor ?? null, has_more: Boolean(data.has_more),
+        searched_pages: page + 1, truncated: Boolean(wanted && !filtered.length && data.has_more) };
+    }
+    cursor = data.cursor;
+  }
+  return { data: [], cursor, has_more: true, searched_pages: 10, truncated: true };
 }
 
 export async function subscribeTikTokBusinessWebhook(env, destination, callbackUrl) {
@@ -353,16 +380,27 @@ export async function processTikTokBusinessWebhook(env, payload) {
   const eventKey = [event, businessId, commentId, payload?.create_time || '',
     content.action || content.status || content.event_type || ''].join(':');
   const inserted = await env.DB.prepare(`INSERT OR IGNORE INTO tiktok_business_webhook_events
-    (id,event_key,event,business_id,received_at) VALUES (?,?,?,?,?)`)
-    .bind(crypto.randomUUID(), eventKey, event || 'unknown', businessId || null, nowIso()).run();
-  if ((inserted?.meta?.changes ?? 0) !== 1) return { ok: true, duplicate: true };
+    (id,event_key,event,business_id,received_at,status,attempts,updated_at)
+    VALUES (?,?,?,?,?,'processing',1,?)`)
+    .bind(crypto.randomUUID(), eventKey, event || 'unknown', businessId || null, nowIso(), nowIso()).run();
+  if ((inserted?.meta?.changes ?? 0) !== 1) {
+    const retry = await env.DB.prepare(`UPDATE tiktok_business_webhook_events
+      SET status='processing', error=NULL, attempts=attempts+1, updated_at=?
+      WHERE event_key=? AND status='failed'`).bind(nowIso(), eventKey).run();
+    if ((retry?.meta?.changes ?? 0) !== 1) return { ok: true, duplicate: true };
+  }
+  const finishWebhook = async (status, error = null) => {
+    await env.DB.prepare(`UPDATE tiktok_business_webhook_events SET status=?, error=?, updated_at=? WHERE event_key=?`)
+      .bind(status, error, nowIso(), eventKey).run().catch(() => null);
+  };
+  try {
   const row = businessId ? await env.DB.prepare(
     'SELECT * FROM tiktok_business_connections WHERE business_id=? ORDER BY updated_at DESC LIMIT 1')
     .bind(businessId).first().catch(() => null) : null;
-  if (!row || event !== 'comment.update' || !commentId) return { ok: true, matched: Boolean(row) };
+  if (!row || event !== 'comment.update' || !commentId) { await finishWebhook('ignored'); return { ok: true, matched: Boolean(row) }; }
   const destination = await env.DB.prepare('SELECT * FROM destinations WHERE id=?')
     .bind(row.destination_id).first().catch(() => null);
-  if (!destination) return { ok: true, matched: false };
+  if (!destination) { await finishWebhook('ignored'); return { ok: true, matched: false }; }
   await env.DB.prepare('UPDATE tiktok_business_webhook_events SET destination_id=? WHERE event_key=?')
     .bind(destination.id, eventKey).run().catch(() => null);
   const action = String(content.action || content.event_type || content.status || '').toLowerCase();
@@ -370,7 +408,7 @@ export async function processTikTokBusinessWebhook(env, payload) {
     await ensureEngagementSchema(env).catch(() => null);
     await env.DB.prepare('DELETE FROM engagement_comments WHERE destination_id=? AND platform_comment_id=?')
       .bind(destination.id, commentId).run().catch(() => null);
-    return { ok: true, matched: true, deleted: true };
+    await finishWebhook('completed'); return { ok: true, matched: true, deleted: true };
   }
   if (content.text || content.comment_text) {
     await upsertComments(env, { userId: destination.user_id, destination, rows: [{
@@ -383,7 +421,7 @@ export async function processTikTokBusinessWebhook(env, payload) {
       hidden: content.status ? String(content.status).toUpperCase() === 'HIDDEN' : null,
       platform_created_at: content.create_time
         ? new Date(Number(content.create_time) * 1000).toISOString() : null,
-    }] }).catch(() => null);
+    }] });
     const videoId = clean(content.video_id || content.item_id, 128);
     if (videoId) {
       await processComment(env, {
@@ -391,16 +429,17 @@ export async function processTikTokBusinessWebhook(env, payload) {
         workspace_id: destination.workspace_id, post_id: videoId,
         commenter_id: content.unique_identifier || content.user_id || content.username || null,
         commenter_name: content.display_name || content.username || null,
-        account_id: businessId, text: content.text || content.comment_text,
+        account_id: businessId, account_username: destination.username || null,
+        commenter_username: content.username || null, own_comment: Boolean(content.owner), text: content.text || content.comment_text,
         created_time: content.create_time
           ? new Date(Number(content.create_time) * 1000).toISOString() : null,
       }, async (rule, comment, text) => {
         const result = await mutateTikTokBusinessComment(env, destination, 'reply', {
           video_id: videoId, comment_id: commentId,
-          text: rule.public_reply_text || text,
+          text: rule.public_reply_text,
         });
         return { id: result.data?.comment_id || result.data?.id || `tiktok-reply:${commentId}` };
-      }).catch(() => null);
+      });
     }
   } else if (content.status) {
     await ensureEngagementSchema(env).catch(() => null);
@@ -409,7 +448,12 @@ export async function processTikTokBusinessWebhook(env, payload) {
       .bind(String(content.status).toUpperCase() === 'HIDDEN' ? 1 : 0,
         nowIso(), destination.id, commentId).run().catch(() => null);
   }
+  await finishWebhook('completed');
   return { ok: true, matched: true };
+  } catch (err) {
+    await finishWebhook('failed', clean(err?.code || err?.message || 'webhook_failed', 300));
+    throw err;
+  }
 }
 
 export async function disconnectTikTokBusiness(env, destination) {

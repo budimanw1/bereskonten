@@ -68,7 +68,9 @@ export function tiktokMusicCapability() {
   return {
     catalog_search_available: false,
     auto_add_music_supported: true,
-    note: 'API resmi kreator tidak menyediakan pencarian katalog musik untuk dipilih; foto carousel dapat memakai auto_add_music, video memakai audio bawaan file.',
+    auto_add_music: { photo_direct_post: true, photo_draft: false, video: false },
+    music_usage_confirmation_required: true,
+    note: 'API resmi kreator tidak menyediakan pencarian katalog musik untuk dipilih; auto_add_music hanya dikirim untuk foto Direct Post, video memakai audio bawaan file.',
   };
 }
 
@@ -123,4 +125,49 @@ export async function tiktokAudience(token, destination) {
 export function tiktokCommentsUnavailable() {
   throw fail(422, 'official_api_unavailable',
     'Komentar TikTok tidak tersedia lewat scope kreator Content Posting/Display API; akses komentar memerlukan produk/izin riset TikTok terpisah dan tidak dikarang dari data lain.');
+}
+
+export function tiktokFileUploadPlan(size) {
+  const bytes = Number(size);
+  if (!Number.isSafeInteger(bytes) || bytes <= 0) throw fail(400, 'invalid_video_size', 'Ukuran video wajib bilangan positif.');
+  const chunkSize = bytes < 5000000 ? bytes : 10000000;
+  return { video_size: bytes, chunk_size: chunkSize, total_chunk_count: Math.floor(bytes / chunkSize) };
+}
+
+export async function uploadTikTokVideoFile(token, bytes, { contentType = 'video/mp4', postInfo = null, mode = 'DIRECT_POST' } = {}) {
+  const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (!['video/mp4', 'video/quicktime', 'video/webm'].includes(contentType)) {
+    throw fail(415, 'unsupported_media_type', 'Video TikTok wajib MP4, MOV, atau WebM.');
+  }
+  const plan = tiktokFileUploadPlan(data.byteLength);
+  const init = await tiktokApi(token, mode === 'MEDIA_UPLOAD'
+    ? '/v2/post/publish/inbox/video/init/' : '/v2/post/publish/video/init/', {
+    ...(mode === 'DIRECT_POST' ? { post_info: postInfo || {} } : {}),
+    source_info: { source: 'FILE_UPLOAD', ...plan },
+  });
+  if (!init.publish_id || !init.upload_url) throw fail(502, 'tiktok_upload_init_failed', 'TikTok tidak mengembalikan sesi upload video.');
+  let offset = 0;
+  for (let index = 0; index < plan.total_chunk_count; index++) {
+    const end = index === plan.total_chunk_count - 1 ? data.byteLength : offset + plan.chunk_size;
+    const chunk = data.subarray(offset, end);
+    let response;
+    try {
+      response = await fetch(init.upload_url, {
+        method: 'PUT', redirect: 'error', signal: AbortSignal.timeout(60000),
+        headers: { 'content-type': contentType, 'content-length': String(chunk.byteLength),
+          'content-range': `bytes ${offset}-${end - 1}/${data.byteLength}` },
+        body: chunk,
+      });
+    } catch {
+      throw Object.assign(fail(502, 'tiktok_upload_unknown', 'Upload video TikTok terputus; periksa publish status sebelum mengulang.'),
+        { publish_id: String(init.publish_id) });
+    }
+    if (![200, 201, 206].includes(response.status)) {
+      throw Object.assign(fail(502, 'tiktok_upload_failed', `TikTok menolak chunk video (${response.status}); periksa publish status sebelum mengulang.`),
+        { publish_id: String(init.publish_id) });
+    }
+    offset = end;
+  }
+  return { publish_id: String(init.publish_id), status: 'PROCESSING_UPLOAD', delivery_status: 'publishing',
+    transfer: 'FILE_UPLOAD', bytes: data.byteLength, chunks: plan.total_chunk_count };
 }

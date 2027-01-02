@@ -125,7 +125,7 @@ export async function dashboardPage(env, request, url, model, csrfGuard) {
     if (page === 'inbox') {
       data.rules = await listAutomations(env,uid,ws);
       data.runs = await listAutomationRuns(env,uid,{workspace_id:data.rules.workspace_id,limit:50});
-      data.automationAccounts = (model.destinations||[]).filter(d=>['instagram','facebook'].includes(d.platform));
+      data.automationAccounts = (model.destinations||[]).filter(d=>['instagram','facebook','tiktok'].includes(d.platform));
     }
     if (page === 'calendar') {
       if (!/^\d{4}-(0[1-9]|1[012])$/.test(data.month)) data.month = new Date(Date.now()+7*3600000).toISOString().slice(0,7);

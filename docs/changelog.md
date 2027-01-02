@@ -2,6 +2,28 @@
 
 ## 2 Januari 2027
 
+- Gelombang penyelesaian TikTok: carousel backend dan API kini benar-benar
+  menerima 35 foto untuk TikTok (platform lain tetap maksimal 10),
+  upload video langsung `FILE_UPLOAD` tersedia tanpa R2 untuk terbit
+  sekarang/draf sampai 64 MB lewat Worker, dan foto tanpa R2 masuk
+  staging D1 sementara berbatas 50 MB per pengguna/200 MB global dengan
+  URL berekstensi, masa berlaku, dan pembersihan berkala; staging bukan
+  library permanen dan video terjadwal tetap membutuhkan storage/URL
+  publik. Musik otomatis hanya untuk foto Direct Post. Kuota akun TikTok
+  memakai creator-info resmi plus hitungan delivery lokal berlabel jelas.
+  Best-times dedupe, menormalisasi views/engagement per hari umur video,
+  membaca sampai 25 halaman, dan melaporkan truncation. Platform-posts
+  memfilter workspace sebelum batas akun, memvalidasi tanggal, dan
+  memaginasi per akun. Snapshot insight TikTok dicatat harian maksimal
+  satu per akun, disimpan 400 hari, dan dapat dibaca dengan rentang
+  tanggal serta delta. Komentar generik dan otomasi TikTok kini benar-benar
+  memakai Business API, wajib akun serta balasan publik, tidak memakai
+  teks DM/link sebagai balasan publik, melewati komentar sendiri, dan
+  webhook Business mempunyai status/attempt/retry untuk event gagal.
+  OpenAPI 191 operasi, MCP 178 tools. Audit Content Posting, Accounts API,
+  dan TikTok One belum diajukan; akses eksternal tetap menunggu bukti dan
+  persetujuan resmi.
+
 - Gelombang TikTok berikutnya: retry/schedule membersihkan receipt
   provider lama, receipt TikTok telat masuk rekonsiliasi tanpa kirim
   ulang, daftar delivery punya pagination dan filter platform, serta

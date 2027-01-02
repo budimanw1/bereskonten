@@ -364,13 +364,18 @@ test('REST media tanpa R2: from-url, usage, PATCH, bulk-delete, chunked 503, sco
   assert.equal(bulk2.body.data.deleted_count, 1);
 });
 
-test('REST alias upload multipart tanpa R2 menjawab 503, bukan sukses karangan', async () => {
+test('REST alias upload foto tanpa R2 masuk staging sementara dengan URL berekstensi', async () => {
   const env = await restEnv();
   const form = new FormData();
   form.set('file', new File([PNG], 'a.png', { type: 'image/png' }));
   const res = await call(env, '/v1/media/upload', { method: 'POST', form });
-  assert.equal(res.status, 503, JSON.stringify(res.body));
-  assert.equal(res.body.error.code, 'media_storage_unavailable');
+  assert.equal(res.status, 201, JSON.stringify(res.body));
+  assert.equal(res.body.data.source, 'staging');
+  assert.match(res.body.data.public_path, /\.png$/);
+  assert.ok(res.body.data.expires_at);
+  const served = await worker.fetch(new Request('https://bereskonten.pages.dev' + res.body.data.public_path), env, {});
+  assert.equal(served.status, 200);
+  assert.deepEqual([...new Uint8Array(await served.arrayBuffer())], [...PNG]);
   const jsonUpload = await call(env, '/v1/media/upload', { method: 'POST', body: { url: 'https://cdn.example.com/a.jpg' } });
   assert.equal(jsonUpload.status, 400);
   assert.equal(jsonUpload.body.error.code, 'media_file_required');
@@ -395,7 +400,7 @@ test('MCP media_usage/update_media/bulk_delete_media terdaftar dan berfungsi', a
   for (const name of ['list_media', 'media_usage', 'update_media', 'bulk_delete_media', 'upload_media_url', 'delete_media']) {
     assert.ok(names.includes(name), name);
   }
-  assert.equal(names.length, 177);
+  assert.equal(names.length, 178);
   const updated = await rpc('tools/call', {
     name: 'update_media', arguments: { id, alt_text: 'dari MCP' },
   });

@@ -280,7 +280,7 @@ import { notifyIncident } from '../apps/api/src/observability.js';
 test('UTC cadence, empty history, real zero duration, overlapping and late runs',async()=>{
   const {DB,_db}=makeDb();
   const t=Date.UTC(2027,0,2);
-  assert.equal(dueTasks(t).length,8);
+  assert.equal(dueTasks(t).length,10);
   assert.equal(dueTasks(t+minute).length,5);
   assert.equal(dueTasks(t+5*minute).length,7);
   assert.equal(await pulses(DB,t),null);

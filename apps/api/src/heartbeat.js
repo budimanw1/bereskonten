@@ -1,7 +1,7 @@
 // Minute intervals aligned to the UTC cron trigger in worker/wrangler.toml.
 // This registry drives BOTH invocation and overdue detection.
 export const cadence=Object.freeze({
-  deliveries:1,hooks:1,idempotency:60,invoices:1,tokens:1,logs:1,poll:5,alerts:5
+  deliveries:1,hooks:1,idempotency:60,invoices:1,tokens:1,logs:1,poll:5,alerts:5,staging:60,insights:60
 });
 export const taskNames=Object.keys(cadence);
 export const minute=60000;

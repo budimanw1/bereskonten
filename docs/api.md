@@ -184,8 +184,12 @@ curl "localhost:3210/v1/shopee/products/<id>/stats?days=30" -H "Authorization: B
   JSON `{url}`), alias `POST /v1/media/upload` multipart,
   `POST /v1/media/from-url`, `GET /v1/media/usage`,
   `GET/PATCH/DELETE /v1/media/{id}`, `POST /v1/media/bulk-delete`, publik
-  `GET /media/{id}`. Upload file butuh binding R2 `MEDIA`; tanpa binding
-  jawabannya 503 jujur, sedangkan register URL, usage, PATCH metadata
+  `GET /media/{id}`. Dengan binding R2 `MEDIA`, upload masuk library
+  permanen. Tanpa R2, foto masuk staging D1 sementara (maksimal 50 MB per
+  pengguna dan 200 MB global, URL publik berekstensi, `expires_at`, lalu
+  dibersihkan berkala) agar dapat ditarik TikTok lewat `PULL_FROM_URL`;
+  staging bukan library permanen dan tidak menjanjikan kuota paket.
+  Video/audio tanpa R2 tetap 503 jujur. Register URL, usage, PATCH metadata
   (`alt_text`, `filename`, `width`, `height`), dan bulk-delete aset
   external tetap berfungsi. Kuota usage dihitung per pemilik API key dari
   aset upload saja (external tidak memakan R2); parameter `workspace_id`
@@ -233,7 +237,7 @@ curl "localhost:3210/v1/shopee/products/<id>/stats?days=30" -H "Authorization: B
 
 ## MCP, role workspace, dan header keamanan
 
-- MCP menyediakan 177 tools; daftar lengkap ada di `docs/mcp-tools.md`.
+- MCP menyediakan 178 tools; daftar lengkap ada di `docs/mcp-tools.md`.
 - Role workspace: owner semua izin; admin operasional termasuk undang/hapus
   member dan otomasi, tetapi tidak billing, hapus workspace, atau kelola
   admin lain; member membaca serta membuat/mengubah/menerbitkan post, ide,
@@ -268,7 +272,7 @@ Pembuatan, daftar, dan penonaktifan voucher hanya untuk API key scope
 `admin`: `POST|GET /v1/billing/vouchers` dan
 `DELETE /v1/billing/vouchers/{code}`. MCP menyediakan
 `validate_voucher`, `create_billing_invoice`, `list_billing_invoices`,
-`get_billing_invoice`, dan `cancel_billing_invoice`; total 177 tools.
+`get_billing_invoice`, dan `cancel_billing_invoice`; total 178 tools.
 
 ## Monitoring error
 
@@ -477,8 +481,15 @@ bukan daftar follower, dan preview pesan tidak disertakan.
 ## TikTok
 
 Endpoint per akun: `creator-info`, `publishing-limit`, `music`, `videos`,
-`videos/{videoId}`, `publish-status/{publishId}`, `audience`, dan
-`comments` di bawah `/v1/accounts/{id}/tiktok/`. Post TikTok menerima
+`videos/{videoId}`, `publish-status/{publishId}`, `audience`, `comments`,
+`insight-history`, dan `POST upload-video` di bawah
+`/v1/accounts/{id}/tiktok/`. `upload-video` menerima multipart `file`
+MP4/MOV/WebM maksimal 64 MB lewat Worker dan mengirimnya ke TikTok dengan
+`FILE_UPLOAD` resmi untuk Direct Post atau draf inbox tanpa R2; field
+`music_usage_confirmed=true` wajib, Direct Post wajib `privacy_level` dari
+creator-info, dan hasil tidak jelas wajib diperiksa lewat publish status
+sebelum mengulang. Jalur ini untuk terbit sekarang/draf, bukan menyimpan
+video terjadwal. Post TikTok menerima
 satu video MP4/MOV/WebM atau carousel foto berurutan, `post_mode`
 DIRECT_POST/MEDIA_UPLOAD, `auto_add_music`, disclosure
 `brand_content_toggle`/`brand_organic_toggle`, dan
@@ -511,13 +522,18 @@ Exact-path TikTok tambahan: `GET /v1/platform-posts`,
 video resmi, menandai `external` untuk post yang dibuat di luar
 BeresKonten, dedupe terhadap delivery BeresKonten, dan menyediakan
 engagement rate serta filter akun/tanggal. Best-times dihitung dari
-riwayat resmi dengan skor log views/engagement, sampel, dan confidence;
-aktivitas follower tidak dikarang. Lookup
+riwayat resmi dengan dedupe, normalisasi views/engagement per hari umur
+video, skor log, sampel, confidence, pagination sampai 25 halaman, dan
+flag `truncated`; aktivitas follower tidak dikarang. Lookup
 `GET /v1/tiktok/creators/lookup` menjawab 503
 `TTO_PARTNER_ACCESS_REQUIRED` sampai akses TikTok One disetujui.
-Sinkronisasi insight menyimpan snapshot historis 400 hari dan delta.
-Aturan otomasi `platform: "tiktok"` wajib memilih akun dan memakai
-balasan publik Business API, bukan DM otomatis.
+Snapshot statistik TikTok resmi dicatat berkala maksimal satu per akun
+per hari UTC, disimpan 400 hari, dan dibaca lewat `insight-history`
+dengan `from`, `to`, `limit`, serta delta. Aturan otomasi
+`platform: "tiktok"` wajib memilih satu akun dan `public_reply_text`;
+teks DM/link tidak pernah dijadikan balasan publik. Komentar generik
+TikTok disinkronkan dari riwayat video resmi plus Business API, dan
+reply/hide/like generik diarahkan ke Business API.
 
 Delivery TikTok berstatus `publishing` setelah publish_id diterima.
 Cron memeriksa publish status resmi berkala dengan jeda per delivery:
