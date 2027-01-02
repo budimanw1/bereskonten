@@ -2,6 +2,13 @@
 
 ## 2 Januari 2027
 
+- TikTok diprioritaskan: video PULL_FROM_URL dan carousel foto, opsi
+  draf/direct, disclosure komersial, creator-info, publishing limit,
+  kemampuan musik, riwayat/media video, publish status/retry aman, dan
+  statistik akun resmi. Komentar/demografi/kuota yang tidak dibuka scope
+  kreator dilaporkan tidak tersedia, bukan dikarang. OpenAPI 168 operasi,
+  MCP 161 tools. Sandbox tetap SELF_ONLY sampai audit lolos.
+
 - Post mendukung multi-media/carousel berurutan, media berbeda per target,
   thread parts Threads, dan opsi platform aman per target. Kombinasi yang
   belum didukung adapter ditolak sebelum jadwal. Exact-path ide, link,

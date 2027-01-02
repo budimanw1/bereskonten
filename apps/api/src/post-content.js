@@ -19,6 +19,12 @@ const OPTION_PLATFORMS = {
   disable_duet: new Set(['tiktok']),
   disable_stitch: new Set(['tiktok']),
   disable_comment: new Set(['tiktok']),
+  media_type: new Set(['tiktok']),
+  auto_add_music: new Set(['tiktok']),
+  brand_content_toggle: new Set(['tiktok']),
+  brand_organic_toggle: new Set(['tiktok']),
+  video_cover_timestamp_ms: new Set(['tiktok']),
+  post_mode: new Set(['tiktok']),
 };
 
 function fail(message) {
@@ -78,8 +84,17 @@ export function normalizeTargetOptions(options) {
     for (const [key, value] of Object.entries(raw)) {
       if (!Object.hasOwn(OPTION_PLATFORMS, key)) throw fail(`Opsi platform ${key} belum didukung.`);
       if (key === 'link_url') clean[key] = cleanUrl(value);
-      else if (key === 'made_for_kids' || key.startsWith('disable_')) {
+      else if (key === 'made_for_kids' || key.startsWith('disable_') || ['auto_add_music','brand_content_toggle','brand_organic_toggle'].includes(key)) {
         if (typeof value !== 'boolean') throw fail(`Opsi ${key} wajib boolean.`);
+        clean[key] = value;
+      } else if (key === 'video_cover_timestamp_ms') {
+        if (!Number.isInteger(value) || value < 0 || value > 3600000) throw fail('video_cover_timestamp_ms tidak valid.');
+        clean[key] = value;
+      } else if (key === 'media_type') {
+        if (!['photo', 'video'].includes(value)) throw fail('media_type TikTok harus photo atau video.');
+        clean[key] = value;
+      } else if (key === 'post_mode') {
+        if (!['DIRECT_POST', 'MEDIA_UPLOAD'].includes(value)) throw fail('post_mode TikTok tidak valid.');
         clean[key] = value;
       } else if (key === 'privacy') {
         if (!['public', 'unlisted', 'private'].includes(value)) throw fail('Privasi YouTube tidak valid.');

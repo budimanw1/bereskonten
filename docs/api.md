@@ -225,7 +225,7 @@ curl "localhost:3210/v1/shopee/products/<id>/stats?days=30" -H "Authorization: B
 
 ## MCP, role workspace, dan header keamanan
 
-- MCP menyediakan 154 tools; daftar lengkap ada di `docs/mcp-tools.md`.
+- MCP menyediakan 161 tools; daftar lengkap ada di `docs/mcp-tools.md`.
 - Role workspace: owner semua izin; admin operasional termasuk undang/hapus
   member dan otomasi, tetapi tidak billing, hapus workspace, atau kelola
   admin lain; member membaca serta membuat/mengubah/menerbitkan post, ide,
@@ -260,7 +260,7 @@ Pembuatan, daftar, dan penonaktifan voucher hanya untuk API key scope
 `admin`: `POST|GET /v1/billing/vouchers` dan
 `DELETE /v1/billing/vouchers/{code}`. MCP menyediakan
 `validate_voucher`, `create_billing_invoice`, `list_billing_invoices`,
-`get_billing_invoice`, dan `cancel_billing_invoice`; total 154 tools.
+`get_billing_invoice`, dan `cancel_billing_invoice`; total 161 tools.
 
 ## Monitoring error
 
@@ -464,3 +464,18 @@ Exact-path tambahan: `GET /v1/ideas/board`, `GET /v1/ideas/{id}`,
 keluar atau run otomasi apa adanya dengan field `source`; kontak
 Instagram hanya berasal dari percakapan DM yang pernah tersinkronisasi,
 bukan daftar follower, dan preview pesan tidak disertakan.
+
+
+## TikTok
+
+Endpoint per akun: `creator-info`, `publishing-limit`, `music`, `videos`,
+`videos/{videoId}`, `publish-status/{publishId}`, `audience`, dan
+`comments` di bawah `/v1/accounts/{id}/tiktok/`. Post TikTok menerima
+satu video MP4/MOV/WebM atau carousel foto berurutan, `post_mode`
+DIRECT_POST/MEDIA_UPLOAD, `auto_add_music`, disclosure
+`brand_content_toggle`/`brand_organic_toggle`, dan
+`video_cover_timestamp_ms`. Retry hanya aman setelah publish status
+resmi FAILED. Katalog musik, komentar, demografi, dan sisa kuota tidak
+dibuka scope kreator saat ini; endpoint terkait menyatakan batas itu.
+Privasi efektif tetap SELF_ONLY sampai audit TikTok lolos dan konfigurasi
+operator diubah.

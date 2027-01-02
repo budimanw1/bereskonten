@@ -66,6 +66,7 @@ import { permissionForRoute, RESOURCE_TABLES } from './route-permissions.js';
 import { canWorkspaceRole } from '../../../packages/shared/src/backend-hardening.js';
 import { agencyLinks, failedAgencyRedirect, CONNECT_PLATFORMS, createConnectLink, listConnectLinks, revokeConnectLink, resolveConnectToken, startConnectAttempt, connectContext, claimConnectAttempt, completeConnectAttempt, failConnectAttempt, connectPage, CONNECT_COOKIE_CLEAR, ensureConnectLinkSchema, listRedirectOrigins, createRedirectOrigin, deleteRedirectOrigin, getConnectSettings, updateConnectSettings, connectRedirectUrl, normalizeConnectPlatform } from './connect-links.js';
 import { buildOpenApi } from './openapi.js';
+import { tiktokCreatorInfo, tiktokPublishingLimit, tiktokMusicCapability, tiktokVideos, tiktokVideo, tiktokPublishStatus, tiktokAudience, tiktokCommentsUnavailable } from './tiktok.js';
 import { normalizeMediaItems, normalizeTargetMedia, normalizeThreadParts, normalizeTargetOptions, validatePostContentForDestinations, storedPostContent, effectivePostContent } from './post-content.js';
 import { normalizePostInput, mapPostStatusFilter, scheduledPostCounts, cancelScheduledForAccount, REMOVABLE_POST_STATUSES } from './posts-api.js';
 import { parseLimit, decodeCursor, encodeCursor } from './api-contract.js';
@@ -960,21 +961,32 @@ async function sendToPlatform(env, destination, post, text) {
       err.code = 'needs_reauth';
       throw err;
     }
-    if (!post.media_url) throw platformError('TikTok foto butuh media_url publik', 400);
-    // Belum lolos audit TikTok: Direct Post terkunci SELF_ONLY. Setelah audit, set TIKTOK_PRIVACY_LEVEL=PUBLIC_TO_EVERYONE.
-    const result = await graphCall('https://open.tiktokapis.com/v2/post/publish/content/init/', token, {
-      post_info: {
-        title: String(post.options?.title || text).slice(0, 2200),
-        privacy_level: env.TIKTOK_PRIVACY_LEVEL || 'SELF_ONLY',
-        disable_comment: post.options?.disable_comment === true,
-        disable_duet: post.options?.disable_duet === true,
-        disable_stitch: post.options?.disable_stitch === true,
-        auto_add_music: true,
-      },
-      source_info: { source: 'PULL_FROM_URL', photo_cover_index: 0, photo_images: (post.media_items?.length ? post.media_items : [{ url: post.media_url }]).map((item) => item.url) },
-      post_mode: post.post_mode || 'DIRECT_POST',
-      media_type: 'PHOTO',
-    });
+    if (!post.media_url) throw platformError('TikTok butuh media_url publik', 400);
+    const media = post.media_items?.length ? post.media_items : [{ url: post.media_url }];
+    const isVideo = post.options?.media_type === 'video' || media[0].type === 'video'
+      || /\.(mp4|mov|webm)(?:\?|$)/i.test(media[0].url);
+    if (isVideo && media.length > 1) throw platformError('TikTok video hanya menerima satu file per post', 422);
+    const postInfo = {
+      title: String(post.options?.title || text).slice(0, 2200),
+      privacy_level: env.TIKTOK_PRIVACY_LEVEL || 'SELF_ONLY',
+      disable_comment: post.options?.disable_comment === true,
+      disable_duet: post.options?.disable_duet === true,
+      disable_stitch: post.options?.disable_stitch === true,
+      brand_content_toggle: post.options?.brand_content_toggle === true,
+      brand_organic_toggle: post.options?.brand_organic_toggle === true,
+    };
+    const result = isVideo
+      ? await graphCall('https://open.tiktokapis.com/v2/post/publish/video/init/', token, {
+          post_info: { ...postInfo, video_cover_timestamp_ms: post.options?.video_cover_timestamp_ms || 0 },
+          source_info: { source: 'PULL_FROM_URL', video_url: media[0].url },
+          post_mode: post.options?.post_mode || post.post_mode || 'DIRECT_POST',
+        })
+      : await graphCall('https://open.tiktokapis.com/v2/post/publish/content/init/', token, {
+          post_info: { ...postInfo, auto_add_music: post.options?.auto_add_music !== false },
+          source_info: { source: 'PULL_FROM_URL', photo_cover_index: 0, photo_images: media.map((item) => item.url) },
+          post_mode: post.options?.post_mode || post.post_mode || 'DIRECT_POST',
+          media_type: 'PHOTO',
+        });
     if (result.error?.code && result.error.code !== 'ok') throw platformError(result.error.message || 'TikTok menolak posting', 400);
     if (!result.data?.publish_id) throw Object.assign(new Error('Status TikTok belum pasti.'),{code:'unknown'});
     return { provider_message_id: String(result.data.publish_id) };
@@ -1987,6 +1999,13 @@ async function handleRequestInner(request, env) {
           { name:'get_automation',description:'Ambil satu aturan otomasi',inputSchema:{ type:'object',properties:{ id:{type:'string'} },required:['id'] } },
           { name:'get_reply',description:'Status balasan keluar DM/otomasi dari state lokal',inputSchema:{ type:'object',properties:{ id:{type:'string'} },required:['id'] } },
           { name:'get_instagram_contact',description:'Kontak Instagram dari percakapan DM tersinkronisasi',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},platform_id:{type:'string'} },required:['account_id','platform_id'] } },
+          { name:'tiktok_creator_info',description:'Info kreator dan opsi privasi TikTok resmi',inputSchema:{ type:'object',properties:{ account_id:{type:'string'} },required:['account_id'] } },
+          { name:'tiktok_publishing_limit',description:'Batas durasi/privasi TikTok dan status audit',inputSchema:{ type:'object',properties:{ account_id:{type:'string'} },required:['account_id'] } },
+          { name:'tiktok_music',description:'Kemampuan musik TikTok resmi',inputSchema:{ type:'object',properties:{ account_id:{type:'string'} },required:['account_id'] } },
+          { name:'tiktok_videos',description:'Riwayat video TikTok resmi',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},cursor:{type:'string'},limit:{type:'integer'} },required:['account_id'] } },
+          { name:'tiktok_video',description:'Satu video dan insight TikTok resmi',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},video_id:{type:'string'} },required:['account_id','video_id'] } },
+          { name:'tiktok_publish_status',description:'Status publish TikTok dan keamanan retry',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},publish_id:{type:'string'} },required:['account_id','publish_id'] } },
+          { name:'tiktok_audience',description:'Statistik akun TikTok resmi, demografi bila tersedia',inputSchema:{ type:'object',properties:{ account_id:{type:'string'} },required:['account_id'] } },
           { name: 'create_webhook', description: 'Daftarkan webhook nonaktif tanpa kunci. Aktifkan lewat dasbor atau REST.', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
           { name: 'cancel_scheduled', description: 'Batalkan post terjadwal', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'delete_post', description: 'Hapus post', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
@@ -2086,6 +2105,12 @@ async function handleRequestInner(request, env) {
           if (['get_idea','get_link','get_automation','get_reply'].includes(name)) {
             const base = { get_idea:'/v1/ideas/', get_link:'/v1/links/', get_automation:'/v1/automations/', get_reply:'/v1/replies/' }[name];
             route = ['GET', base + encodeURIComponent(String(args.id || ''))];
+           } else if (name.startsWith('tiktok_')) {
+            const suffix = { tiktok_creator_info:'creator-info', tiktok_publishing_limit:'publishing-limit', tiktok_music:'music', tiktok_audience:'audience' }[name];
+            if (suffix) route = ['GET','/v1/accounts/'+encodeURIComponent(String(args.account_id || ''))+'/tiktok/'+suffix];
+            else if (name==='tiktok_videos') route = ['GET','/v1/accounts/'+encodeURIComponent(String(args.account_id || ''))+'/tiktok/videos'];
+            else if (name==='tiktok_video') route = ['GET','/v1/accounts/'+encodeURIComponent(String(args.account_id || ''))+'/tiktok/videos/'+encodeURIComponent(String(args.video_id || ''))];
+            else if (name==='tiktok_publish_status') route = ['GET','/v1/accounts/'+encodeURIComponent(String(args.account_id || ''))+'/tiktok/publish-status/'+encodeURIComponent(String(args.publish_id || ''))];
           } else if (name==='get_instagram_contact') {
             route = ['GET','/v1/accounts/'+encodeURIComponent(String(args.account_id || ''))+'/contacts/'+encodeURIComponent(String(args.platform_id || ''))];
           } else if (name==='get_webhook' || name==='list_webhook_deliveries') {
@@ -3500,6 +3525,25 @@ async function handleRequestInner(request, env) {
         const contact = await getInstagramContact(env, { userId: apiUserId, workspaceIds: wsIds,
           destinationId: destination.id, contactPlatformId: decodeURIComponent(contactMatch[2]) });
         return contact ? json({ data: contact }) : fail(404, 'not_found', 'Kontak Instagram belum pernah tersinkronisasi dari percakapan DM akun ini');
+      }
+      const tiktokMatch = path.match(/^\/v1\/accounts\/([^/]+)\/tiktok\/(creator-info|publishing-limit|music|videos|audience|comments)(?:\/([^/]+))?$/);
+      const tiktokStatusMatch = path.match(/^\/v1\/accounts\/([^/]+)\/tiktok\/publish-status\/([^/]+)$/);
+      if ((tiktokMatch || tiktokStatusMatch) && method === 'GET') {
+        const match = tiktokMatch || tiktokStatusMatch;
+        const destination = await ownedDestination(env, apiUserId, decodeURIComponent(match[1]));
+        if (!destination || destination.platform !== 'tiktok') return fail(404, 'not_found', 'Akun TikTok tidak ditemukan');
+        try {
+          if (tiktokMatch?.[2] === 'music') return json({ data: tiktokMusicCapability() });
+          if (tiktokMatch?.[2] === 'comments') tiktokCommentsUnavailable();
+          const token = await connectionToken(env, 'tiktok', { connectionId: destination.connection_id, ownerUserId: apiUserId, destination });
+          if (!token) return fail(401, 'needs_reauth', 'TikTok belum terhubung atau token kedaluwarsa');
+          if (tiktokStatusMatch) return json({ data: await tiktokPublishStatus(token, decodeURIComponent(tiktokStatusMatch[2])) });
+          if (tiktokMatch[2] === 'creator-info') return json({ data: await tiktokCreatorInfo(token) });
+          if (tiktokMatch[2] === 'publishing-limit') return json({ data: await tiktokPublishingLimit(token, env) });
+          if (tiktokMatch[2] === 'audience') return json({ data: await tiktokAudience(token, destination) });
+          if (tiktokMatch[2] === 'videos' && tiktokMatch[3]) return json({ data: await tiktokVideo(token, decodeURIComponent(tiktokMatch[3])) });
+          if (tiktokMatch[2] === 'videos') return json(await tiktokVideos(token, { cursor: url.searchParams.get('cursor'), limit: url.searchParams.get('limit') }));
+        } catch (err) { return fail(err.status || 502, err.code || 'tiktok_failed', err.message); }
       }
       if (path === '/v1/profiles' || path.startsWith('/v1/profiles/')) {
         try {
