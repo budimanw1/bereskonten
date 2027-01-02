@@ -82,7 +82,7 @@ function dashboardMenu(active, user, scheduled) {
   const groups = [
     ['Utama', [['overview','dash','Dasbor','/dashboard'],['queue','list','Antrean'],['calendar','calendar','Kalender'],['ideas','idea','Papan ide']]],
     ['Aktivitas', [['inbox','mail','Kotak masuk'],['stats','chart','Statistik']]],
-    ['Peralatan', [['media','photo','Media'],['links','link','Tautan singkat']]]
+    ['Peralatan', [['media','photo','Media'],['links','link','Tautan singkat'],['shopee-seller','shop','Shopee Seller']]]
   ];
   if (user?.mode === 'developer') groups.push(['Developer', [
     ['integrations','link','Integrasi'],['api-key','key','Kunci API'],['mcp','spark','MCP Server'],['docs','idea','Dokumentasi API','/docs/api']

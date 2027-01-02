@@ -1,3 +1,4 @@
+import { dashboardSeller } from './dashboard-seller.js';
 import { dashboardAssets } from './dashboard-assets.js';
 import { mediaPanel } from '../../web/src/asset-panels.js';
 import { analyticsRequest, matchAnalytics } from './analytics.js';
@@ -2080,6 +2081,10 @@ async function handleRequestInner(request, env) {
         if (path === '/dashboard/media/items') return dashboardAssets(env, request, gateUser, 'media');
         if (path === '/dashboard/integrations/webhooks') return dashboardHooks(env, request, gateUser);
         if (!gateUser) return new Response(null, { status: 302, headers: { location: '/login' } });
+        if (path === '/dashboard/shopee-seller') {
+          if (!gateUser.onboarded_at) return new Response(null, { status:302, headers:{ location:'/welcome' } });
+          return dashboardSeller(env,request,gateUser,await accessibleWorkspaces(env,gateUser));
+        }
         if (path === '/dashboard/billing/merchant-qr') {
           if (method !== 'GET') return fail(405,'method_not_allowed','Gunakan GET.');
           return merchantQr(env,gateUser.id,url.searchParams.get('invoice_id'));
@@ -2270,7 +2275,7 @@ async function handleRequestInner(request, env) {
           const saved = await saveShopeeSellerShop(env, { user_id: user.id, workspace_id: workspaceId }, shopId, data);
           const row = await getShopeeSellerShop(env, user.id, saved.id, wsIds);
           if (row) await callShopeeSeller(env, row, 'shop/info', {}).catch(() => null);
-          return done(new Response(null, { status: 302, headers: { location: '/dashboard/accounts?ok=Shopee+Seller+tersambung' } }));
+          return done(new Response(null, { status: 302, headers: { location: '/dashboard/shopee-seller?' + new URLSearchParams({ shop:saved.id, ...(workspaceId ? { workspace_id:workspaceId } : {}) }) } }));
         } catch (err) {
           await recordError(env, { message: 'Callback Shopee Seller gagal', code: err.code || 'shopee_seller_failed',
             route: '/auth/shopee-seller/callback', method: 'GET', status: err.status || 502 }).catch(() => {});
