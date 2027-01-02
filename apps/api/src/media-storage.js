@@ -71,7 +71,7 @@ const MEDIA_COLUMNS = [
   ['content_type', 'TEXT'], ['size_bytes', 'INTEGER'], ['width', 'INTEGER'],
   ['height', 'INTEGER'], ['alt_text', 'TEXT'], ['checksum', 'TEXT'],
   ['etag', 'TEXT'], ['status', "TEXT NOT NULL DEFAULT 'ready'"],
-  ['created_at', 'TEXT'], ['updated_at', 'TEXT'],
+  ['created_at', 'TEXT'], ['updated_at', 'TEXT'], ['expires_at', 'TEXT'],
 ];
 
 export const MEDIA_SCHEMA_SQL = `CREATE TABLE IF NOT EXISTS media_assets (
@@ -96,7 +96,10 @@ export const MEDIA_SCHEMA_SQL = `CREATE TABLE IF NOT EXISTS media_assets (
 CREATE INDEX IF NOT EXISTS idx_media_assets_user ON media_assets(user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_media_assets_workspace ON media_assets(workspace_id, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_media_assets_storage_key
-  ON media_assets(storage_key) WHERE storage_key IS NOT NULL;`;
+  ON media_assets(storage_key) WHERE storage_key IS NOT NULL;
+CREATE TABLE IF NOT EXISTS media_staging_chunks (
+  asset_id TEXT NOT NULL, idx INTEGER NOT NULL, bytes BLOB NOT NULL,
+  PRIMARY KEY(asset_id, idx));`;
 
 function requireDb(env) {
   if (!env?.DB || typeof env.DB.prepare !== 'function') {
@@ -240,7 +243,9 @@ export function serializeMediaAsset(row) {
     alt_text: row.alt_text || null,
     source_url: row.source_url || null,
     status: row.status || 'ready',
-    public_path: `/media/${row.id}`,
+    public_path: row.source === 'staging'
+      ? `/media/${row.id}.${MEDIA_MIME_TYPES[row.content_type]?.ext || 'bin'}` : `/media/${row.id}`,
+    expires_at: row.expires_at || null,
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -351,7 +356,9 @@ export async function uploadMedia(env, input = {}) {
     limits: input.limits,
   });
   assertMediaMagicBytes(bytes, contentType);
-  const bucket = requireMediaBinding(env);
+  const staging = !mediaStorageConfigured(env);
+  if (staging && !contentType.startsWith('image/')) requireMediaBinding(env);
+  const bucket = staging ? null : env.MEDIA;
   await ensureMediaSchema(env);
   const db = requireDb(env);
   const staleBefore = new Date(Date.now() - 60 * 60 * 1000).toISOString();
@@ -360,7 +367,7 @@ export async function uploadMedia(env, input = {}) {
       WHERE user_id = ? AND source = 'upload' AND status = 'uploading' AND created_at < ?`
   ).bind(userId, staleBefore).all().catch(() => ({ results: [] }));
   for (const row of stale || []) {
-    if (row.storage_key) await bucket.delete(row.storage_key).catch(() => {});
+    if (row.storage_key && bucket) await bucket.delete(row.storage_key).catch(() => {});
     await db.prepare(`DELETE FROM media_assets WHERE id = ? AND status = 'uploading'`).bind(row.id).run().catch(() => {});
   }
   const quota = input.quotaBytes != null ? Number(input.quotaBytes) : quotaForPlan(input.plan, input.quotas);
@@ -369,9 +376,19 @@ export async function uploadMedia(env, input = {}) {
   const storageKey = `media/${encodeURIComponent(userId)}/${id}.${ext}`;
   const checksum = await sha256Hex(bytes);
   const now = nowIso();
+  const expiresAt = staging ? new Date(Date.now() + Math.min(Math.max(Number(input.ttlHours) || 48, 2), 24 * 30) * 3600000).toISOString() : null;
+  if (staging) {
+    const caps = await db.prepare(`SELECT
+      (SELECT COALESCE(SUM(size_bytes),0) FROM media_assets WHERE source='staging' AND user_id=?) AS user_bytes,
+      (SELECT COALESCE(SUM(size_bytes),0) FROM media_assets WHERE source='staging') AS global_bytes`).bind(userId).first();
+    if (Number(caps?.user_bytes || 0) + bytes.byteLength > 50 * MiB
+      || Number(caps?.global_bytes || 0) + bytes.byteLength > 200 * MiB) {
+      throw err('Staging foto sementara penuh; hapus foto staging lama atau aktifkan R2 untuk library permanen.', 'media_staging_full', 413);
+    }
+  }
   const row = {
-    id, user_id: userId, workspace_id: workspaceId, source: 'upload',
-    storage_key: storageKey, source_url: null, filename, content_type: contentType,
+    id, user_id: userId, workspace_id: workspaceId, source: staging ? 'staging' : 'upload',
+    storage_key: staging ? null : storageKey, source_url: null, filename, content_type: contentType, expires_at: expiresAt,
     size_bytes: bytes.byteLength, width: cleanDimension(input.width),
     height: cleanDimension(input.height), alt_text: cleanAltText(input.altText ?? input.alt_text),
     checksum, etag: null, status: 'uploading',
@@ -382,7 +399,7 @@ export async function uploadMedia(env, input = {}) {
     `INSERT INTO media_assets (${columns.join(', ')})
      SELECT ${columns.map(() => '?').join(', ')}
       WHERE (SELECT COALESCE(SUM(size_bytes), 0) FROM media_assets
-              WHERE user_id = ? AND source = 'upload') + ? <= ?`
+              WHERE user_id = ? AND source IN ('upload','staging')) + ? <= ?`
   ).bind(...columns.map((c) => row[c]), userId, bytes.byteLength, quota).run();
   if ((reserved?.meta?.changes ?? 0) !== 1) {
     const usage = await mediaUsage(env, { userId, plan: input.plan, quotas: input.quotas, quotaBytes: input.quotaBytes });
@@ -394,6 +411,16 @@ export async function uploadMedia(env, input = {}) {
     );
   }
   try {
+    if (staging) {
+      for (let offset = 0, idx = 0; offset < bytes.byteLength; offset += 1000000, idx++) {
+        await db.prepare('INSERT INTO media_staging_chunks(asset_id,idx,bytes) VALUES(?,?,?)')
+          .bind(id, idx, bytes.subarray(offset, Math.min(bytes.byteLength, offset + 1000000))).run();
+      }
+      row.etag = `"sha256-${checksum}"`; row.status = 'ready'; row.updated_at = nowIso();
+      await db.prepare(`UPDATE media_assets SET status='ready', etag=?, updated_at=? WHERE id=? AND status='uploading'`)
+        .bind(row.etag, row.updated_at, id).run();
+      return serializeMediaAsset(row);
+    }
     const put = await bucket.put(storageKey, bytes, {
       httpMetadata: { contentType, cacheControl: 'public, max-age=31536000, immutable' },
       customMetadata: { asset_id: id, user_id: userId, ...(workspaceId ? { workspace_id: workspaceId } : {}) },
@@ -405,7 +432,8 @@ export async function uploadMedia(env, input = {}) {
       .bind(row.etag, row.updated_at, id).run();
     return serializeMediaAsset(row);
   } catch (e) {
-    await bucket.delete(storageKey).catch(() => {});
+    if (bucket) await bucket.delete(storageKey).catch(() => {});
+    await db.prepare('DELETE FROM media_staging_chunks WHERE asset_id=?').bind(id).run().catch(() => {});
     await db.prepare('DELETE FROM media_assets WHERE id = ?').bind(id).run().catch(() => {});
     throw e;
   }
@@ -667,6 +695,7 @@ export async function deleteMedia(env, input = {}) {
       throw err('Gagal menghapus file dari penyimpanan media; aset belum dihapus', 'media_storage_error', 502);
     }
   }
+  await requireDb(env).prepare('DELETE FROM media_staging_chunks WHERE asset_id = ?').bind(row.id).run().catch(() => {});
   await requireDb(env).prepare('DELETE FROM media_assets WHERE id = ?').bind(row.id).run();
   return { deleted: true, id: row.id };
 }
@@ -801,11 +830,26 @@ export async function serveMedia(env, idOrAsset, options = {}) {
   }
 
   const request = options.request;
+  const isHead = String(request?.method || 'GET').toUpperCase() === 'HEAD';
   if (row.source === 'external') {
     return new Response(null, {
       status: 302,
       headers: { location: row.source_url, 'cache-control': 'public, max-age=300' },
     });
+  }
+  if (row.source === 'staging') {
+    if (row.expires_at && Date.parse(row.expires_at) <= Date.now()) return jsonError(410, 'media_expired', 'Foto staging sementara sudah kedaluwarsa');
+    const { results } = await env.DB.prepare('SELECT bytes FROM media_staging_chunks WHERE asset_id=? ORDER BY idx').bind(row.id).all();
+    if (!results?.length) return jsonError(404, 'media_not_found', 'File media tidak ditemukan di staging');
+    const chunks = results.map((r) => r.bytes instanceof Uint8Array ? r.bytes : new Uint8Array(r.bytes));
+    const total = chunks.reduce((n, c) => n + c.byteLength, 0);
+    const bytes = new Uint8Array(total); let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+    return new Response(isHead ? null : bytes, { status: 200, headers: {
+      'content-type': row.content_type, 'content-length': String(total),
+      'cache-control': 'public, max-age=3600', 'x-content-type-options': 'nosniff',
+      ...(row.etag ? { etag: row.etag } : {}),
+    } });
   }
   if (!mediaStorageConfigured(env)) {
     return jsonError(503, 'media_storage_unavailable',
@@ -822,7 +866,6 @@ export async function serveMedia(env, idOrAsset, options = {}) {
   if (range?.unsatisfiable) {
     return new Response(null, { status: 416, headers: { 'content-range': `bytes */${size}` } });
   }
-  const isHead = String(request?.method || 'GET').toUpperCase() === 'HEAD';
   const object = isHead && typeof env.MEDIA.head === 'function'
     ? await env.MEDIA.head(row.storage_key)
     : await env.MEDIA.get(row.storage_key, range ? { range: { offset: range.offset, length: range.length } } : undefined);
@@ -844,4 +887,17 @@ export async function serveMedia(env, idOrAsset, options = {}) {
     headers['content-length'] = String(size);
   }
   return new Response(isHead ? null : object.body, { status: range ? 206 : 200, headers });
+}
+
+
+export async function sweepExpiredMediaStaging(env, now = new Date()) {
+  await ensureMediaSchema(env);
+  const stamp = now.toISOString();
+  const { results } = await requireDb(env).prepare(
+    "SELECT id FROM media_assets WHERE source='staging' AND expires_at IS NOT NULL AND expires_at<=? LIMIT 200").bind(stamp).all();
+  for (const row of results || []) {
+    await requireDb(env).prepare('DELETE FROM media_staging_chunks WHERE asset_id=?').bind(row.id).run();
+    await requireDb(env).prepare('DELETE FROM media_assets WHERE id=?').bind(row.id).run();
+  }
+  return { deleted: results?.length || 0 };
 }

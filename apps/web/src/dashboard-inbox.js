@@ -2,9 +2,9 @@ import { escapeUI as esc } from '../../../packages/ui/src/ui-system.js';
 import { icon, platformIcon } from '../../../packages/ui/src/dashboard-icons.js';
 import { inboxClient } from './dashboard-inbox-client.js';
 
-const networks = { instagram:'Instagram', facebook:'Facebook' };
+const networks = { instagram:'Instagram', facebook:'Facebook', tiktok:'TikTok' };
 const matches = { contains:'Mengandung', exact:'Sama persis', word:'Kata utuh' };
-const outcomes = { sent:'DM terkirim', failed:'Gagal', processing:'Diproses' };
+const outcomes = { sent:'Terkirim', failed:'Gagal', processing:'Diproses' };
 const number = value => Number(value || 0).toLocaleString('id-ID');
 const nameOf = rule => rule.name || rule.keyword;
 const accountName = d => d.name && d.username && d.name!==d.username
@@ -28,7 +28,7 @@ function ruleRow(rule,index,accounts) {
     </div>
     <div><span class="ib-keyword">${esc(rule.keyword)}</span><small>${esc(matches[rule.match_type])}</small></div>
     <div>${badge(rule.enabled?'Aktif':'Nonaktif',rule.enabled?'good':'')}
-      ${rule.public_reply_text?'<small>DM + balasan publik</small>':'<small>DM saja</small>'}</div>
+      ${rule.platform==='tiktok'?'<small>Balasan publik TikTok</small>':rule.public_reply_text?'<small>DM + balasan publik</small>':'<small>DM saja</small>'}</div>
     <div class="ib-totals"><strong>${number(stats.sent)} terkirim</strong><small>${number(stats.failed)} gagal · ${number(stats.processing)} diproses</small></div>
     <div class="ib-actions" role="group" aria-label="Kelola ${esc(nameOf(rule))}">
       ${button('Edit','data-edit aria-haspopup="dialog"')}${button('Uji kering','data-test aria-haspopup="dialog"')}${button('Riwayat','data-history')}
@@ -96,7 +96,7 @@ function dialogs(ws,accounts) {
         ${control('Pesan pribadi (DM)','<textarea class="bk-input" name="dm_text" rows="4" required maxlength="1000" placeholder="Hai, terima kasih sudah tertarik. Ini katalog kami."></textarea>')}
         ${control('Tautan di akhir DM (opsional)','<input class="bk-input" name="link_url" type="url" placeholder="https://">')}
         ${control('Balasan publik (opsional)','<textarea class="bk-input" name="public_reply_text" rows="2" maxlength="1000" placeholder="Contoh: Cek DM, ya!"></textarea>')}
-        <p class="bk-help">Balasan publik terlihat oleh semua orang. Kosongkan untuk mengirim DM saja.</p>
+        <p class="bk-help">Balasan publik terlihat oleh semua orang. Untuk TikTok kolom ini wajib dan teks DM tidak pernah diterbitkan sebagai balasan publik.</p>
       </div>
       <section class="ib-section ib-sandbox" id="ib-sandbox" aria-label="Uji kering">
         <h3 class="bk-heading">Uji kering</h3>
@@ -137,14 +137,14 @@ export function inbox(model,time) {
   const editable = rules.map(({id,name,keyword,platform,destination_id,match_type,dm_text,link_url,public_reply_text,post_id,enabled})=>
     ({id,name,keyword,platform,destination_id,match_type,dm_text,link_url,public_reply_text,post_id,enabled}));
   return `<div class="bk-ui bk-stack bk-inbox">
-    <div class="ib-between"><div><h2 class="bk-heading">Otomasi komentar ke DM</h2>
-      <p class="bk-help">Kirim pesan pribadi saat komentar Instagram atau Facebook cocok dengan kata kunci.</p></div>
+    <div class="ib-between"><div><h2 class="bk-heading">Otomasi komentar</h2>
+      <p class="bk-help">Kirim DM Instagram/Facebook atau balasan publik TikTok saat komentar cocok dengan kata kunci.</p></div>
       ${button(icon('plus')+' Buat aturan','id="ib-new" aria-haspopup="dialog"').replace('class="bk-button"','class="bk-button bk-button--primary"')}</div>
     <noscript>Aktifkan JavaScript untuk mengelola dan menguji aturan.</noscript>
     ${model.ok?'<p class="bk-success" role="status">Perubahan aturan berhasil disimpan.</p>':''}
     <div class="ib-info">${icon('clock')}<div><strong>Webhook Meta belum terdaftar</strong>
       <p>Pemeriksaan komentar berjalan setiap 5 menit melalui polling. Balasan bisa tertunda hingga pemeriksaan berikutnya.</p></div></div>
-    ${!accounts.length?'<div class="bk-card ib-between"><p>Hubungkan Instagram atau Facebook untuk menjalankan aturan.</p><a class="bk-button" href="/dashboard/accounts">Hubungkan akun</a></div>':''}
+    ${!accounts.length?'<div class="bk-card ib-between"><p>Hubungkan Instagram, Facebook, atau TikTok Business untuk menjalankan aturan.</p><a class="bk-button" href="/dashboard/accounts">Hubungkan akun</a></div>':''}
     <details class="ib-guide"><summary>Cara kerja pengiriman</summary>
       <p>Komentar dari akun sendiri dan komentar berusia lebih dari 7 hari dilewati. Setiap aturan mengirim maksimal 50 DM per jam. Pengomentar yang sama hanya menerima satu DM per aturan untuk post yang sama.</p>
       <p>Uji kering hanya memeriksa isi komentar. Hasil yang cocok belum menjamin pengiriman.</p>

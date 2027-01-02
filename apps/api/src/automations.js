@@ -106,12 +106,15 @@ function cleanAutomation(input, existing = {}) {
   } else linkUrl = null;
   const publicReply = String(input.public_reply_text ?? existing.public_reply_text ?? '').trim();
   if (publicReply.length > 1000) throw fail(400, 'invalid_public_reply', 'public_reply_text maksimal 1000 karakter');
+  const destinationId = input.destination_id !== undefined ? input.destination_id || null : existing.destination_id || null;
+  if (platform === 'tiktok' && !destinationId) throw fail(400, 'destination_required', 'Aturan TikTok wajib memilih satu akun TikTok');
+  if (platform === 'tiktok' && !publicReply) throw fail(400, 'public_reply_required', 'Aturan TikTok wajib public_reply_text karena balasannya publik, bukan DM');
   const name = String(input.name ?? existing.name ?? '').trim();
   if (name.length > 100) throw fail(400, 'invalid_name', 'name maksimal 100 karakter');
   return {
     name: name || null, public_reply_text: publicReply || null,
     keyword, reply, platform, match_type: matchType, link_url: linkUrl,
-    destination_id: input.destination_id !== undefined ? input.destination_id || null : existing.destination_id || null,
+    destination_id: destinationId,
     post_id: input.post_id !== undefined ? input.post_id || null : existing.post_id || null,
     enabled: input.enabled !== undefined ? (input.enabled ? 1 : 0) : (existing.enabled ?? 1),
   };
@@ -304,7 +307,10 @@ export async function processComment(env, comment, sendDm, replyComment = null) 
       outcomes.push({ automation_id: rule.id, status: 'skipped_account_disabled' });
       continue;
     }
-    if (comment.commenter_id && comment.account_id && String(comment.commenter_id) === String(comment.account_id)) {
+    const ownUsername = String(comment.account_username || '').replace(/^@/, '').toLowerCase();
+    const commenterUsername = String(comment.commenter_username || '').replace(/^@/, '').toLowerCase();
+    if ((comment.commenter_id && comment.account_id && String(comment.commenter_id) === String(comment.account_id))
+      || comment.own_comment === true || (ownUsername && ownUsername === commenterUsername)) {
       outcomes.push({ automation_id: rule.id, status: 'skipped_own_comment' });
       continue;
     }
@@ -323,18 +329,24 @@ export async function processComment(env, comment, sendDm, replyComment = null) 
       outcomes.push({ automation_id: rule.id, status: 'skipped_rate_limit' });
       continue;
     }
+    const text = comment.platform === 'tiktok'
+      ? String(rule.public_reply_text || '').trim()
+      : rule.link_url && !rule.reply.includes(rule.link_url)
+        ? `${rule.reply}\n${rule.link_url}` : rule.reply;
+    if (comment.platform === 'tiktok' && !text) {
+      outcomes.push({ automation_id: rule.id, status: 'skipped_public_reply_required' });
+      continue;
+    }
     const runId = await claimRun(env, rule, comment);
     if (!runId) {
       outcomes.push({ automation_id: rule.id, status: 'skipped_duplicate' });
       continue;
     }
-    const text = rule.link_url && !rule.reply.includes(rule.link_url)
-      ? `${rule.reply}\n${rule.link_url}` : rule.reply;
     try {
       const result=await sendDm(rule, comment, text);
       const receipt=result?.message_id || result?.id;
       let publicStatus = null;
-      if (rule.public_reply_text && replyComment) {
+      if (comment.platform !== 'tiktok' && rule.public_reply_text && replyComment) {
         try { await replyComment(rule, comment, rule.public_reply_text); publicStatus = 'sent'; }
         catch (e) { publicStatus = 'gagal, periksa izin dan komentar'; }
       }

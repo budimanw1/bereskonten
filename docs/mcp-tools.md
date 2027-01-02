@@ -178,6 +178,7 @@ Gunakan `tools/list` di `POST /mcp` untuk daftar tool BeresKonten terkini.
 - `tiktok_business_account_insights` — Insight akun TikTok Business
 - `tiktok_business_video_insights` — Insight video TikTok Business
 - `tiktok_business_audience` — Demografi follower TikTok Business
+- `tiktok_insight_history` — Snapshot harian statistik TikTok resmi dan delta
 - `tiktok_best_times` — Jam terbaik dari riwayat resmi, skor, dan confidence
 - `tiktok_history` — Riwayat post dengan asal eksternal atau BeresKonten
 - `tiktok_platform_posts` — Post eksternal dan BeresKonten untuk kalender

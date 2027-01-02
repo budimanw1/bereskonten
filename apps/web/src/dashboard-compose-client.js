@@ -104,7 +104,7 @@ export const composeClient = String.raw`
         check('Konten promosi diri/brand sendiri',state.options.brand_organic_toggle,false,v=>{state.options.brand_organic_toggle=v; render();}),
         check('Konten berbayar/brand pihak ketiga',state.options.brand_content_toggle,false,v=>{state.options.brand_content_toggle=v; render();}),
         check('Label konten buatan AI',state.options.is_aigc,false,v=>{state.options.is_aigc=v; render();}),
-        check('Musik otomatis untuk foto',state.options.auto_add_music,isTikTokVideo(),v=>{state.options.auto_add_music=v; render();})
+        check('Musik otomatis untuk foto Direct Post',state.options.auto_add_music,isTikTokVideo() || state.options.post_mode!=='DIRECT_POST',v=>{state.options.auto_add_music=v; render();})
       );
       panel.append(checks);
       panel.append(check('Saya menyetujui Music Usage Confirmation TikTok dan memahami musik hanya boleh dipakai sesuai haknya.',state.options.music_usage_confirmed,false,v=>{state.options.music_usage_confirmed=v; render();}));

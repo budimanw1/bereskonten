@@ -4,7 +4,8 @@
 // carousel berbeda di tiap akun tanpa mengubah media bawaan post.
 import { validatePublicHttpsUrl } from './http-security.js';
 
-export const MAX_POST_MEDIA = 10;
+export const MAX_POST_MEDIA = 35;
+export const MAX_NON_TIKTOK_MEDIA = 10;
 export const MAX_THREAD_PARTS = 25;
 
 const MULTI_MEDIA_PLATFORMS = new Set(['facebook', 'instagram', 'threads', 'tiktok', 'linkedin']);
@@ -137,6 +138,9 @@ export function validatePostContentForDestinations({ mediaItems = [], targetMedi
   for (const destination of destinations) {
     const platform = destination.platform;
     const media = targetMedia[destination.id] || mediaItems;
+    if (platform !== 'tiktok' && media.length > MAX_NON_TIKTOK_MEDIA) {
+      throw fail(`Platform ${platform} menerima maksimal ${MAX_NON_TIKTOK_MEDIA} media per target.`);
+    }
     if (media.length > 1 && !MULTI_MEDIA_PLATFORMS.has(platform)) {
       throw fail(`Platform ${platform} belum mendukung multi-media; gunakan satu media untuk target itu.`);
     }

@@ -81,9 +81,9 @@ export function normalizePostInput(body = {}) {
         }
         variants[accountId] = target.content;
       }
-      const mIds = asIdArray(target.media_ids, 'media_ids', 20);
+      const mIds = asIdArray(target.media_ids, 'media_ids', 35);
       if (mIds?.length) targetMediaIds[accountId] = mIds;
-      const mUrls = asIdArray(target.media_urls, 'media_urls', 20);
+      const mUrls = asIdArray(target.media_urls, 'media_urls', 35);
       if (mUrls?.length) targetMediaUrls[accountId] = mUrls;
       if (target.options !== undefined
           && (typeof target.options !== 'object' || target.options === null || Array.isArray(target.options))) {
@@ -104,9 +104,9 @@ export function normalizePostInput(body = {}) {
   }
   if (destinationIds) out.destination_ids = destinationIds;
   if (Object.keys(variants).length) out.caption_variants = variants;
-  const mediaIds = asIdArray(body.media_ids, 'media_ids', 20);
+  const mediaIds = asIdArray(body.media_ids, 'media_ids', 35);
   if (mediaIds) out.media_ids = mediaIds;
-  const mediaUrls = asIdArray(body.media_urls, 'media_urls', 20);
+  const mediaUrls = asIdArray(body.media_urls, 'media_urls', 35);
   if (mediaUrls) out.media_urls = mediaUrls;
   if (Object.keys(targetMediaIds).length) out.target_media_ids = targetMediaIds;
   if (Object.keys(targetMediaUrls).length) out.target_media_urls = targetMediaUrls;

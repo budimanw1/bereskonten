@@ -9,9 +9,10 @@ import {
 // Mock D1 sederhana: hanya memahami bentuk SQL yang dipakai media-storage.js.
 function mockDb() {
   const rows = [];
+  const chunks = [];
   const statements = [];
   const db = {
-    rows, statements,
+    rows, chunks, statements,
     prepare(sql) {
       statements.push(sql);
       let args = [];
@@ -19,7 +20,11 @@ function mockDb() {
         bind(...values) { args = values; return stmt; },
         async run() {
           let changes = 0;
-          if (sql.startsWith('INSERT INTO media_assets')) {
+          if (sql.startsWith('INSERT INTO media_staging_chunks')) {
+            chunks.push({ asset_id: args[0], idx: args[1], bytes: args[2] }); changes = 1;
+          } else if (sql.startsWith('DELETE FROM media_staging_chunks')) {
+            for (let i = chunks.length - 1; i >= 0; i--) if (chunks[i].asset_id === args[0]) { chunks.splice(i, 1); changes++; }
+          } else if (sql.startsWith('INSERT INTO media_assets')) {
             const columns = sql.match(/\(([^)]+)\)\s+(?:VALUES|SELECT)/)[1].split(',').map((c) => c.trim());
             const row = Object.fromEntries(columns.map((c, i) => [c, args[i]]));
             if (sql.includes('SELECT') && sql.includes('SUM(size_bytes)')) {
@@ -51,6 +56,9 @@ function mockDb() {
           return null;
         },
         async all() {
+          if (sql.includes('FROM media_staging_chunks')) {
+            return { results: chunks.filter((c) => c.asset_id === args[0]).sort((a, b) => a.idx - b.idx) };
+          }
           if (!sql.includes('FROM media_assets WHERE')) return { results: [] };
           const [userId, ...rest] = args;
           const limit = rest[rest.length - 2];
@@ -124,14 +132,22 @@ test('validasi MIME dan ukuran: svg/exe ditolak, parameter content-type dibersih
   assert.equal(ok.ext, 'jpg');
 });
 
-test('upload tanpa binding MEDIA: 503 jujur, tidak ada baris yatim', async () => {
+test('tanpa R2: foto masuk staging D1 sementara, video tetap 503 jujur', async () => {
   const env = { DB: mockDb() };
   assert.equal(mediaStorageStatus(env).configured, false);
+  const asset = await uploadMedia(env, { userId: 'u1', filename: 'a.png', contentType: 'image/png', body: PNG });
+  assert.equal(asset.source, 'staging');
+  assert.match(asset.public_path, new RegExp(`^/media/${asset.id}\\.png$`));
+  assert.ok(Date.parse(asset.expires_at) > Date.now());
+  const served = await serveMedia(env, asset.id);
+  assert.equal(served.status, 200);
+  assert.deepEqual([...new Uint8Array(await served.arrayBuffer())], [...PNG]);
   await assert.rejects(
-    uploadMedia(env, { userId: 'u1', filename: 'a.png', contentType: 'image/png', body: PNG }),
-    (e) => e.status === 503 && e.code === 'media_storage_unavailable' && /R2 binding MEDIA/.test(e.message),
+    uploadMedia(env, { userId: 'u1', filename: 'a.mp4', contentType: 'video/mp4',
+      body: new Uint8Array([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]) }),
+    (e) => e.status === 503 && e.code === 'media_storage_unavailable',
   );
-  assert.equal(env.DB.rows.length, 0);
+  assert.equal(env.DB.rows.length, 1);
 });
 
 test('upload sukses: byte masuk R2, metadata D1, ekstensi dari MIME', async () => {
