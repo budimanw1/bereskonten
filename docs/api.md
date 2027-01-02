@@ -76,6 +76,14 @@ ditolak `422 multiple_media_not_supported`; `targets[].options` selain
 ## Pengiriman (deliveries)
 
 Satu post ke banyak tujuan menghasilkan satu delivery per tujuan.
+`GET /v1/deliveries` mendukung `post_id`, `status`, `platform`,
+`limit` 1–100, dan `offset`; respons memuat `next_offset`.
+Retry/schedule delivery gagal membersihkan receipt provider lama agar
+status TikTok percobaan sebelumnya tidak menghalangi rekonsiliasi
+percobaan baru. Receipt TikTok yang datang setelah klaim kedaluwarsa
+disimpan sebagai `publishing` untuk rekonsiliasi resmi, bukan dikirim
+ulang. Compose dashboard menerima satu URL media per baris sampai 35
+foto berurutan untuk carousel.
 
 Status: `scheduled`, `sending`, `published`, `retry_wait`, `action_required` (manual, menunggu upload sendiri), `failed`, `needs_reauth`, `unknown` (hasil tidak diketahui, cek manual sebelum kirim ulang), `expired`, `cancelled`.
 

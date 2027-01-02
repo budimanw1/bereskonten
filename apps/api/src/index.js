@@ -1155,11 +1155,14 @@ export async function attemptDelivery(env, delivery) {
       provider_checked_at:result.provider_status ? time : null,
       published_at:result.delivery_status === 'publishing' ? null : time});
     // A late receipt after quarantine belongs only to this exact attempt. Do not send again.
-    if (saved.meta?.changes===0 && ['facebook','instagram','threads','telegram','youtube','linkedin','pinterest'].includes(destination.platform)) {
-      await env.DB.prepare(`UPDATE deliveries SET provider_message_id=?,published_at=?,updated_at=?
+    if (saved.meta?.changes===0 && ['facebook','instagram','threads','telegram','youtube','linkedin','pinterest','tiktok'].includes(destination.platform)) {
+      await env.DB.prepare(`UPDATE deliveries SET provider_message_id=?,provider_status=?,provider_post_id=?,provider_checked_at=?,status=?,published_at=?,updated_at=?
         WHERE id=? AND post_id=? AND destination_id=? AND status='unknown' AND attempts=?
         AND claim_token IS NULL AND provider_message_id IS NULL AND published_at IS NULL`)
-        .bind(result.provider_message_id,time,time,delivery.id,post.id,destination.id,attempts).run();
+        .bind(result.provider_message_id,result.provider_status || null,result.provider_post_id || null,
+          result.provider_status ? time : null,result.delivery_status || 'published',
+          result.delivery_status === 'publishing' ? null : time,time,
+          delivery.id,post.id,destination.id,attempts).run();
     }
   } catch (err) {
     if (confirmed) throw new Error('Konfirmasi tayang belum tercatat. Periksa platform.');
@@ -1309,7 +1312,7 @@ export async function runDueDeliveries(env) {
 }
 
 export async function schedulePost(env, post, scheduledAt) {
-  await ensurePostSchema(env).catch(() => {});
+  await ensurePostSchema(env);
   const freshPost = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(post.id).first().catch(()=>null);
   const current = freshPost || post;
   if (['cancelled','published','expired'].includes(current.status)) {
@@ -1325,7 +1328,9 @@ export async function schedulePost(env, post, scheduledAt) {
     const revived = await env.DB.prepare(
       `UPDATE deliveries SET status = 'scheduled', scheduled_at = ?,
          error = NULL, next_attempt_at = NULL, claim_token = NULL,
-         claim_expires_at = NULL, updated_at = ?
+         claim_expires_at = NULL, provider_message_id = NULL,
+         provider_status = NULL, provider_post_id = NULL,
+         provider_checked_at = NULL, published_at = NULL, updated_at = ?
         WHERE post_id = ? AND destination_id = ?
           AND (status IN ('action_required', 'failed', 'needs_reauth', 'scheduled') OR (status='retry_wait' AND error='HTTP 429' AND next_attempt_at<=?))`
     ).bind(scheduledAt, now(), post.id, destinationId, now()).run();
@@ -2019,8 +2024,17 @@ async function handleRequestInner(request, env) {
           const form = await request.formData();
           const caption = String(form.get('caption') || '');
           if (caption.length > 4000) return page('Caption terlalu panjang', '<p role="alert">Caption maksimal 4000 karakter.</p><a href="/dashboard/compose">Kembali</a>');
-          const mediaUrl = String(form.get('media_url') || form.get('photo') || '');
-          if (mediaUrl) { try { validatePublicHttpsUrl(mediaUrl, 'media_url'); } catch (e) { return page('Media tidak valid', `<p role="alert">${escapeDemoText(e.message)}</p><a href="/demo">Kembali ke demo</a>`); } }
+          let mediaUrls = [];
+          try {
+            const parsed = JSON.parse(String(form.get('media_urls') || '[]'));
+            if (Array.isArray(parsed)) mediaUrls = parsed.map(String).filter(Boolean).slice(0, 35);
+          } catch {}
+          const mediaUrl = mediaUrls[0] || String(form.get('media_url') || form.get('photo') || '');
+          if (!mediaUrls.length && mediaUrl) mediaUrls = [mediaUrl];
+          for (const value of mediaUrls) {
+            try { validatePublicHttpsUrl(value, 'media_urls'); }
+            catch (e) { return page('Media tidak valid', `<p role="alert">${escapeDemoText(e.message)}</p><a href="/dashboard/compose">Kembali</a>`); }
+          }
           const whenRaw = String(form.get('scheduled_at') || form.get('at') || '');
           const when = whenRaw ? new Date(whenRaw + ':00+07:00') : new Date();
           const wantedDest = String(form.get('destination_id') || '');
@@ -2058,8 +2072,8 @@ async function handleRequestInner(request, env) {
           const postId = crypto.randomUUID();
           try {
             await ensurePostSchema(env);
-            await env.DB.prepare('INSERT INTO posts (id, text, media_url, destination_ids, caption_variants, target_options, status, user_id, workspace_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-              .bind(postId, caption, mediaUrl, JSON.stringify([dest.id]), '{}', JSON.stringify(targetOptions), 'draft', googleUser?.id || null, dest.workspace_id || null, now(), now()).run();
+            await env.DB.prepare('INSERT INTO posts (id, text, media_url, media_items, destination_ids, caption_variants, target_options, status, user_id, workspace_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+              .bind(postId, caption, mediaUrl, JSON.stringify(mediaUrls.map((value) => ({ url: value }))), JSON.stringify([dest.id]), '{}', JSON.stringify(targetOptions), 'draft', googleUser?.id || null, dest.workspace_id || null, now(), now()).run();
           } catch (e) { await releasePostQuota(env, googleUser?.id, 1); throw e; }
           const post = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(postId).first();
           await schedulePost(env, post, when.toISOString());
@@ -4697,13 +4711,22 @@ async function handleRequestInner(request, env) {
       if (path === '/v1/deliveries' && method === 'GET') {
         const postId = url.searchParams.get('post_id');
         const status = url.searchParams.get('status');
+        const platform = url.searchParams.get('platform');
+        const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 50, 1), 100);
+        const offset = Math.min(Math.max(Number(url.searchParams.get('offset')) || 0, 0), 10000);
         const ws = await accessibleWsIds(env, apiUserId); const ph = ws.map(() => '?').join(',') || "''";
-        let query = `SELECT deliveries.* FROM deliveries JOIN posts ON posts.id = deliveries.post_id WHERE ((posts.workspace_id IS NULL AND posts.user_id = ?) OR posts.workspace_id IN (${ph}))`;
+        let query = `SELECT deliveries.*,destinations.platform FROM deliveries JOIN posts ON posts.id = deliveries.post_id
+          LEFT JOIN destinations ON destinations.id=deliveries.destination_id
+          WHERE ((posts.workspace_id IS NULL AND posts.user_id = ?) OR posts.workspace_id IN (${ph}))`;
         const binds = [apiUserId, ...ws];
         if (postId) { query += ' AND deliveries.post_id = ?'; binds.push(postId); }
         if (status) { query += ' AND deliveries.status = ?'; binds.push(status); }
-        const { results } = await env.DB.prepare(query).bind(...binds).all();
-        return json({ data: results.map(publicDelivery) });
+        if (platform) { query += ' AND destinations.platform = ?'; binds.push(platform); }
+        query += ' ORDER BY deliveries.created_at DESC,deliveries.id DESC LIMIT ? OFFSET ?';
+        const { results } = await env.DB.prepare(query).bind(...binds, limit + 1, offset).all();
+        const page = results.slice(0, limit);
+        return json({ data: page.map((row) => ({ ...publicDelivery(row), platform: row.platform || null })),
+          limit, offset, next_offset: results.length > limit ? offset + limit : null });
       }
       const deliveryMatch = path.match(/^\/v1\/deliveries\/([^/]+)\/(retry|mark-done)$/);
       if (deliveryMatch && method === 'POST') {
@@ -4721,7 +4744,7 @@ async function handleRequestInner(request, env) {
         if (!['failed', 'needs_reauth', 'action_required'].includes(delivery.status)) {
           return fail(409, 'not_retryable', 'Hanya delivery gagal yang aman dicoba lagi; status unknown harus dicek manual dulu agar tidak dobel');
         }
-        const retried = await env.DB.prepare("UPDATE deliveries SET status = 'scheduled', scheduled_at = ?, attempts = CASE WHEN COALESCE(attempts,0)>=? THEN ?-1 ELSE COALESCE(attempts,0) END, error = NULL, next_attempt_at = NULL, claim_token = NULL, claim_expires_at = NULL, updated_at = ? WHERE id = ? AND status IN ('failed', 'needs_reauth', 'action_required')")
+        const retried = await env.DB.prepare("UPDATE deliveries SET status = 'scheduled', scheduled_at = ?, attempts = CASE WHEN COALESCE(attempts,0)>=? THEN ?-1 ELSE COALESCE(attempts,0) END, error = NULL, next_attempt_at = NULL, claim_token = NULL, claim_expires_at = NULL, provider_message_id = NULL, provider_status = NULL, provider_post_id = NULL, provider_checked_at = NULL, published_at = NULL, updated_at = ? WHERE id = ? AND status IN ('failed', 'needs_reauth', 'action_required')")
           .bind(now(), MAX_RETRIES, MAX_RETRIES, now(), delivery.id).run();
         if ((retried?.meta?.changes ?? 0) !== 1) return fail(409, 'not_retryable', 'Status delivery sudah berubah');
         await runDueDeliveries(env);

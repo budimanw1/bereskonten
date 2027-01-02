@@ -93,7 +93,7 @@ export const composeClient = String.raw`
       grid.append(field(isTikTokVideo()?'Judul/caption video':'Judul foto',title,isTikTokVideo()?'Maksimal 2.200 karakter.':'Deskripsi memakai caption utama, maksimal 4.000 karakter.'));
       const cover=document.createElement('input'); cover.className='bk-input'; cover.type='number'; cover.min='0'; cover.step='1';
       if (isTikTokVideo()) { cover.value=Math.round((state.options.video_cover_timestamp_ms || 0)/1000); cover.oninput=()=>{state.options.video_cover_timestamp_ms=Math.max(0,Number(cover.value)||0)*1000;}; }
-      else { cover.max='34'; cover.value=state.options.photo_cover_index || 0; cover.oninput=()=>{state.options.photo_cover_index=Math.max(0,Number(cover.value)||0);}; }
+      else { cover.max=String(Math.max(0,mediaUrls().length-1)); cover.value=Math.min(state.options.photo_cover_index || 0,Math.max(0,mediaUrls().length-1)); state.options.photo_cover_index=Number(cover.value); cover.oninput=()=>{state.options.photo_cover_index=Math.min(Math.max(0,Number(cover.value)||0),Math.max(0,mediaUrls().length-1));}; }
       grid.append(field(isTikTokVideo()?'Cover video (detik)':'Indeks foto cover',cover,isTikTokVideo()?'Detik frame yang menjadi cover.':'0 adalah foto pertama.'));
       panel.append(grid);
       const checks=document.createElement('div'); checks.className='cp-tiktok-grid';
@@ -125,7 +125,8 @@ export const composeClient = String.raw`
     threads:'Teks atau satu gambar.',
     telegram:'Teks atau satu foto dengan caption.'
   };
-  const isTikTokVideo = () => /\.(mp4|mov|webm)(?:\?|$)/i.test(media.value.trim());
+  const mediaUrls = () => media.value.split(/[\n,]+/).map(value=>value.trim()).filter(Boolean);
+  const isTikTokVideo = () => mediaUrls().length===1 && /\.(mp4|mov|webm)(?:\?|$)/i.test(mediaUrls()[0]);
   const limit = net => ({threads:500, instagram:2200, tiktok:isTikTokVideo()?2200:4000, pinterest:800, linkedin:3000,
     youtube:5000, telegram:media.value.trim()?900:3500, facebook:63206})[net];
   const formatted = n => n.toLocaleString('id-ID');
@@ -167,7 +168,7 @@ export const composeClient = String.raw`
     const svg = box.parentElement.querySelector('svg');
     get('author').replaceChildren(...(svg ? [svg.cloneNode(true)] : []),label);
     get('copy').textContent = effective(box) || 'Caption belum diisi.';
-    get('file').textContent = media.value.trim() ? 'Media · '+media.value.trim().split(/[?#]/)[0] : 'Tanpa media';
+    get('file').textContent = mediaUrls().length ? 'Media · '+mediaUrls().length+' file berurutan · '+mediaUrls()[0].split(/[?#]/)[0] : 'Tanpa media';
     get('info').textContent = (custom(id)?'Versi khusus':'Caption utama')+' · '+
       formatted(effective(box).length)+' / '+formatted(limit(net))+' karakter. '+hints[net];
   }
@@ -246,14 +247,19 @@ export const composeClient = String.raw`
       edit('');
       return issue('Isi caption utama sebagai teks dasar post.',caption);
     }
-    const url = media.value.trim();
+    const urls = mediaUrls();
+    const url = urls[0] || '';
     let path = '';
-    if (url) {
+    if (urls.length > 35) return issue('Maksimal 35 URL media berurutan.',media);
+    for (const value of urls) {
       try {
-        const parsed = new URL(url);
+        const parsed = new URL(value);
         if (parsed.protocol!=='https:' || parsed.username || parsed.password) throw new Error();
         path = parsed.pathname;
-      } catch { return issue('Gunakan URL HTTPS lengkap tanpa kredensial.',media); }
+      } catch { return issue('Gunakan URL HTTPS lengkap tanpa kredensial, satu per baris.',media); }
+    }
+    if (urls.length > 1 && urls.some(value=>/\.(mp4|webm|mov|avi|mkv|m4v)(?:\?|$)/i.test(value))) {
+      return issue('Carousel hanya untuk foto. Video TikTok memakai satu file.',media);
     }
     const video = accounts.some(b=>b.dataset.net==='youtube');
     const tikTokVideo = accounts.some(b=>b.dataset.net==='tiktok') && isTikTokVideo();
@@ -325,7 +331,8 @@ export const composeClient = String.raw`
     if (navigator.onLine===false) return issue('Perangkat offline. Isian masih ada. Sambungkan ke internet sebelum mencoba lagi.');
     if (!validate(action)) return;
     const accounts = selected();
-    const url = media.value.trim();
+    const urls = mediaUrls();
+    const url = urls[0] || '';
     const viaApi = action==='draft' || needsApi();
     const token = viaApi ? key.value.trim() : '';
     key.value = '';
@@ -341,7 +348,7 @@ export const composeClient = String.raw`
       if (!viaApi) {
         const form = new URLSearchParams({
           destination_id:accounts[0].dataset.id, caption:effective(accounts[0]),
-          media_url:url, scheduled_at:action==='date'?date.value:'', target_options:JSON.stringify(tikTokOptions())
+          media_url:url, media_urls:JSON.stringify(urls), scheduled_at:action==='date'?date.value:'', target_options:JSON.stringify(tikTokOptions())
         });
         const response = await fetch('/dashboard/schedule',{method:'POST',body:form,mode:'same-origin'});
         const dest = new URL(response.url);
@@ -353,7 +360,7 @@ export const composeClient = String.raw`
       }
 
       const body = {
-        text:base(), destination_ids:accounts.map(b=>b.dataset.id), media_url:url || null,
+        text:base(), destination_ids:accounts.map(b=>b.dataset.id), media_url:url || null, media_urls:urls,
         caption_variants:Object.fromEntries(accounts.filter(b=>custom(b.dataset.id)).map(b=>[b.dataset.id,custom(b.dataset.id)])),
         target_options:tikTokOptions()
       };
