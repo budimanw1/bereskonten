@@ -43,7 +43,7 @@ export const API_OPERATIONS = [
 
   op('get', '/v1/accounts', 'listAccounts', 'Accounts', 'Daftar akun sosial terhubung'),
   op('get', '/v1/accounts/{id}', 'getAccount', 'Accounts', 'Ambil satu akun terhubung'),
-  op('delete', '/v1/accounts/{id}', 'disconnectAccount', 'Accounts', 'Putuskan akun terhubung'),
+  op('delete', '/v1/accounts/{id}', 'disconnectAccount', 'Accounts', 'Lepas tujuan lokal. connection_removed menunjukkan penghapusan token terakhir. platform_revoked selalu false, cabut izin di platform asal.'),
   op('get', '/v1/accounts/{id}/quota', 'getAccountQuota', 'Accounts', 'Kuota/batas platform akun'),
   op('get', '/v1/accounts/{id}/move-preview', 'previewAccountMove', 'Accounts', 'Pratinjau data yang ikut dan tertinggal saat akun pindah profile'),
   op('post', '/v1/accounts/{id}/move', 'moveAccount', 'Accounts', 'Pindah akun ke profile lain milik pemilik yang sama'),

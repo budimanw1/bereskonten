@@ -25,7 +25,7 @@ export async function ensureAccountSchema(env) {
     ['destinations', 'workspace_id', 'TEXT'], ['destinations', 'connection_id', 'TEXT'],
     ['destinations', 'plan_suspended', 'INTEGER NOT NULL DEFAULT 0'],
     ['destinations', 'plan_activated_at', 'TEXT'],
-    ['connections', 'external_id', 'TEXT'], ['connections', 'user_id', 'TEXT'],
+    ['connections', 'open_id', 'TEXT'], ['connections', 'external_id', 'TEXT'], ['connections', 'user_id', 'TEXT'],
     ['connections', 'workspace_id', 'TEXT'], ['connections', 'updated_at', 'TEXT'],
     ['users', 'plan', 'TEXT'], ['users', 'plan_expires_at', 'TEXT'],
     ['users', 'is_admin', 'INTEGER DEFAULT 0'], ['users', 'trial_ends_at', 'TEXT'],
@@ -421,6 +421,17 @@ export async function withAccountQuotaLock(env, userId, fn) {
 
 // Putuskan akun: hapus destination; koneksi OAuth-nya ikut dihapus hanya
 // bila tidak ada destination lain yang memakainya.
+async function removeUnusedConnection(db,id) {
+  if (!id) return false;
+  const result=await db.prepare(`DELETE FROM connections WHERE id=?
+    AND NOT EXISTS(SELECT 1 FROM destinations WHERE connection_id=connections.id)`).bind(id).run();
+  return result.meta?.changes===1;
+}
+function localDisconnect(removed) {
+  return {connection_removed:removed,platform_revoked:false,
+    next_step:'Untuk mencabut izin aplikasi, buka pengaturan akses aplikasi di platform asal.'};
+}
+
 export async function disconnectAccount(env, user, accountId) {
   await ensureAccountSchema(env);
   if (!accountId) throw err('id akun wajib diisi', 'invalid_id', 400);
@@ -439,32 +450,20 @@ export async function disconnectAccount(env, user, accountId) {
     // koneksi dipertahankan bila masih dipakai destination user lain.
     const { results: linked } = await env.DB.prepare(
       'SELECT id, user_id, workspace_id FROM destinations WHERE connection_id = ?'
-    ).bind(accountId).all().catch(() => ({ results: [] }));
+    ).bind(accountId).all();
     const mineLinked = (linked || []).filter((d) => canAccessDestination(d, userId, wsIds, legacyOwner));
     for (const d of mineLinked) {
-      await env.DB.prepare('DELETE FROM destinations WHERE id = ?').bind(d.id).run().catch(() => {});
+      await env.DB.prepare('DELETE FROM destinations WHERE id = ?').bind(d.id).run();
     }
-    let connectionRemoved = false;
-    if (mineLinked.length === (linked || []).length) {
-      await env.DB.prepare('DELETE FROM connections WHERE id = ?').bind(accountId).run();
-      connectionRemoved = true;
-    }
-    return { ok: true, disconnected: accountId, kind: 'connection', connection_removed: connectionRemoved };
+    return { ok:true, disconnected:accountId, kind:'connection',
+      ...localDisconnect(await removeUnusedConnection(env.DB,accountId)) };
   }
   if (!canAccessDestination(dest, userId, wsIds, legacyOwner)) throw err('Akun ini milik user lain', 'forbidden', 403);
   await ensureTikTokBusinessSchema(env).catch(() => null);
   await env.DB.prepare('DELETE FROM tiktok_business_connections WHERE destination_id = ?').bind(dest.id).run().catch(() => {});
   await env.DB.prepare('DELETE FROM destinations WHERE id = ?').bind(dest.id).run();
-  let connectionRemoved = false;
-  if (dest.connection_id) {
-    const rest = await env.DB.prepare('SELECT COUNT(*) AS n FROM destinations WHERE connection_id = ?')
-      .bind(dest.connection_id).first().catch(() => null);
-    if (!rest?.n) {
-      await env.DB.prepare('DELETE FROM connections WHERE id = ?').bind(dest.connection_id).run().catch(() => {});
-      connectionRemoved = true;
-    }
-  }
-  return { ok: true, disconnected: dest.id, platform: dest.platform, connection_removed: connectionRemoved };
+  return { ok:true, disconnected:dest.id, platform:dest.platform,
+    ...localDisconnect(await removeUnusedConnection(env.DB,dest.connection_id)) };
 }
 
 // Satu akun terhubung berdasarkan id destination, hanya bila pemanggil

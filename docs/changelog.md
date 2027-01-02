@@ -1,5 +1,16 @@
 # Changelog BeresKonten
 
+## 3 Januari 2027
+
+- Callback deauthorize dan penghapusan data Meta serta Threads memeriksa
+  signed_request, membatasi penghapusan menurut koneksi, dan menangani
+  pengiriman ulang secara transaksional. Status privat berlaku 30 hari.
+- Koneksi Facebook baru menyimpan ID pengguna aplikasi. Sinkronisasi ulang
+  dapat melengkapi ID lama dengan identitas yang diperoleh dari platform.
+- Putuskan menjelaskan batas penghapusan token lokal. Privacy, Terms dan
+  panduan Meta memuat penanganan komentar, pesan, retensi, kontak pengelola,
+  serta status QRIS yang belum aktif. Harga katalog tidak berubah.
+
 ## 2 Januari 2027
 
 - Dashboard → Peralatan → **Shopee Seller** (`/dashboard/shopee-seller`).
