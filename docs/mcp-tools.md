@@ -1,6 +1,6 @@
 # Tool MCP BeresKonten
 
-Server MCP BeresKonten menyediakan **140 tools** pada `POST /mcp`.
+Gunakan `tools/list` di `POST /mcp` untuk daftar tool BeresKonten terkini.
 
 `tools/list` dapat dibaca untuk discovery. `tools/call` wajib memakai API key BeresKonten milik pengguna dengan scope yang sesuai; secret tidak pernah ditampilkan oleh tool status.
 
@@ -39,8 +39,15 @@ Server MCP BeresKonten menyediakan **140 tools** pada `POST /mcp`.
 - `list_automation_runs` — Riwayat hasil otomasi komentar (terkirim/gagal/dilewati)
 - `test_automation` — Uji kering aturan kata kunci tanpa mengirim DM
 - `run_automations` — Periksa komentar terbaru dan jalankan otomatisasi kata kunci
-- `list_feed` — Feed Threads
-- `list_mentions` — Daftar mention
+- `list_feed` — Post Threads akun terhubung, mendukung account_id dan cursor
+- `search_threads` — Pencarian resmi dengan id akun, q, search_type, search_mode dan limit
+- `update_mention_status` — Penanda lokal untuk id mention dan account_id, tanpa membalas
+- `account_audience` — Demografi per id akun dan breakdown jika tersedia
+- `list_post_insights` — Performa per id akun (cursor dan limit 1–5)
+- `post_insights` — Metrik per delivery untuk id post
+- `sync_insights` — Ambil snapshot akun dengan account_id dan scope write
+- `get_insight_sync` — Status dan hasil terakhir per account_id
+- `list_mentions` — Daftar mention Threads dengan account_id, status dan cursor
 - `list_workspaces` — Daftar workspace milik pemilik API key
 - `create_workspace` — Buat workspace untuk pemilik API key
 - `list_workspace_members` — Daftar anggota dan undangan pending workspace (workspace_id opsional, kosong = workspace utama)
@@ -55,7 +62,7 @@ Server MCP BeresKonten menyediakan **140 tools** pada `POST /mcp`.
 - `get_post` — Detail post
 - `update_post` — Ubah post
 - `retry_delivery` — Coba lagi pengiriman gagal
-- `account_insights` — Statistik per tujuan (Fanspage, Instagram, Threads)
+- `account_insights` — Statistik per tujuan sesuai izin resmi
 - `check_api_quota` — Cek kuota API/terbit per tujuan (Fanspage, Instagram, Threads)
 - `best_times` — Jam posting workspace (quick pick jadwal)
 - `get_profile` — Profil dan preferensi pemilik API key: mode creator/developer, timezone, Google terhubung
@@ -127,7 +134,7 @@ Server MCP BeresKonten menyediakan **140 tools** pada `POST /mcp`.
 - `delete_media` — Hapus media milik user/workspace; ditolak bila masih dipakai post aktif
 - `list_api_keys` — Daftar API key sendiri scope expiry last used revoked tanpa secret
 - `revoke_api_key` — Cabut API key sendiri
-- `insights_summary` — Ringkasan statistik
+- `insights_summary` — Ringkasan lokal atau metrik per account_ids (pisahkan dengan koma)
 - `create_qris_invoice` — Buat invoice paket QRIS nominal unik (starter Rp9.900, basic Rp14.900, pro Rp19.900, agency Rp99.000 per bulan; months 1/3/6/12 diskon 0/7/10/17%). Paket aktif otomatis setelah pembayaran QRIS tepat nominal terkonfirmasi listener; gagal jujur bila secret listener belum dipasang
 - `list_qris_invoices` — Daftar invoice QRIS milik pemilik API key (filter status pending/paid/expired)
 - `get_qris_invoice` — Detail satu invoice QRIS milik pemilik API key

@@ -10,6 +10,11 @@
   bukan membuat duplikat. Kesiapan enkripsi token diperiksa sebelum
   otorisasi dimulai dan format kuncinya divalidasi di health check, termasuk kunci hex 64 karakter.
   Harga tidak berubah, review tidak diajukan, dan tidak ada pembayaran.
+- Insight akun, post, audiens serta sinkronisasi manual per akun dan status.
+  Feed Threads mendukung cursor, pencarian sesuai izin dan penandaan mention
+  lokal. REST, OpenAPI dan MCP memakai registry yang sama. Metrik yang tidak
+  tersedia dilaporkan per sumber. OAuth Threads kini meminta threads_keyword_search (akun lama perlu hubungkan ulang untuk pencarian), dan insight post TikTok memetakan publish_id ke ID video aktual lewat status resmi sebelum membaca metrik. OpenAPI kini 148 operasi dan MCP 147 tools. Lihat docs/api.md untuk batas dan izin.
+
 - Dasbor Integrasi mendukung nama brand halaman sambung, origin HTTPS
   terdaftar dan tautan satu profil serta satu platform, sekali pakai selama
   30 menit. URL tujuan dan state bersifat opsional.
