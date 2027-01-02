@@ -63,6 +63,14 @@ import { CONNECT_PLATFORMS, createConnectLink, listConnectLinks, revokeConnectLi
 import { buildOpenApi } from './openapi.js';
 import { normalizePostInput, mapPostStatusFilter, scheduledPostCounts, cancelScheduledForAccount, REMOVABLE_POST_STATUSES } from './posts-api.js';
 import { parseLimit, decodeCursor, encodeCursor } from './api-contract.js';
+import {
+  ensureEngagementSchema, upsertComments, upsertConversations, listComments,
+  commentCounts, getComment, updateComment, resolveComments, resolveAllComments,
+  replyToComment, moderateComment, syncEngagement, lastEngagementSync,
+  listConversations, getConversation, updateConversation, resolveConversations,
+  listMessages, sendDm, retryDm, getDmAttachment, listSavedReplies,
+  createSavedReply, updateSavedReply, deleteSavedReply,
+} from './engagement.js';
 const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'facebook', 'x', 'pinterest', 'linkedin', 'discord'];
 const MAX_RETRIES = deliveryLimit;
 const RETRY_DELAYS_MS = [30_000, 120_000, 600_000];
@@ -610,6 +618,195 @@ async function instagramContext(env, destinationId, ownerUserId = null) {
 const igGet = (path, token) => graphGet('https://graph.facebook.com/v21.0/' + path, token);
 const thGet = (path, token) => graphGet('https://graph.threads.net/v1.0/' + path, token);
 
+// --- Engagement terpadu (komentar + inbox DM) ------------------------------
+// Sumber sinkronisasi hanya platform dengan API komentar/DM resmi yang
+// sudah terhubung; platform lain dilaporkan jujur sebagai tidak didukung,
+// bukan diisi data karangan.
+async function engagementDestinations(env, userId, wsIds, platforms) {
+  const ph = wsIds.map(() => '?').join(',') || "''";
+  const { results } = await env.DB.prepare(
+    `SELECT * FROM destinations WHERE platform IN (${platforms.map(() => '?').join(',')})
+     AND (user_id = ? OR workspace_id IN (${ph})) ORDER BY platform, created_at`
+  ).bind(...platforms, userId, ...wsIds).all().catch(() => ({ results: [] }));
+  return results;
+}
+
+function commentSyncSources(env, userId, destinations) {
+  return destinations.map((destination) => ({
+    destination,
+    load: async () => {
+      if (destination.platform === 'facebook') {
+        const { pageId, token, metaToken } = await facebookContext(env, destination.id, userId);
+        const feed = await graphGetFallback(
+          `https://graph.facebook.com/v21.0/${graphId(pageId)}/published_posts?fields=id,permalink_url,comments.limit(50){id,message,from{id,name},created_time,like_count,comment_count,is_hidden,permalink_url}&limit=25`,
+          token, metaToken);
+        const rows = [];
+        for (const post of feed.data || []) for (const c of post.comments?.data || []) {
+          rows.push({
+            platform_comment_id: c.id, platform_post_id: post.id,
+            author_platform_id: c.from?.id || null, author_name: c.from?.name || null,
+            text: c.message ?? null, permalink: c.permalink_url || post.permalink_url || null,
+            like_count: c.like_count ?? null, reply_count: c.comment_count ?? null,
+            hidden: typeof c.is_hidden === 'boolean' ? c.is_hidden : null,
+            platform_created_at: c.created_time || null,
+          });
+        }
+        return rows;
+      }
+      if (destination.platform === 'instagram') {
+        const { igId, token } = await instagramContext(env, destination.id, userId);
+        const media = (await igGet(
+          `${graphId(igId)}/media?fields=id,permalink,timestamp,comments_count&limit=25`, token)).data || [];
+        const rows = [];
+        for (const m of media) {
+          const comments = (await igGet(
+            `${graphId(m.id)}/comments?fields=id,text,username,timestamp,like_count,hidden,replies{id,username}&limit=50`,
+            token)).data || [];
+          for (const c of comments) rows.push({
+            platform_comment_id: c.id, platform_post_id: m.id,
+            author_username: c.username || null, text: c.text ?? null,
+            permalink: m.permalink || null, like_count: c.like_count ?? null,
+            reply_count: c.replies?.data?.length ?? null,
+            hidden: typeof c.hidden === 'boolean' ? c.hidden : null,
+            has_own_reply: Boolean(destination.username
+              && (c.replies?.data || []).some((r) => r.username === destination.username)),
+            platform_created_at: c.timestamp || null,
+          });
+        }
+        return rows;
+      }
+      if (destination.platform === 'youtube') {
+        const { token } = await youtubeContext(env, destination.id, userId);
+        const channelId = destination.chat_id
+          || (await ytGet('channels?part=id&mine=true', token)).items?.[0]?.id;
+        if (!channelId) throw Object.assign(new Error('Channel YouTube tidak ditemukan'), { code: 'not_found', status: 404 });
+        const d = await ytGet(
+          `commentThreads?part=snippet,replies&allThreadsRelatedToChannelId=${encodeURIComponent(channelId)}&maxResults=50&order=time`,
+          token);
+        return (d.items || []).map((i) => {
+          const top = i.snippet?.topLevelComment;
+          const sn = top?.snippet || {};
+          return {
+            platform_comment_id: top?.id || i.id,
+            platform_post_id: i.snippet?.videoId || null,
+            author_platform_id: sn.authorChannelId?.value || null,
+            author_name: sn.authorDisplayName || null,
+            text: sn.textOriginal ?? sn.textDisplay ?? null,
+            like_count: sn.likeCount ?? null,
+            reply_count: i.snippet?.totalReplyCount ?? null,
+            has_own_reply: (i.replies?.comments || [])
+              .some((r) => r.snippet?.authorChannelId?.value === channelId),
+            platform_created_at: sn.publishedAt || null,
+          };
+        });
+      }
+      if (destination.platform === 'threads') {
+        const { token } = await threadsContext(env, destination.id, userId);
+        const { results: delivered } = await env.DB.prepare(
+          `SELECT provider_message_id, post_id FROM deliveries
+           WHERE destination_id = ? AND status = 'published'
+             AND provider_message_id IS NOT NULL
+           ORDER BY published_at DESC LIMIT 25`
+        ).bind(destination.id).all().catch(() => ({ results: [] }));
+        const rows = [];
+        for (const d of delivered) {
+          const replies = (await thGet(
+            `${graphId(d.provider_message_id)}/replies?fields=id,username,text,permalink,timestamp&limit=50`,
+            token)).data || [];
+          for (const r of replies) {
+            if (destination.username && r.username === destination.username) continue;
+            rows.push({
+              platform_comment_id: r.id, platform_post_id: d.provider_message_id,
+              post_id: d.post_id || null, author_username: r.username || null,
+              text: r.text ?? null, permalink: r.permalink || null,
+              platform_created_at: r.timestamp || null,
+            });
+          }
+        }
+        return rows;
+      }
+      throw Object.assign(
+        new Error(`Sinkronisasi komentar ${destination.platform} belum didukung API resmi yang terhubung`),
+        { code: 'platform_not_supported', status: 422 });
+    },
+  }));
+}
+
+function normalizeDmMessages(conv, destination) {
+  return (conv.messages?.data || []).map((m) => {
+    const fromId = m.from?.id || null;
+    const own = destination.chat_id && fromId === destination.chat_id;
+    const attachments = (m.attachments?.data || []).map((a) => ({
+      type: a.mime_type || a.type || null,
+      url: a.image_data?.url || a.file_url || a.video_data?.url || null,
+    })).filter((a) => a.url || a.type);
+    return {
+      platform_message_id: m.id, direction: own ? 'out' : 'in',
+      sender_platform_id: fromId,
+      sender_name: m.from?.name || null, sender_username: m.from?.username || null,
+      text: m.message ?? null, attachments,
+      platform_created_at: m.created_time || null,
+    };
+  }).sort((a, b) => String(a.platform_created_at || '').localeCompare(String(b.platform_created_at || '')));
+}
+
+function conversationSyncSources(env, userId, destinations) {
+  return destinations
+    .filter((d) => d.platform === 'facebook' || d.platform === 'instagram')
+    .map((destination) => ({
+      destination,
+      load: async () => {
+        let conv;
+        if (destination.platform === 'instagram') {
+          const { igId, token } = await instagramContext(env, destination.id, userId);
+          conv = await graphGet(
+            `https://graph.facebook.com/v21.0/${graphId(igId)}/conversations?platform=instagram&fields=id,updated_time,participants,messages.limit(20){id,message,from{id,username},created_time,attachments}&limit=25`,
+            token);
+        } else {
+          const { pageId, token, metaToken } = await facebookContext(env, destination.id, userId);
+          conv = await graphGetFallback(
+            `https://graph.facebook.com/v21.0/${graphId(pageId)}/conversations?fields=id,updated_time,participants,messages.limit(20){id,message,from{id,name},created_time,attachments}&limit=25`,
+            token, metaToken);
+        }
+        return (conv.data || []).map((c) => {
+          const participants = c.participants?.data || [];
+          const contact = participants.find((p) => p.id !== destination.chat_id) || participants[0] || {};
+          const messages = normalizeDmMessages(c, destination);
+          return {
+            platform_conversation_id: c.id,
+            contact_platform_id: contact.id || null,
+            contact_name: contact.name || null,
+            contact_username: contact.username || null,
+            platform_updated_at: c.updated_time || null,
+            last_message_at: messages.at(-1)?.platform_created_at || c.updated_time || null,
+            messages,
+          };
+        });
+      },
+    }));
+}
+
+async function dmPlatformAction(env, userId, conv, message) {
+  if (!conv.contact_platform_id) {
+    throw Object.assign(new Error('Kontak percakapan tidak punya id platform; DM tidak bisa dikirim'),
+      { code: 'contact_missing', status: 422 });
+  }
+  if (conv.platform === 'instagram') {
+    const { igId, token } = await instagramContext(env, conv.destination_id, userId);
+    const r = await graphCall(`https://graph.facebook.com/v21.0/${graphId(igId)}/messages`, token,
+      { recipient: { id: conv.contact_platform_id }, message: { text: message } });
+    return { message_id: r.message_id || null };
+  }
+  if (conv.platform === 'facebook') {
+    const { pageId, token } = await facebookContext(env, conv.destination_id, userId);
+    const r = await graphCall(`https://graph.facebook.com/v21.0/${graphId(pageId)}/messages`, token,
+      { recipient: { id: conv.contact_platform_id }, message: { text: message }, messaging_type: 'RESPONSE' });
+    return { message_id: r.message_id || null };
+  }
+  throw Object.assign(new Error(`DM ${conv.platform} belum didukung`), { code: 'platform_not_supported', status: 422 });
+}
+
+
 async function syncThreadsDestination(env, opts = {}) {
   if (!opts.accessToken && !opts.ownerUserId) throw needsReauth('Threads belum terhubung untuk akun ini. Buka /auth/threads/start dulu.');
   const conn = opts.accessToken ? { access_token: opts.accessToken } : await threadsConnection(env, opts.connectionId, opts.ownerUserId);
@@ -1098,7 +1295,7 @@ async function rollbackCallbackConnection(env, id) {
 async function incompleteSync(env, ctx, id) {
   await rollbackCallbackConnection(env, id);
   await failConnectAttempt(env,ctx);
-  return callbackFailure(409);
+  return callbackFailure(409, 'sync_incomplete');
 }
 
 const callbackCookies = new Map([
@@ -1106,10 +1303,36 @@ const callbackCookies = new Map([
   ['threads','bk_th_state'], ['youtube','bk_yt_state'], ['linkedin','bk_li_state'], ['pinterest','bk_pin_state']
 ]);
 
-function callbackFailure(status = 400) {
-  const html = legacyDocument('Otorisasi belum terkonfirmasi', `<p role="alert">Periksa sesi dan akun tujuan sebelum mengulangi proses. Jika memakai tautan sambung, buka kembali tautan asli dari pengelola.</p>
+// Pesan kegagalan callback dibuat spesifik per penyebab yang bisa
+// dibedakan server, tanpa pernah menampilkan nilai state/code/token atau
+// teks error mentah dari platform.
+const callbackFailureReasons = new Map(Object.entries({
+  direct_open: 'Halaman callback ini dibuka langsung atau tautannya tidak lengkap, jadi tidak ada otorisasi yang bisa dikonfirmasi. Halaman ini bukan untuk dibuka manual; mulai penyambungan dari dasbor.',
+  session_missing: 'Sesi penyambungan tidak ditemukan di browser ini. Penyebab tersering: proses dimulai di browser atau mode incognito lain, cookie dibersihkan, atau lebih dari 10 menit berlalu sejak tombol sambung ditekan. Mulai lagi dari dasbor di browser yang sama, lalu selesaikan tanpa berpindah browser.',
+  session_mismatch: 'Sesi penyambungan tidak cocok dengan proses yang dimulai di browser ini, misalnya karena tautan lama dibuka lagi atau tab lain memulai proses baru. Gunakan proses penyambungan paling baru dari dasbor.',
+  duplicate_state: 'Tautan callback tidak valid karena parameter sesi muncul lebih dari sekali. Mulai lagi dari dasbor dan jangan menyunting alamat callback.',
+  invalid_method: 'Callback otorisasi hanya menerima pengalihan dari platform. Mulai penyambungan dari dasbor.',
+  provider_denied: 'Otorisasi dibatalkan atau ditolak di halaman platform, jadi akun belum tersambung. Tidak ada yang tersimpan.',
+  provider_error: 'Platform mengembalikan kesalahan saat otorisasi, jadi akun belum tersambung. Periksa akun yang dipilih di platform, lalu mulai lagi dari dasbor.',
+  provider_no_code: 'Platform tidak mengirim kode otorisasi, jadi akun belum tersambung. Mulai lagi dari dasbor; jangan membuka alamat callback secara manual.',
+  sync_incomplete: 'Otorisasi diterima, tetapi akun gagal disimpan atau diverifikasi, jadi sambungan dibatalkan agar tidak setengah jadi. Periksa daftar akun sosial sebelum mengulangi.',
+  server_error: 'Terjadi kesalahan di server saat mengonfirmasi otorisasi. Periksa daftar akun sosial sebelum mengulangi, agar tidak menyambungkan akun yang sama dua kali.',
+}));
+function callbackFailure(status = 400, reason = null) {
+  const detail = callbackFailureReasons.get(reason)
+    || 'Periksa sesi dan akun tujuan sebelum mengulangi proses. Jika memakai tautan sambung, buka kembali tautan asli dari pengelola.';
+  const html = legacyDocument('Otorisasi belum terkonfirmasi', `<p role="alert">${detail}</p>
     <a class="primary" href="/dashboard/accounts">Periksa akun sosial</a> <a href="/login">Masuk</a>`);
-  return new Response(html, {status,headers:{'content-type':'text/html; charset=utf-8'}});
+  return new Response(html, {status,headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store'}});
+}
+function callbackStateReason(request, cookie, url) {
+  if (request.method !== 'GET') return 'invalid_method';
+  const states = url.searchParams.getAll('state');
+  if (states.length === 0) return 'direct_open';
+  if (states.length > 1) return 'duplicate_state';
+  const hasCookie = new RegExp('(?:^|;\\s*)' + cookie + '=[^;]+')
+    .test(request.headers.get('cookie') || '');
+  return hasCookie ? 'session_mismatch' : 'session_missing';
 }
 
 // Map fixed codes on both sides of the redirect. Never reflect query text or provider/DB exceptions.
@@ -1325,7 +1548,12 @@ async function handleRequestInner(request, env) {
           return new Response(null, { status: 302, headers: { location: '/login', 'set-cookie': oauthStateCookie('bk_tt_state', '', 0) } });
         }
         const code = url.searchParams.get('code');
-        if (!code) { await failConnectAttempt(env, connectCtx); return callbackFailure(); }
+        if (!code) {
+          await failConnectAttempt(env, connectCtx);
+          const providerError = url.searchParams.get('error');
+          return callbackFailure(400, providerError === 'access_denied'
+            ? 'provider_denied' : providerError ? 'provider_error' : 'provider_no_code');
+        }
         if (!(env.TIKTOK_SANDBOX_CLIENT_KEY || env.TIKTOK_CLIENT_KEY) || !(env.TIKTOK_SANDBOX_CLIENT_SECRET || env.TIKTOK_CLIENT_SECRET)) return page('TikTok belum siap', '<p>Koneksi TikTok belum tersedia. Coba lagi nanti atau pilih akun lain di dasbor.</p>');
         const tokenRes = await fetch('https://open.tiktokapis.com/v2/oauth/token/', { redirect:'error',
           method: 'POST',
@@ -1341,7 +1569,7 @@ async function handleRequestInner(request, env) {
         const tokenBody = await tokenRes.json().catch(() => ({}));
         if (!tokenRes.ok || !tokenBody.access_token) {
           await failConnectAttempt(env, connectCtx);
-          return page('TikTok gagal tersambung', '<p role="alert">Otorisasi tidak berhasil. Periksa akun yang dipilih.</p><a class="primary" href="/auth/tiktok/start">Coba lagi</a>');
+          return page('TikTok gagal tersambung', '<p role="alert">TikTok menolak penukaran otorisasi. Selama aplikasi masih sandbox, hanya akun target yang terdaftar di sandbox yang bisa tersambung; periksa akun TikTok yang dipilih. Kode otorisasi juga hanya berlaku sekali dan sebentar, jadi mulai proses baru dari dasbor.</p><a class="primary" href="/dashboard/accounts">Periksa akun sosial</a>');
         }
         await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT NOT NULL, external_id TEXT, access_token TEXT NOT NULL, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)').run();
         await ensureConnectLinkSchema(env).catch(() => {});
@@ -1567,6 +1795,16 @@ async function handleRequestInner(request, env) {
           { name: 'update_media', description: 'Ubah metadata media: alt_text, filename, width, height', inputSchema: { type: 'object', properties: { id: { type: 'string' }, alt_text: { type: 'string' }, filename: { type: 'string' }, width: { type: 'number' }, height: { type: 'number' } }, required: ['id'] } },
           { name: 'bulk_delete_media', description: 'Hapus banyak media sekaligus; yang masih dipakai post aktif dilewati dan dilaporkan per id', inputSchema: { type: 'object', properties: { ids: { type: 'array', items: { type: 'string' } } }, required: ['ids'] } },
           { name: 'list_inbox', description: 'Daftar percakapan inbox DM Facebook/Instagram', inputSchema: { type: 'object', properties: { platform: { type: 'string' }, destination_id: { type: 'string' }, limit: { type: 'number' } } } },
+          { name: 'comment_counts', description: 'Hitung komentar belum dibalas dari state lokal sinkronisasi terakhir', inputSchema: { type: 'object', properties: {} } },
+          { name: 'sync_comments', description: 'Sinkronkan komentar terbaru dari platform terhubung ke state lokal', inputSchema: { type: 'object', properties: { platform: { type: 'string' }, account_ids: { type: 'array', items: { type: 'string' } } } } },
+          { name: 'update_comment_status', description: 'Ubah status komentar terpadu: unreplied, replied, ignored', inputSchema: { type: 'object', properties: { id: { type: 'string' }, reply_status: { type: 'string' } }, required: ['id','reply_status'] } },
+          { name: 'resolve_comments', description: 'Tandai komentar terpilih selesai tanpa membalas', inputSchema: { type: 'object', properties: { comment_ids: { type: 'array', items: { type: 'string' } } }, required: ['comment_ids'] } },
+          { name: 'list_conversations', description: 'Daftar percakapan DM terpadu dengan status open/done dan belum dibaca', inputSchema: { type: 'object', properties: { platform: { type: 'string' }, status: { type: 'string' }, q: { type: 'string' }, limit: { type: 'number' }, cursor: { type: 'string' } } } },
+          { name: 'list_dm_messages', description: 'Daftar pesan satu percakapan DM', inputSchema: { type: 'object', properties: { id: { type: 'string' }, limit: { type: 'number' }, cursor: { type: 'string' } }, required: ['id'] } },
+          { name: 'send_dm_conversation', description: 'Kirim DM dalam percakapan terpadu; hasil tidak jelas ditandai unknown', inputSchema: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } }, required: ['id','text'] } },
+          { name: 'update_conversation', description: 'Ubah status percakapan open/done dan/atau tandai sudah dibaca', inputSchema: { type: 'object', properties: { id: { type: 'string' }, status: { type: 'string' }, read: { type: 'boolean' } }, required: ['id'] } },
+          { name: 'list_saved_replies', description: 'Daftar saved replies', inputSchema: { type: 'object', properties: {} } },
+          { name: 'create_saved_reply', description: 'Buat saved reply', inputSchema: { type: 'object', properties: { title: { type: 'string' }, text: { type: 'string' } }, required: ['title','text'] } },
           { name: 'list_automations', description: 'Daftar otomatisasi kata kunci komentar workspace', inputSchema: { type: 'object', properties: { workspace_id: { type: 'string' } } } },
           { name: 'create_automation', description: 'Buat otomatisasi: komentar berisi kata kunci dibalas DM berisi tautan', inputSchema: { type: 'object', properties: { keyword: { type: 'string' }, dm_text: { type: 'string' }, reply: { type: 'string' }, link_url: { type: 'string' }, platform: { type: 'string' }, destination_id: { type: 'string' }, post_id: { type: 'string' }, match_type: { type: 'string' }, name: { type: 'string' }, public_reply_text: { type: 'string' }, workspace_id: { type: 'string' } }, required: ['keyword','dm_text'] } },
           { name: 'update_automation', description: 'Edit otomatisasi kata kunci', inputSchema: { type: 'object', properties: { id: { type: 'string' }, keyword: { type: 'string' }, dm_text: { type: 'string' }, reply: { type: 'string' }, link_url: { type: 'string' }, platform: { type: 'string' }, destination_id: { type: 'string' }, post_id: { type: 'string' }, match_type: { type: 'string' }, enabled: { type: 'boolean' }, workspace_id: { type: 'string' } }, required: ['id'] } },
@@ -1696,6 +1934,16 @@ async function handleRequestInner(request, env) {
           if (name === 'media_usage') route = ['GET', '/v1/media/usage'];
           if (name === 'update_media') route = ['PATCH', `/v1/media/${encodeURIComponent(args.id || '')}`];
           if (name === 'bulk_delete_media') route = ['POST', '/v1/media/bulk-delete'];
+          if (name === 'comment_counts') route = ['GET', '/v1/comments/counts'];
+          if (name === 'sync_comments') route = ['POST', '/v1/comments/sync'];
+          if (name === 'update_comment_status') route = ['PATCH', `/v1/comments/${encodeURIComponent(args.id || '')}`];
+          if (name === 'resolve_comments') route = ['POST', '/v1/comments/resolve'];
+          if (name === 'list_conversations') route = ['GET', '/v1/inbox/conversations'];
+          if (name === 'list_dm_messages') route = ['GET', `/v1/inbox/conversations/${encodeURIComponent(args.id || '')}/messages`];
+          if (name === 'send_dm_conversation') route = ['POST', `/v1/inbox/conversations/${encodeURIComponent(args.id || '')}/messages`];
+          if (name === 'update_conversation') route = ['PATCH', `/v1/inbox/conversations/${encodeURIComponent(args.id || '')}`];
+          if (name === 'list_saved_replies') route = ['GET', '/v1/inbox/saved-replies'];
+          if (name === 'create_saved_reply') route = ['POST', '/v1/inbox/saved-replies'];
           if (name === 'revoke_api_key') route = ['DELETE', `/v1/api-keys/${encodeURIComponent(args.id || '')}`];
           if (name === 'create_qris_invoice') route = ['POST', '/v1/billing/qris-invoices'];
           if (name === 'list_qris_invoices') route = ['GET', '/v1/billing/qris-invoices'];
@@ -2657,6 +2905,228 @@ async function handleRequestInner(request, env) {
             return json({ ok: true, id: r.id, platform: 'instagram' });
           }
         } catch (err) { return socialErr(err); }
+      }
+      // --- Komentar & inbox terpadu (state lokal engagement) ---
+      if (path === '/v1/comments' || path.startsWith('/v1/comments/')
+          || path.startsWith('/v1/inbox/')) {
+        const wsIds = await accessibleWsIds(env, apiUserId);
+        const engArgs = { userId: apiUserId, workspaceIds: wsIds };
+        const engFail = (err) => fail(err.status || 400, err.code || 'engagement_failed', err.message);
+        try {
+          await ensureEngagementSchema(env);
+          if (path === '/v1/comments/counts' && method === 'GET') {
+            return json(await commentCounts(env, engArgs));
+          }
+          if (path === '/v1/comments/sync' && method === 'GET') {
+            return json(await lastEngagementSync(env, { userId: apiUserId, kind: 'comments' }));
+          }
+          if (path === '/v1/comments/sync' && method === 'POST') {
+            const wanted = Array.isArray(body.account_ids)
+              ? body.account_ids.map(String).slice(0, 100) : null;
+            let destinations = await engagementDestinations(env, apiUserId, wsIds,
+              ['facebook', 'instagram', 'youtube', 'threads', 'tiktok', 'linkedin', 'pinterest']);
+            if (wanted) destinations = destinations.filter((d) => wanted.includes(d.id));
+            if (body.platform) destinations = destinations.filter((d) => d.platform === body.platform);
+            const result = await syncEngagement(env, {
+              userId: apiUserId, kind: 'comments',
+              sources: commentSyncSources(env, apiUserId, destinations),
+              upsert: upsertComments,
+            });
+            return json({ ...result, counts: await commentCounts(env, engArgs) });
+          }
+          if (path === '/v1/comments/resolve' && method === 'POST') {
+            return json(await resolveComments(env, { ...engArgs, body }));
+          }
+          if (path === '/v1/comments/resolve-all' && method === 'POST') {
+            return json(await resolveAllComments(env, { ...engArgs, body }));
+          }
+          const commentMatch = path.match(/^\/v1\/comments\/([^/]+)(\/(reply|hide|like))?$/);
+          if (commentMatch && !['counts', 'sync', 'resolve', 'resolve-all', 'reply'].includes(commentMatch[1])) {
+            const id = decodeURIComponent(commentMatch[1]);
+            const action = commentMatch[3];
+            if (!action && method === 'GET') return json({ data: await getComment(env, { ...engArgs, id }) });
+            if (!action && method === 'PATCH') return json({ data: await updateComment(env, { ...engArgs, id, body }) });
+            if (action === 'reply' && method === 'POST') {
+              return json(await replyToComment(env, {
+                ...engArgs, id, body,
+                action: async (row, message) => {
+                  if (row.platform === 'facebook') {
+                    const { token } = await facebookContext(env, row.destination_id, apiUserId);
+                    return graphCall(`https://graph.facebook.com/v21.0/${graphId(row.platform_comment_id)}/comments`, token, { message });
+                  }
+                  if (row.platform === 'instagram') {
+                    const { token } = await instagramContext(env, row.destination_id, apiUserId);
+                    return graphCall(`https://graph.facebook.com/v21.0/${graphId(row.platform_comment_id)}/replies`, token, { message });
+                  }
+                  if (row.platform === 'threads' || row.platform === 'youtube') {
+                    const target = row.platform === 'threads' ? '/v1/threads/reply' : '/v1/youtube/reply';
+                    const payload = row.platform === 'threads'
+                      ? { post_id: row.platform_comment_id, text: message, destination_id: row.destination_id }
+                      : { comment_id: row.platform_comment_id, text: message, destination_id: row.destination_id };
+                    const inner = await handleRequest(new Request(url.origin + target, {
+                      method: 'POST',
+                      headers: { authorization: request.headers.get('authorization') || '', 'content-type': 'application/json' },
+                      body: JSON.stringify(payload),
+                    }), env);
+                    const data = await inner.json().catch(() => ({}));
+                    if (!inner.ok) throw Object.assign(
+                      new Error(data.error?.message || 'Balas komentar gagal'),
+                      { code: data.error?.code || 'failed', status: inner.status });
+                    return data;
+                  }
+                  throw Object.assign(new Error(`Balas komentar ${row.platform} belum didukung`),
+                    { code: 'platform_not_supported', status: 422 });
+                },
+              }));
+            }
+            if ((action === 'hide' || action === 'like') && method === 'POST') {
+              const value = action === 'hide' ? body.hidden !== false : body.liked !== false;
+              return json(await moderateComment(env, {
+                ...engArgs, id, kind: action, value,
+                action: async (row, v) => {
+                  if (action === 'hide' && row.platform === 'facebook') {
+                    const { token } = await facebookContext(env, row.destination_id, apiUserId);
+                    return graphCall(`https://graph.facebook.com/v21.0/${graphId(row.platform_comment_id)}`, token, { is_hidden: v });
+                  }
+                  if (action === 'hide' && row.platform === 'instagram') {
+                    const { token } = await instagramContext(env, row.destination_id, apiUserId);
+                    return graphCall(`https://graph.facebook.com/v21.0/${graphId(row.platform_comment_id)}`, token, { hide: v });
+                  }
+                  if (action === 'like' && row.platform === 'facebook') {
+                    const { token } = await facebookContext(env, row.destination_id, apiUserId);
+                    if (v) return graphCall(`https://graph.facebook.com/v21.0/${graphId(row.platform_comment_id)}/likes`, token, {});
+                    const res = await fetch(`https://graph.facebook.com/v21.0/${graphId(row.platform_comment_id)}/likes`,
+                      { method: 'DELETE', headers: { authorization: `Bearer ${token}` } });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok || data.error) throw platformError(data.error?.message || `HTTP ${res.status}`, res.status, res.headers, data.error?.code);
+                    return data;
+                  }
+                  throw Object.assign(new Error(
+                    `${action === 'hide' ? 'Sembunyikan' : 'Sukai'} komentar ${row.platform} tidak disediakan API resmi yang terhubung`),
+                    { code: 'platform_not_supported', status: 422 });
+                },
+              }));
+            }
+          }
+          if (path === '/v1/inbox/saved-replies' && method === 'GET') {
+            return json(await listSavedReplies(env, { userId: apiUserId }));
+          }
+          if (path === '/v1/inbox/saved-replies' && method === 'POST') {
+            return json({ data: await createSavedReply(env, { userId: apiUserId, body }) }, 201);
+          }
+          const savedMatch = path.match(/^\/v1\/inbox\/saved-replies\/([^/]+)$/);
+          if (savedMatch && (method === 'PUT' || method === 'PATCH')) {
+            return json({ data: await updateSavedReply(env, { userId: apiUserId, id: decodeURIComponent(savedMatch[1]), body }) });
+          }
+          if (savedMatch && method === 'DELETE') {
+            return json(await deleteSavedReply(env, { userId: apiUserId, id: decodeURIComponent(savedMatch[1]) }));
+          }
+          if (path === '/v1/inbox/conversations' && method === 'GET') {
+            let sync = null;
+            const lastInboxSync = await lastEngagementSync(env, { userId: apiUserId, kind: 'inbox' });
+            const refreshDue = !lastInboxSync.started_at
+              || Date.now() - Date.parse(lastInboxSync.started_at) > 60_000;
+            if (url.searchParams.get('refresh') !== 'false' && refreshDue) {
+              const destinations = await engagementDestinations(env, apiUserId, wsIds, ['facebook', 'instagram']);
+              const wanted = url.searchParams.get('account_id');
+              const sources = conversationSyncSources(env, apiUserId,
+                wanted ? destinations.filter((d) => d.id === wanted) : destinations);
+              if (sources.length) {
+                sync = await syncEngagement(env, {
+                  userId: apiUserId, kind: 'inbox', sources, upsert: upsertConversations,
+                }).catch((err) => ({ status: 'failed', errors: [{ code: err.code || 'sync_failed', message: err.message }] }));
+              }
+            }
+            const page = await listConversations(env, {
+              ...engArgs, query: Object.fromEntries(url.searchParams),
+            });
+            return json({ ...page, sync });
+          }
+          if (path === '/v1/inbox/conversations/resolve' && method === 'POST') {
+            return json(await resolveConversations(env, { ...engArgs, body }));
+          }
+          const convMatch = path.match(/^\/v1\/inbox\/conversations\/([^/]+)(\/(messages|typing))?$/);
+          if (convMatch && convMatch[1] !== 'resolve') {
+            const id = decodeURIComponent(convMatch[1]);
+            const sub = convMatch[3];
+            if (!sub && method === 'GET') return json({ data: await getConversation(env, { ...engArgs, id }) });
+            if (!sub && method === 'PATCH') return json({ data: await updateConversation(env, { ...engArgs, id, body }) });
+            if (sub === 'messages' && method === 'GET') {
+              return json(await listMessages(env, {
+                ...engArgs, conversationId: id, query: Object.fromEntries(url.searchParams),
+              }));
+            }
+            if (sub === 'messages' && method === 'POST') {
+              try {
+                return json(await sendDm(env, {
+                  ...engArgs, conversationId: id, body,
+                  idempotencyKey: request.headers.get('idempotency-key'),
+                  action: (conv, message) => dmPlatformAction(env, apiUserId, conv, message),
+                }), 201);
+              } catch (err) {
+                if (err.message_row) {
+                  return json({ error: { code: err.code, message: err.message }, data: [err.message_row] },
+                    err.status || 502);
+                }
+                throw err;
+              }
+            }
+            if (sub === 'typing' && method === 'POST') {
+              if (typeof body.typing !== 'boolean') return fail(400, 'invalid_typing', 'typing wajib boolean');
+              const conv = await getConversation(env, { ...engArgs, id });
+              if (!conv.contact.platform_id) return fail(422, 'contact_missing', 'Kontak percakapan tidak punya id platform');
+              const senderAction = body.typing ? 'typing_on' : 'typing_off';
+              if (conv.platform === 'instagram') {
+                const { igId, token } = await instagramContext(env, conv.destination_id, apiUserId);
+                await graphCall(`https://graph.facebook.com/v21.0/${graphId(igId)}/messages`, token,
+                  { recipient: { id: conv.contact.platform_id }, sender_action: senderAction });
+              } else if (conv.platform === 'facebook') {
+                const { pageId, token } = await facebookContext(env, conv.destination_id, apiUserId);
+                await graphCall(`https://graph.facebook.com/v21.0/${graphId(pageId)}/messages`, token,
+                  { recipient: { id: conv.contact.platform_id }, sender_action: senderAction });
+              } else {
+                return fail(422, 'platform_not_supported', `Indikator mengetik ${conv.platform} belum didukung`);
+              }
+              return json({ ok: true, typing: body.typing });
+            }
+          }
+          const msgMatch = path.match(/^\/v1\/inbox\/messages\/([^/]+)\/(retry|react)$/);
+          if (msgMatch && msgMatch[2] === 'retry' && method === 'POST') {
+            try {
+              return json(await retryDm(env, {
+                ...engArgs, messageId: decodeURIComponent(msgMatch[1]),
+                action: (conv, message) => dmPlatformAction(env, apiUserId, conv, message),
+              }));
+            } catch (err) {
+              if (err.message_row) {
+                return json({ error: { code: err.code, message: err.message }, data: [err.message_row] },
+                  err.status || 502);
+              }
+              throw err;
+            }
+          }
+          if (msgMatch && msgMatch[2] === 'react' && method === 'POST') {
+            return fail(422, 'platform_not_supported',
+              'Reaksi DM tidak disediakan API resmi Meta yang terhubung saat ini');
+          }
+          const attMatch = path.match(/^\/v1\/inbox\/messages\/([^/]+)\/attachments\/(\d+)$/);
+          if (attMatch && method === 'GET') {
+            const att = await getDmAttachment(env, {
+              ...engArgs, messageId: decodeURIComponent(attMatch[1]), index: attMatch[2],
+            });
+            return new Response(null, {
+              status: 302,
+              headers: { location: att.url, 'referrer-policy': 'no-referrer', 'cache-control': 'private, no-store' },
+            });
+          }
+          if (path === '/v1/comments' && method === 'GET'
+              && !url.searchParams.get('platform') && !url.searchParams.get('destination_id')
+              && !url.searchParams.get('media_id')) {
+            return json(await listComments(env, {
+              ...engArgs, query: Object.fromEntries(url.searchParams),
+            }));
+          }
+        } catch (err) { return engFail(err); }
       }
       if (path === '/v1/comments' && method === 'GET') {
         const cPlatform = url.searchParams.get('platform');
@@ -3655,14 +4125,14 @@ async function handleRequest(request, env) {
       !oauthStateOk(request, cookie, url)) {
     const ctx = await connectContext(env, request, url, provider).catch(() => null);
     if (ctx && !ctx.invalid) await failConnectAttempt(env, ctx);
-    return withSecurityHeaders(request, callbackFailure(), env);
+    return withSecurityHeaders(request, callbackFailure(400, callbackStateReason(request, cookie, url)), env);
   }
-  const result = await handleRequestInner(limited.request, env).catch(() => callbackFailure(502));
+  const result = await handleRequestInner(limited.request, env).catch(() => callbackFailure(502, 'server_error'));
   if (result.status >= 500) {
     const ctx = await connectContext(env, request, url, provider).catch(() => null);
     if (ctx && !ctx.invalid) await failConnectAttempt(env, ctx);
   }
-  const response = withSecurityHeaders(request, result.status >= 500 ? callbackFailure(502) : result, env);
+  const response = withSecurityHeaders(request, result.status >= 500 ? callbackFailure(502, 'server_error') : result, env);
   const path = provider === 'google' ? '/auth/google' : '/';
   if (!response.headers.get('set-cookie')?.includes(cookie+'=')) {
     response.headers.append('set-cookie', `${cookie}=; Path=${path}; Max-Age=0; HttpOnly; Secure; SameSite=Lax`);

@@ -1,6 +1,6 @@
 # Tool MCP BeresKonten
 
-Server MCP BeresKonten menyediakan **130 tools** pada `POST /mcp`.
+Server MCP BeresKonten menyediakan **140 tools** pada `POST /mcp`.
 
 `tools/list` dapat dibaca untuk discovery. `tools/call` wajib memakai API key BeresKonten milik pengguna dengan scope yang sesuai; secret tidak pernah ditampilkan oleh tool status.
 

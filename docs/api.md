@@ -140,13 +140,40 @@ curl "localhost:3210/v1/shopee/products/<id>/stats?days=30" -H "Authorization: B
   `media_storage_unavailable`/`chunked_upload_not_available` tanpa membuat
   sesi atau URL karangan, karena binding R2 saja tidak memberi URL
   presigned (butuh kredensial S3 R2 terpisah).
+- Komentar & inbox terpadu (state lokal hasil sinkronisasi platform resmi,
+  bukan data karangan): `POST /v1/comments/sync` membaca komentar Facebook,
+  Instagram, YouTube, dan balasan Threads pada post terbit BeresKonten ke
+  state lokal; platform tanpa API komentar terhubung (TikTok, LinkedIn,
+  Pinterest) dilaporkan per destination sebagai `platform_not_supported`.
+  `GET /v1/comments` (filter account_id/account_ids, platform, post_id,
+  platform_post_id, reply_status, sort, limit, cursor),
+  `GET /v1/comments/counts`, `GET/PATCH /v1/comments/{id}` (reply_status
+  unreplied/replied/ignored), `POST /v1/comments/{id}/reply`,
+  `POST /v1/comments/{id}/hide` (Facebook/Instagram),
+  `POST /v1/comments/{id}/like` (Facebook), `POST /v1/comments/resolve`,
+  `POST /v1/comments/resolve-all`, `GET /v1/comments/sync`. Status lokal
+  tidak ditimpa sinkronisasi. Bacaan live lama tetap ada lewat parameter
+  `platform`/`destination_id`/`media_id` dan `POST /v1/comments/reply`.
+- Inbox DM terpadu: `GET /v1/inbox/conversations` (refresh dari Meta
+  kecuali `refresh=false`; filter account_id/account_ids, platform, status
+  open/done, q, limit, cursor), `GET/PATCH /v1/inbox/conversations/{id}`
+  (status dan tandai sudah dibaca), `POST /v1/inbox/conversations/resolve`,
+  `GET/POST /v1/inbox/conversations/{id}/messages` (kirim mendukung
+  `Idempotency-Key`; hasil tidak jelas ditandai `unknown` dan tidak
+  di-retry), `POST /v1/inbox/conversations/{id}/typing`,
+  `POST /v1/inbox/messages/{id}/retry` (hanya `failed`),
+  `GET /v1/inbox/messages/{id}/attachments/{index}` (redirect ke CDN
+  platform), dan saved replies `GET/POST /v1/inbox/saved-replies`,
+  `PUT/DELETE /v1/inbox/saved-replies/{id}`. Reaksi DM menjawab 422 jujur
+  karena API resmi Meta yang terhubung belum menyediakannya. Pesan masuk
+  baru membuka lagi percakapan `done` dan menandainya belum dibaca.
 - Error internal dicatat tersanitasi; `GET /v1/errors` butuh scope `admin`.
 - Operasi secret, email, R2, backup/restore: `docs/backend-operations.md`.
 - Migrasi monorepo tahap shim: `docs/monorepo-migration.md`.
 
 ## MCP, role workspace, dan header keamanan
 
-- MCP menyediakan 130 tools; daftar lengkap ada di `docs/mcp-tools.md`.
+- MCP menyediakan 140 tools; daftar lengkap ada di `docs/mcp-tools.md`.
 - Role workspace: owner semua izin; admin operasional termasuk undang/hapus
   member dan otomasi, tetapi tidak billing, hapus workspace, atau kelola
   admin lain; member membaca serta membuat/mengubah/menerbitkan post, ide,
@@ -181,7 +208,7 @@ Pembuatan, daftar, dan penonaktifan voucher hanya untuk API key scope
 `admin`: `POST|GET /v1/billing/vouchers` dan
 `DELETE /v1/billing/vouchers/{code}`. MCP menyediakan
 `validate_voucher`, `create_billing_invoice`, `list_billing_invoices`,
-`get_billing_invoice`, dan `cancel_billing_invoice`; total 130 tools.
+`get_billing_invoice`, dan `cancel_billing_invoice`; total 140 tools.
 
 ## Monitoring error
 
