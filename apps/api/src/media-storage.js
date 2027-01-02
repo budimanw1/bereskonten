@@ -521,7 +521,7 @@ export async function serveMedia(env, idOrAsset, options = {}) {
     if (!env?.DB) return jsonError(503, 'media_db_unavailable', 'Database media (D1 binding DB) belum terpasang');
     row = await fetchRow(env, id).catch(() => null);
   }
-  if (!row) return jsonError(404, 'media_not_found', 'Media tidak ditemukan');
+  if (!row || (row.status && row.status !== 'ready')) return jsonError(404, 'media_not_found', 'Media tidak ditemukan');
   if (options.requireOwnership
     && !canAccessMedia(row, options.userId, options.workspaceIds ?? options.workspace_ids)) {
     return jsonError(404, 'media_not_found', 'Media tidak ditemukan');

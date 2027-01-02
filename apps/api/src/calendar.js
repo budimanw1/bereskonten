@@ -94,9 +94,15 @@ export function calendarRange({ view = 'month', date, from, to, timezone = 'Asia
     if (Number.isNaN(Date.parse(from)) || Number.isNaN(Date.parse(to)) || Date.parse(from) >= Date.parse(to)) {
       throw fail(400, 'invalid_range', 'from/to wajib tanggal ISO dan from sebelum to');
     }
+    if (Date.parse(to) - Date.parse(from) > 62 * 86400000) {
+      throw fail(400, 'invalid_range', 'Rentang kalender maksimal 62 hari');
+    }
     return { view: 'custom', timezone, from: new Date(from).toISOString(), to: new Date(to).toISOString() };
   }
-  const anchor = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : localDateStr(new Date(), timezone);
+  if (date && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || new Date(date + 'T00:00:00Z').toISOString().slice(0, 10) !== date)) {
+    throw fail(400, 'invalid_date', 'date wajib tanggal kalender nyata YYYY-MM-DD');
+  }
+  const anchor = date || localDateStr(new Date(), timezone);
   let startDate; let endDate;
   if (view === 'week') {
     const [y, m, d] = anchor.split('-').map(Number);
@@ -159,14 +165,15 @@ export async function calendarPosts(env, params = {}) {
   }
   const ids = posts.map((p) => p.id);
   let deliveries = [];
-  if (ids.length) {
-    const marks = ids.map(() => '?').join(',');
+  for (let i = 0; i < ids.length; i += 90) {
+    const chunk = ids.slice(i, i + 90);
+    const marks = chunk.map(() => '?').join(',');
     const rows = await env.DB.prepare(
       `SELECT d.*, dest.platform, dest.name AS destination_name, dest.username
          FROM deliveries d LEFT JOIN destinations dest ON dest.id = d.destination_id
         WHERE d.post_id IN (${marks}) ORDER BY d.scheduled_at`
-    ).bind(...ids).all().catch(() => ({ results: [] }));
-    deliveries = rows.results;
+    ).bind(...chunk).all();
+    deliveries.push(...(rows.results || []));
   }
   // Destination milik orang lain tidak ikut tampil (id maupun namanya),
   // walau post-nya sendiri milik user ini.
@@ -176,11 +183,13 @@ export async function calendarPosts(env, params = {}) {
     for (const p of posts) for (const id of parseDestinationIds(p.destination_ids)) destIds.add(id);
     for (const d of deliveries) if (d.destination_id) destIds.add(d.destination_id);
     destAccess = new Map();
-    if (destIds.size) {
-      const marks = [...destIds].map(() => '?').join(',');
+    const destIdList = [...destIds];
+    for (let i = 0; i < destIdList.length; i += 90) {
+      const chunk = destIdList.slice(i, i + 90);
+      const marks = chunk.map(() => '?').join(',');
       const { results: destRows } = await env.DB.prepare(
         `SELECT id, user_id, workspace_id FROM destinations WHERE id IN (${marks})`
-      ).bind(...destIds).all().catch(() => ({ results: [] }));
+      ).bind(...chunk).all();
       for (const row of destRows || []) {
         destAccess.set(row.id, canAccessDestination(row, ownerUserId, wsIds, legacyOwner));
       }
@@ -288,6 +297,9 @@ export async function importPostsCsv(env, userId, input = {}, options = {}) {
       const scheduled = new Date(scheduledRaw);
       if (!scheduledRaw || Number.isNaN(scheduled.getTime())) {
         throw new Error('scheduled_at wajib tanggal ISO, mis. 2026-12-31T19:30:00+07:00');
+      }
+      if (scheduled.getTime() < Date.now() - 5 * 60000) {
+        throw new Error('scheduled_at tidak boleh di masa lalu');
       }
       const destinationIds = [...new Set(String(cells[destCol] || '').split(';').map((s) => s.trim()).filter(Boolean))];
       if (!destinationIds.length) throw new Error('destination_ids wajib berisi minimal satu tujuan');

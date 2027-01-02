@@ -72,9 +72,9 @@ async function upsertGoogleUser(env, profile, request = null) {
   await ensureAuthTables(env);
   const nowIso = new Date().toISOString();
   const bySub = profile.sub
-    ? await env.DB.prepare('SELECT id, provider, password_hash, email_verified_at FROM users WHERE google_sub = ?').bind(profile.sub).first()
+    ? await env.DB.prepare('SELECT id, provider, password_hash, email_verified_at, trial_ends_at FROM users WHERE google_sub = ?').bind(profile.sub).first()
     : null;
-  const existing = bySub || await env.DB.prepare('SELECT id, provider, password_hash, email_verified_at FROM users WHERE lower(email) = ?').bind(profile.email).first();
+  const existing = bySub || await env.DB.prepare('SELECT id, provider, password_hash, email_verified_at, trial_ends_at FROM users WHERE lower(email) = ?').bind(profile.email).first();
   if (existing) {
     // Pre-hijacking guard: akun email BELUM terverifikasi bisa didaftarkan
     // penyerang dengan kata sandinya. Login Google pemilik asli tidak boleh
@@ -88,20 +88,30 @@ async function upsertGoogleUser(env, profile, request = null) {
     const provider = !unverified && existing.password_hash ? (existing.provider || 'email') : 'google';
     await env.DB.prepare('UPDATE users SET name = COALESCE(NULLIF(name, \'\'), ?), picture = COALESCE(NULLIF(picture, \'\'), ?), provider = ?, google_sub = COALESCE(google_sub, ?), google_email = COALESCE(google_email, ?), google_connected_at = COALESCE(google_connected_at, ?), email_verified_at = COALESCE(email_verified_at, ?), updated_at = ? WHERE id = ?')
       .bind(profile.name || '', profile.picture || '', provider, profile.sub || null, profile.email, nowIso, nowIso, nowIso, existing.id).run();
+    if (unverified) {
+      await env.DB.prepare('DELETE FROM trial_claims WHERE user_id = ?').bind(existing.id).run().catch(() => {});
+      await env.DB.prepare('UPDATE users SET trial_ends_at = NULL WHERE id = ?').bind(existing.id).run().catch(() => {});
+      existing.trial_ends_at = null;
+    }
+    if (!existing.trial_ends_at) {
+      const trialEndsAt = await claimTrial(env, { userId: existing.id, email: profile.email, googleSub: profile.sub, ip: requestIp(request), days: TRIAL_DAYS }).catch(() => null);
+      if (trialEndsAt) await env.DB.prepare('UPDATE users SET trial_ends_at = ? WHERE id = ? AND trial_ends_at IS NULL').bind(trialEndsAt, existing.id).run().catch(() => {});
+    }
     return existing.id;
   }
   const id = crypto.randomUUID();
-  const trialEndsAt = await claimTrial(env, { userId: id, email: profile.email, googleSub: profile.sub, ip: requestIp(request), days: TRIAL_DAYS });
   try {
     await env.DB.prepare('INSERT INTO users (id, email, name, picture, provider, google_sub, google_email, google_connected_at, trial_ends_at, email_verified_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(id, profile.email, profile.name || '', profile.picture || '', 'google', profile.sub || null, profile.email, nowIso, trialEndsAt, nowIso, nowIso, nowIso).run();
+      .bind(id, profile.email, profile.name || '', profile.picture || '', 'google', profile.sub || null, profile.email, nowIso, null, nowIso, nowIso, nowIso).run();
+    const trialEndsAt = await claimTrial(env, { userId: id, email: profile.email, googleSub: profile.sub, ip: requestIp(request), days: TRIAL_DAYS }).catch(() => null);
+    if (trialEndsAt) await env.DB.prepare('UPDATE users SET trial_ends_at = ? WHERE id = ? AND trial_ends_at IS NULL').bind(trialEndsAt, id).run().catch(() => {});
     return id;
   } catch (e) {
     // Login pertama bersamaan: yang kalah balapan memakai akun pemenang.
     const winner = (profile.sub
-      ? await env.DB.prepare('SELECT id, provider, password_hash, email_verified_at FROM users WHERE google_sub = ?').bind(profile.sub).first().catch(() => null)
+      ? await env.DB.prepare('SELECT id, provider, password_hash, email_verified_at, trial_ends_at FROM users WHERE google_sub = ?').bind(profile.sub).first().catch(() => null)
       : null)
-      || await env.DB.prepare('SELECT id, provider, password_hash, email_verified_at FROM users WHERE lower(email) = ?').bind(profile.email).first().catch(() => null);
+      || await env.DB.prepare('SELECT id, provider, password_hash, email_verified_at, trial_ends_at FROM users WHERE lower(email) = ?').bind(profile.email).first().catch(() => null);
     if (winner) {
       // Pemenang balapan bisa baris email belum terverifikasi: normalisasi sama.
       if (!winner.email_verified_at && winner.password_hash) {

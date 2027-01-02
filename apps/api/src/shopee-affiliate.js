@@ -158,7 +158,9 @@ function cleanProductInput(input, existing = null) {
   const estimated = estimateCommission(
     priceIdr, commissionPercent,
     cleanMoney(input.estimated_commission_idr !== undefined
-      ? input.estimated_commission_idr : existing?.estimated_commission_idr, 'estimated_commission_idr'),
+      ? input.estimated_commission_idr
+      : (input.price_idr !== undefined || input.commission_percent !== undefined
+        ? null : existing?.estimated_commission_idr), 'estimated_commission_idr'),
   );
   const subIds = cleanSubIds(input) ?? JSON.parse(existing?.sub_ids_json || '[]');
   const status = pick('status') || 'active';
@@ -175,8 +177,8 @@ function cleanProductInput(input, existing = null) {
     product_url: productUrl,
     affiliate_url: affiliateUrl,
     sub_ids: subIds,
-    shop_id: input.shop_id ? String(input.shop_id) : (existing?.shop_id || ids.shop_id),
-    item_id: input.item_id ? String(input.item_id) : (existing?.item_id || ids.item_id),
+    shop_id: input.shop_id ? String(input.shop_id) : (input.product_url !== undefined ? ids.shop_id : (existing?.shop_id || ids.shop_id)),
+    item_id: input.item_id ? String(input.item_id) : (input.product_url !== undefined ? ids.item_id : (existing?.item_id || ids.item_id)),
     shop_name: pick('shop_name') ? String(pick('shop_name')).trim().slice(0, 200) : null,
     notes: pick('notes') ? String(pick('notes')).trim().slice(0, 2000) : null,
     status,
@@ -222,7 +224,8 @@ async function publicProduct(env, row, origin) {
 // Samakan link pendek BeresKonten dengan affiliate_url produk, agar klik
 // tercatat di BeresKonten sebelum diteruskan ke Shopee.
 async function syncShortLink(env, userId, product, input, origin) {
-  if (!product.affiliate_url || input.create_short_link === false) return product.short_link_id || null;
+  if (!product.affiliate_url || product.status === 'archived') return null;
+  if (input.create_short_link === false) return product.short_link_id || null;
   if (product.short_link_id) {
     const existing = await shortLinkRow(env, product.short_link_id);
     if (existing) {

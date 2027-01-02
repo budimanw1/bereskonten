@@ -481,7 +481,12 @@ export async function createBillingInvoice(env, userId, input = {}, now) {
       const { results } = await env.DB.prepare(
         `SELECT unique_code FROM qris_invoices WHERE status = 'pending'`
       ).all();
-      const code = randomUnusedCode(new Set((results || []).map((r) => r.unique_code)));
+      const usedCodes = new Set((results || []).map((r) => r.unique_code));
+      const { results: recent } = await env.DB.prepare(
+        `SELECT amount_idr FROM qris_invoices WHERE status != 'pending' AND updated_at >= ?`
+      ).bind(iso(nowMs - 24 * 3600000)).all().catch(() => ({ results: [] }));
+      for (const r of recent || []) { const c = Number(r.amount_idr) - finalBase; if (c >= 1 && c <= 499) usedCodes.add(c); }
+      const code = randomUnusedCode(usedCodes);
       if (code === null) {
         throw fail(409, 'unique_code_exhausted',
           'Semua kode unik 1-499 sedang dipakai invoice pending. Coba lagi setelah sebagian kedaluwarsa');
@@ -512,11 +517,14 @@ export async function createBillingInvoice(env, userId, input = {}, now) {
                   WHERE user_id = ? AND status = 'pending') < ?
             AND NOT EXISTS (SELECT 1 FROM qris_invoices
                   WHERE user_id = ? AND plan = ? AND months = ?
-                    AND status = 'pending' AND expires_at > ?)`
+                    AND status = 'pending' AND expires_at > ?)
+            AND NOT EXISTS (SELECT 1 FROM billing_voucher_redemptions
+                  WHERE user_id = ? AND voucher_code = ?
+                    AND status IN ('reserved', 'redeemed'))`
       ).bind(row.id, row.user_id, row.plan, row.months, row.base_amount_idr,
         row.unique_code, row.amount_idr, row.currency, row.status,
         row.expires_at, row.created_at, row.updated_at,
-        userId, QRIS_MAX_PENDING_PER_USER, userId, plan, months, iso(nowMs));
+        userId, QRIS_MAX_PENDING_PER_USER, userId, plan, months, iso(nowMs), userId, voucher.code);
       const insertRedemption = env.DB.prepare(
         `INSERT INTO billing_voucher_redemptions
            (id, voucher_code, user_id, invoice_id, discount_idr, status, created_at, updated_at)
