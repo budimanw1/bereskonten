@@ -164,7 +164,11 @@ export async function revokeConnectLink(env, ownerUserId, id) {
   await ensureConnectLinkSchema(env);
   const row = await env.DB.prepare('SELECT * FROM connect_links WHERE id = ? AND owner_user_id = ?').bind(id, ownerUserId).first();
   if (!row) throw err('Tautan sambung tidak ditemukan', 'connect_link_not_found', 404);
-  if (row.status === 'pending') {
+  if (row.status === 'completing') {
+    await env.DB.prepare("UPDATE connect_links SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ? AND status = 'completing'").bind(nowIso(), id).run().catch(() => {});
+    const fresh = await env.DB.prepare('SELECT * FROM connect_links WHERE id = ?').bind(id).first().catch(() => null);
+    if (fresh) Object.assign(row, fresh);
+  } else if (row.status === 'pending') {
     const res = await env.DB.prepare(
       "UPDATE connect_links SET status = 'revoked', revoked_at = ?, active_attempt_id = NULL, active_attempt_expires_at = NULL WHERE id = ? AND status = 'pending'"
     ).bind(nowIso(), id).run();
@@ -299,8 +303,8 @@ export async function completeConnectAttempt(env, ctx) {
       ? env.DB.prepare(`UPDATE connect_links SET status = 'used', use_count = use_count + 1, used_at = ?,
            active_attempt_id = NULL, active_attempt_expires_at = NULL
           WHERE id = ? AND status = 'completing' AND active_attempt_id = ?`).bind(stamp, ctx.linkId, ctx.attemptId)
-      : env.DB.prepare(`UPDATE connect_links SET status = 'pending', use_count = use_count + 1, used_at = ?, active_attempt_id = NULL, active_attempt_expires_at = NULL
-          WHERE id = ? AND status = 'completing'`).bind(stamp, ctx.linkId),
+      : env.DB.prepare(`UPDATE connect_links SET status = CASE WHEN revoked_at IS NOT NULL THEN 'revoked' ELSE 'pending' END, use_count = use_count + 1, used_at = ?, active_attempt_id = NULL, active_attempt_expires_at = NULL
+          WHERE id = ? AND status = 'completing' AND active_attempt_id = ?`).bind(stamp, ctx.linkId, ctx.attemptId),
   ]).catch(() => [null, null]);
   return attempt?.meta?.changes === 1 && link?.meta?.changes === 1;
 }
@@ -309,10 +313,10 @@ export async function failConnectAttempt(env, ctx) {
   if (!ctx || ctx.invalid) return;
   await env.DB.batch([
     env.DB.prepare("UPDATE connect_link_attempts SET status = 'failed', completed_at = ? WHERE id = ? AND status IN ('started','completing')").bind(nowIso(), ctx.attemptId),
-    env.DB.prepare(`UPDATE connect_links SET status = 'pending',
+    env.DB.prepare(`UPDATE connect_links SET status = CASE WHEN revoked_at IS NOT NULL THEN 'revoked' ELSE 'pending' END,
         active_attempt_id = NULL, active_attempt_expires_at = NULL
       WHERE id = ? AND status IN ('pending','completing')
-        AND (single_use = 0 OR active_attempt_id = ?)`).bind(ctx.linkId, ctx.attemptId),
+        AND active_attempt_id = ?`).bind(ctx.linkId, ctx.attemptId),
   ]).catch(() => {});
 }
 

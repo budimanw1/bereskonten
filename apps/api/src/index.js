@@ -255,6 +255,7 @@ function platformError(message, status, headers, errorCode) {
   err.quotaUsagePercent = backoff.usage_percent;
   return err;
 }
+const graphId = (id) => encodeURIComponent(String(id));
 async function graphCall(url, token, payload) {
   let res;
   try {
@@ -387,7 +388,7 @@ async function facebookPageToken(env, pageId, connectionId, ownerUserId = null, 
   const token = await metaConnectionToken(env, connectionId, ownerUserId, destination);
   if (!token) { const err = new Error('Meta belum disambungkan, buka /auth/meta/start untuk otorisasi'); err.code = 'needs_reauth'; throw err; }
   try {
-    const page = await graphGet(`https://graph.facebook.com/v21.0/${pageId}?fields=access_token,name`, token);
+    const page = await graphGet(`https://graph.facebook.com/v21.0/${graphId(pageId)}?fields=access_token,name`, token);
     if (page.access_token) return page.access_token;
   } catch (e) { if (e.code === 'unknown') throw e; }
   const accounts = await graphGet('https://graph.facebook.com/v21.0/me/accounts?fields=id,name,access_token&limit=100', token);
@@ -618,8 +619,8 @@ async function sendToPlatform(env, destination, post, text) {
     if (!externalId) throw platformError('chat_id Fanspage (Page ID) wajib diisi', 400);
     const token = await facebookPageToken(env, externalId, destination.connection_id, destination.user_id || null, destination);
     const result = post.media_url
-      ? await graphCall(`https://graph.facebook.com/v21.0/${externalId}/photos`, token, { url: post.media_url, caption: text })
-      : await graphCall(`https://graph.facebook.com/v21.0/${externalId}/feed`, token, { message: text });
+      ? await graphCall(`https://graph.facebook.com/v21.0/${graphId(externalId)}/photos`, token, { url: post.media_url, caption: text })
+      : await graphCall(`https://graph.facebook.com/v21.0/${graphId(externalId)}/feed`, token, { message: text });
     return { provider_message_id: String(result.post_id || result.id) };
   }
   if (destination.platform === 'instagram') {
@@ -628,9 +629,9 @@ async function sendToPlatform(env, destination, post, text) {
     if (!token) { const err = new Error('Instagram belum disambungkan lewat Meta'); err.code = 'needs_reauth'; throw err; }
     if (!externalId) throw platformError('chat_id Instagram (IG User ID) wajib diisi', 400);
     if (!post.media_url) throw platformError('Instagram butuh media_url (foto/video publik)', 400);
-    const container = await graphCall(`https://graph.facebook.com/v21.0/${externalId}/media`, token, { image_url: post.media_url, caption: text });
-    for (let i = 0; i < 10; i++) { const st = await graphGet(`https://graph.facebook.com/v21.0/${container.id}?fields=status_code`, token).catch(() => null); if (!st || st.status_code === 'FINISHED') break; if (st.status_code === 'ERROR') throw platformError('Container Instagram gagal diproses Meta', 400); await new Promise(r => setTimeout(r, 3000)); }
-    const published = await graphCall(`https://graph.facebook.com/v21.0/${externalId}/media_publish`, token, { creation_id: container.id });
+    const container = await graphCall(`https://graph.facebook.com/v21.0/${graphId(externalId)}/media`, token, { image_url: post.media_url, caption: text });
+    for (let i = 0; i < 10; i++) { const st = await graphGet(`https://graph.facebook.com/v21.0/${graphId(container.id)}?fields=status_code`, token).catch(() => null); if (!st || st.status_code === 'FINISHED') break; if (st.status_code === 'ERROR') throw platformError('Container Instagram gagal diproses Meta', 400); await new Promise(r => setTimeout(r, 3000)); }
+    const published = await graphCall(`https://graph.facebook.com/v21.0/${graphId(externalId)}/media_publish`, token, { creation_id: container.id });
     return { provider_message_id: String(published.id) };
   }
   if (destination.platform === 'threads') {
@@ -638,17 +639,17 @@ async function sendToPlatform(env, destination, post, text) {
     if (!token && env.THREADS_ACCESS_TOKEN && await envTokenAllowed(env, destination.user_id || null, destination)) token = env.THREADS_ACCESS_TOKEN;
     if (!token) { const err = new Error('Threads belum disambungkan, buka /auth/threads/start'); err.code = 'needs_reauth'; throw err; }
     if (!externalId) throw platformError('chat_id Threads (Threads User ID) wajib diisi', 400);
-    const container = await graphCall(`https://graph.threads.net/v1.0/${externalId}/threads`, token,
+    const container = await graphCall(`https://graph.threads.net/v1.0/${graphId(externalId)}/threads`, token,
       post.media_url ? { media_type: 'IMAGE', image_url: post.media_url, text } : { media_type: 'TEXT', text });
     // Container Threads butuh waktu proses; publish terlalu cepat ditolak error 24.
     await new Promise(r => setTimeout(r, 30000));
     for (let i = 0; i < 12; i++) {
-      const st = await graphGet(`https://graph.threads.net/v1.0/${container.id}?fields=status,error_message`, token).catch(() => null);
+      const st = await graphGet(`https://graph.threads.net/v1.0/${graphId(container.id)}?fields=status,error_message`, token).catch(() => null);
       if (!st || st.status === 'FINISHED') break;
       if (st.status === 'ERROR' || st.status === 'EXPIRED') throw platformError('Container Threads gagal: ' + (st.error_message || st.status), 400);
       await new Promise(r => setTimeout(r, 5000));
     }
-    const published = await graphCall(`https://graph.threads.net/v1.0/${externalId}/threads_publish`, token, { creation_id: container.id });
+    const published = await graphCall(`https://graph.threads.net/v1.0/${graphId(externalId)}/threads_publish`, token, { creation_id: container.id });
     return { provider_message_id: String(published.id) };
   }
   if (destination.platform === 'tiktok') {
@@ -907,20 +908,20 @@ export async function schedulePost(env, post, scheduledAt) {
 async function sendCommentDm(env, rule, comment, text) {
   if (comment.platform === 'instagram') {
     const { igId, token } = await instagramContext(env, comment.destination_id || rule.destination_id, rule.user_id || null);
-    return graphCall(`https://graph.facebook.com/v21.0/${igId}/messages`, token,
+    return graphCall(`https://graph.facebook.com/v21.0/${graphId(igId)}/messages`, token,
       { recipient: { comment_id: comment.id }, message: { text } });
   }
   const { token } = await facebookContext(env, comment.destination_id || rule.destination_id, rule.user_id || null);
-  return graphCall(`https://graph.facebook.com/v21.0/${comment.id}/private_replies`, token, { message: text });
+  return graphCall(`https://graph.facebook.com/v21.0/${graphId(comment.id)}/private_replies`, token, { message: text });
 }
 
 async function replyPublicComment(env, rule, comment, text) {
   if (comment.platform === 'instagram') {
     const { token } = await instagramContext(env, comment.destination_id || rule.destination_id, rule.user_id || null);
-    return graphCall(`https://graph.facebook.com/v21.0/${comment.id}/replies`, token, { message: text });
+    return graphCall(`https://graph.facebook.com/v21.0/${graphId(comment.id)}/replies`, token, { message: text });
   }
   const { token } = await facebookContext(env, comment.destination_id || rule.destination_id, rule.user_id || null);
-  return graphCall(`https://graph.facebook.com/v21.0/${comment.id}/comments`, token, { message: text });
+  return graphCall(`https://graph.facebook.com/v21.0/${graphId(comment.id)}/comments`, token, { message: text });
 }
 
 const automationCallbacks = (env) => [
@@ -949,14 +950,14 @@ async function pollAutomations(env, { ownerUserId = null, platform = null, desti
       const comments = [];
       if (target.platform === 'instagram') {
         const { destination, igId, token } = await instagramContext(env, target.destination_id || destinationId, ownerUserId || target.user_id || null);
-        const media = await graphGet(`https://graph.facebook.com/v21.0/${igId}/media?fields=id&limit=${limit}`, token);
+        const media = await graphGet(`https://graph.facebook.com/v21.0/${graphId(igId)}/media?fields=id&limit=${limit}`, token);
         for (const m of media.data || []) {
-          const rows = await graphGet(`https://graph.facebook.com/v21.0/${m.id}/comments?fields=id,text,username,timestamp,from{id,username}&limit=50`, token);
+          const rows = await graphGet(`https://graph.facebook.com/v21.0/${graphId(m.id)}/comments?fields=id,text,username,timestamp,from{id,username}&limit=50`, token);
           for (const c of rows.data || []) comments.push({ id: c.id, text: c.text, platform: 'instagram', post_id: m.id, commenter_id: c.from?.id || c.username || null, commenter_name: c.username || c.from?.username || null, account_id: igId, destination_id: destination.id, workspace_id: destination.workspace_id || target.workspace_id || null, created_time: c.timestamp || null });
         }
       } else {
         const { destination, pageId, token, metaToken } = await facebookContext(env, target.destination_id || destinationId, ownerUserId || target.user_id || null);
-        const feed = await graphGetFallback(`https://graph.facebook.com/v21.0/${pageId}/published_posts?fields=id,comments.limit(50){id,message,created_time,from{id,name}}&limit=${limit}`, token, metaToken);
+        const feed = await graphGetFallback(`https://graph.facebook.com/v21.0/${graphId(pageId)}/published_posts?fields=id,comments.limit(50){id,message,created_time,from{id,name}}&limit=${limit}`, token, metaToken);
         for (const post of feed.data || []) for (const c of post.comments?.data || []) {
           comments.push({ id: c.id, text: c.message, platform: 'facebook', post_id: post.id, commenter_id: c.from?.id || null, commenter_name: c.from?.name || null, account_id: pageId, destination_id: destination.id, workspace_id: destination.workspace_id || target.workspace_id || null, created_time: c.created_time || null });
         }
@@ -2562,30 +2563,30 @@ async function handleRequestInner(request, env) {
           const { destination, userId, token } = await threadsContext(env, url.searchParams.get('destination_id') || body.destination_id, apiUserId);
           const limit = Math.min(Number(url.searchParams.get('limit')) || 25, 100);
           if (path === '/v1/threads/profile' && method === 'GET') return json({ destination_id: destination?.id || null, platform: 'threads', profile: await thGet('me?fields=id,username,name,threads_profile_picture_url,threads_biography', token) });
-          if (path === '/v1/threads/posts' && method === 'GET') return json({ data: (await thGet(`${userId}/threads?fields=id,media_type,media_url,permalink,owner,username,text,timestamp,shortcode,thumbnail_url,children,is_quote_post&limit=${limit}`, token)).data || [] });
+          if (path === '/v1/threads/posts' && method === 'GET') return json({ data: (await thGet(`${graphId(userId)}/threads?fields=id,media_type,media_url,permalink,owner,username,text,timestamp,shortcode,thumbnail_url,children,is_quote_post&limit=${limit}`, token)).data || [] });
           if (path === '/v1/threads/insights' && method === 'GET') {
             const metric = url.searchParams.get('metric') || 'views,likes,replies,reposts,quotes,followers_count';
-            return json({ destination_id: destination?.id || null, platform: 'threads', data: (await thGet(`${userId}/threads_insights?metric=${encodeURIComponent(metric)}`, token)).data || [] });
+            return json({ destination_id: destination?.id || null, platform: 'threads', data: (await thGet(`${graphId(userId)}/threads_insights?metric=${encodeURIComponent(metric)}`, token)).data || [] });
           }
-          if (path === '/v1/threads/quota' && method === 'GET') return json({ destination_id: destination?.id || null, platform: 'threads', data: (await thGet(`${userId}/threads_publishing_limit?fields=quota_usage,config`, token)).data || [] });
-          if (path === '/v1/threads/mentions' && method === 'GET') return json({ data: (await thGet(`${userId}/mentions?fields=id,username,text,permalink,timestamp&limit=${limit}`, token)).data || [] });
+          if (path === '/v1/threads/quota' && method === 'GET') return json({ destination_id: destination?.id || null, platform: 'threads', data: (await thGet(`${graphId(userId)}/threads_publishing_limit?fields=quota_usage,config`, token)).data || [] });
+          if (path === '/v1/threads/mentions' && method === 'GET') return json({ data: (await thGet(`${graphId(userId)}/mentions?fields=id,username,text,permalink,timestamp&limit=${limit}`, token)).data || [] });
           if (path === '/v1/threads/replies' && method === 'GET') {
             const postId = url.searchParams.get('post_id'); if (!postId) return fail(400, 'invalid', 'post_id wajib diisi');
             const kind = url.searchParams.get('conversation') ? 'conversation' : 'replies';
-            return json({ data: (await thGet(`${postId}/${kind}?fields=id,username,text,permalink,timestamp,media_type&limit=${limit}`, token)).data || [] });
+            return json({ data: (await thGet(`${graphId(postId)}/${kind}?fields=id,username,text,permalink,timestamp,media_type&limit=${limit}`, token)).data || [] });
           }
           if (path === '/v1/threads/reply' && method === 'POST') {
             if (!body.post_id || !body.text) return fail(400, 'invalid', 'post_id dan text wajib diisi');
-            if (body.media_url) { try { validatePublicHttpsUrl(body.media_url, 'media_url'); } catch (e) { return fail(400, e.code, e.message); } } const c = await graphCall(`https://graph.threads.net/v1.0/${userId}/threads`, token, { media_type: body.media_url ? 'IMAGE' : 'TEXT', ...(body.media_url ? { image_url: body.media_url } : {}), text: body.text, reply_to_id: body.post_id });
+            if (body.media_url) { try { validatePublicHttpsUrl(body.media_url, 'media_url'); } catch (e) { return fail(400, e.code, e.message); } } const c = await graphCall(`https://graph.threads.net/v1.0/${graphId(userId)}/threads`, token, { media_type: body.media_url ? 'IMAGE' : 'TEXT', ...(body.media_url ? { image_url: body.media_url } : {}), text: body.text, reply_to_id: body.post_id });
             await new Promise(r => setTimeout(r, 30000));
-            for (let i = 0; i < 12; i++) { const st = await graphGet(`https://graph.threads.net/v1.0/${c.id}?fields=status,error_message`, token).catch(() => null); if (!st || st.status === 'FINISHED') break; if (st.status === 'ERROR' || st.status === 'EXPIRED') return fail(400, 'platform_error', 'Container Threads gagal: ' + (st.error_message || st.status)); await new Promise(r => setTimeout(r, 5000)); }
-            const pub = await graphCall(`https://graph.threads.net/v1.0/${userId}/threads_publish`, token, { creation_id: c.id });
+            for (let i = 0; i < 12; i++) { const st = await graphGet(`https://graph.threads.net/v1.0/${graphId(c.id)}?fields=status,error_message`, token).catch(() => null); if (!st || st.status === 'FINISHED') break; if (st.status === 'ERROR' || st.status === 'EXPIRED') return fail(400, 'platform_error', 'Container Threads gagal: ' + (st.error_message || st.status)); await new Promise(r => setTimeout(r, 5000)); }
+            const pub = await graphCall(`https://graph.threads.net/v1.0/${graphId(userId)}/threads_publish`, token, { creation_id: c.id });
             return json({ ok: true, id: String(pub.id), platform: 'threads' });
           }
           if (path === '/v1/threads/post-insights' && method === 'GET') {
             const postId = url.searchParams.get('post_id'); if (!postId) return fail(400, 'invalid', 'post_id wajib diisi');
             const metric = url.searchParams.get('metric') || 'views,likes,replies,reposts,quotes,shares';
-            return json({ post_id: postId, platform: 'threads', data: (await thGet(`${postId}/insights?metric=${encodeURIComponent(metric)}`, token)).data || [] });
+            return json({ post_id: postId, platform: 'threads', data: (await thGet(`${graphId(postId)}/insights?metric=${encodeURIComponent(metric)}`, token)).data || [] });
           }
         } catch (err) { return socialErr(err); }
       }
@@ -2593,30 +2594,30 @@ async function handleRequestInner(request, env) {
         try {
           const { destination, igId, token } = await instagramContext(env, url.searchParams.get('destination_id') || body.destination_id, apiUserId);
           const limit = Math.min(Number(url.searchParams.get('limit')) || 25, 100);
-          if (path === '/v1/instagram/profile' && method === 'GET') return json({ destination_id: destination.id, platform: 'instagram', profile: await igGet(`${igId}?fields=id,username,name,profile_picture_url,biography,website,followers_count,follows_count,media_count`, token) });
-          if (path === '/v1/instagram/media' && method === 'GET') return json({ data: (await igGet(`${igId}/media?fields=id,caption,media_type,media_url,permalink,thumbnail_url,timestamp,username,like_count,comments_count&limit=${limit}`, token)).data || [] });
+          if (path === '/v1/instagram/profile' && method === 'GET') return json({ destination_id: destination.id, platform: 'instagram', profile: await igGet(`${graphId(igId)}?fields=id,username,name,profile_picture_url,biography,website,followers_count,follows_count,media_count`, token) });
+          if (path === '/v1/instagram/media' && method === 'GET') return json({ data: (await igGet(`${graphId(igId)}/media?fields=id,caption,media_type,media_url,permalink,thumbnail_url,timestamp,username,like_count,comments_count&limit=${limit}`, token)).data || [] });
           if (path === '/v1/instagram/insights' && method === 'GET') {
             const metric = url.searchParams.get('metric') || 'reach,profile_views,accounts_engaged,total_interactions';
             const period = url.searchParams.get('period') || 'day';
-            return json({ destination_id: destination.id, platform: 'instagram', data: (await igGet(`${igId}/insights?metric=${encodeURIComponent(metric)}&period=${encodeURIComponent(period)}&metric_type=total_value`, token)).data || [] });
+            return json({ destination_id: destination.id, platform: 'instagram', data: (await igGet(`${graphId(igId)}/insights?metric=${encodeURIComponent(metric)}&period=${encodeURIComponent(period)}&metric_type=total_value`, token)).data || [] });
           }
-          if (path === '/v1/instagram/quota' && method === 'GET') return json({ destination_id: destination.id, platform: 'instagram', data: (await igGet(`${igId}/content_publishing_limit?fields=config,quota_usage`, token)).data || [] });
+          if (path === '/v1/instagram/quota' && method === 'GET') return json({ destination_id: destination.id, platform: 'instagram', data: (await igGet(`${graphId(igId)}/content_publishing_limit?fields=config,quota_usage`, token)).data || [] });
           if (path === '/v1/instagram/media-insights' && method === 'GET') {
             const mediaId = url.searchParams.get('media_id'); if (!mediaId) return fail(400, 'invalid', 'media_id wajib diisi');
             const metric = url.searchParams.get('metric') || 'reach,saved,likes,comments,shares,total_interactions';
-            return json({ media_id: mediaId, platform: 'instagram', data: (await igGet(`${mediaId}/insights?metric=${encodeURIComponent(metric)}`, token)).data || [] });
+            return json({ media_id: mediaId, platform: 'instagram', data: (await igGet(`${graphId(mediaId)}/insights?metric=${encodeURIComponent(metric)}`, token)).data || [] });
           }
           if (path === '/v1/instagram/comments' && method === 'GET') {
             const mediaId = url.searchParams.get('media_id');
-            if (mediaId) return json({ data: (await igGet(`${mediaId}/comments?fields=id,text,username,timestamp,like_count,replies{id,text,username,timestamp}&limit=${limit}`, token)).data || [] });
-            const media = (await igGet(`${igId}/media?fields=id,caption,permalink,timestamp,comments_count&limit=${Math.min(limit,25)}`, token)).data || [];
+            if (mediaId) return json({ data: (await igGet(`${graphId(mediaId)}/comments?fields=id,text,username,timestamp,like_count,replies{id,text,username,timestamp}&limit=${limit}`, token)).data || [] });
+            const media = (await igGet(`${graphId(igId)}/media?fields=id,caption,permalink,timestamp,comments_count&limit=${Math.min(limit,25)}`, token)).data || [];
             const data = [];
-            for (const m of media) { try { for (const c of (await igGet(`${m.id}/comments?fields=id,text,username,timestamp,like_count&limit=50`, token)).data || []) data.push({ ...c, media_id: m.id, permalink: m.permalink || null, platform: 'instagram' }); } catch (e) { if (data.length) break; throw e; } }
+            for (const m of media) { try { for (const c of (await igGet(`${graphId(m.id)}/comments?fields=id,text,username,timestamp,like_count&limit=50`, token)).data || []) data.push({ ...c, media_id: m.id, permalink: m.permalink || null, platform: 'instagram' }); } catch (e) { if (data.length) break; throw e; } }
             return json({ data });
           }
           if (path === '/v1/instagram/reply' && method === 'POST') {
             const commentId = body.comment_id || body.id; if (!commentId || !body.text) return fail(400, 'invalid', 'comment_id dan text wajib diisi');
-            const r = await graphCall(`https://graph.facebook.com/v21.0/${commentId}/replies`, token, { message: body.text });
+            const r = await graphCall(`https://graph.facebook.com/v21.0/${graphId(commentId)}/replies`, token, { message: body.text });
             return json({ ok: true, id: r.id, platform: 'instagram' });
           }
         } catch (err) { return socialErr(err); }
@@ -2634,7 +2635,7 @@ async function handleRequestInner(request, env) {
         try {
           const { destination, pageId, token, metaToken } = await facebookContext(env, url.searchParams.get('destination_id'), apiUserId);
           const limit = Math.min(Number(url.searchParams.get('limit')) || 10, 50);
-          const feed = await graphGetFallback(`https://graph.facebook.com/v21.0/${pageId}/published_posts?fields=id,message,created_time,permalink_url,comments.limit(50){id,message,from{id,name},created_time,like_count,comment_count}&limit=${limit}`, token, metaToken);
+          const feed = await graphGetFallback(`https://graph.facebook.com/v21.0/${graphId(pageId)}/published_posts?fields=id,message,created_time,permalink_url,comments.limit(50){id,message,from{id,name},created_time,like_count,comment_count}&limit=${limit}`, token, metaToken);
           const data = [];
           for (const post of feed.data || []) for (const c of post.comments?.data || []) data.push({ id: c.id, post_id: post.id, post_message: post.message || null, permalink_url: post.permalink_url || null, message: c.message, from: c.from || null, created_time: c.created_time, like_count: c.like_count || 0, reply_count: c.comment_count || 0, destination_id: destination.id, platform: 'facebook' });
           return json({ data });
@@ -2673,8 +2674,23 @@ async function handleRequestInner(request, env) {
         } catch (err) { return fail(err.status || 400, err.code || 'calendar_failed', err.message); }
       }
       if (path === '/v1/posts/import-csv' && method === 'POST') {
-        try { return json(await importPostsCsv(env, apiUserId, body)); }
-        catch (err) { return fail(err.status || 400, err.code || 'import_failed', err.message); }
+        const csvKey = request.headers.get('idempotency-key');
+        let csvClaim = null;
+        try {
+          if (csvKey) {
+            const hash = await sha256(JSON.stringify(body));
+            csvClaim = await claimIdempotency(env, { userId: apiUserId, route: 'POST /v1/posts/import-csv', key: csvKey, requestHash: hash });
+            if (csvClaim.state === 'conflict') return fail(409, 'idempotency_conflict', 'Idempotency-Key sama tetapi isi permintaan berbeda');
+            if (!csvClaim.claimed && csvClaim.response_body) return new Response(csvClaim.response_body, { status: csvClaim.response_status || 200, headers: { 'content-type': 'application/json; charset=utf-8', 'idempotency-replayed': 'true' } });
+            if (!csvClaim.claimed) return fail(409, 'idempotency_in_progress', 'Permintaan dengan Idempotency-Key sama sedang diproses');
+          }
+          const result = await importPostsCsv(env, apiUserId, body);
+          if (csvClaim) await completeIdempotency(env, { userId: apiUserId, route: 'POST /v1/posts/import-csv', key: csvKey, responseStatus: 200, responseBody: result }).catch(() => {});
+          return json(result);
+        } catch (err) {
+          if (csvClaim?.claimed) await releaseIdempotency(env, { userId: apiUserId, route: 'POST /v1/posts/import-csv', key: csvKey }).catch(() => {});
+          return fail(err.status || 400, err.code || 'import_failed', err.message);
+        }
       }
       if (path === '/v1/shopee' || path.startsWith('/v1/shopee/')) {
         if (!apiUserId) return fail(403, 'api_key_not_bound_to_user', 'API key ini belum terikat user. Buat API key baru dari dashboard agar produk affiliate terisolasi per user');
@@ -2726,11 +2742,11 @@ async function handleRequestInner(request, env) {
         try {
           if (platform === 'instagram') {
             const { destination, igId, token } = await instagramContext(env, url.searchParams.get('destination_id'), apiUserId);
-            const conv = await graphGet(`https://graph.facebook.com/v21.0/${igId}/conversations?platform=instagram&fields=id,updated_time,participants,messages.limit(5){id,message,from{id,username},created_time}&limit=${limit}`, token);
+            const conv = await graphGet(`https://graph.facebook.com/v21.0/${graphId(igId)}/conversations?platform=instagram&fields=id,updated_time,participants,messages.limit(5){id,message,from{id,username},created_time}&limit=${limit}`, token);
             return json({ data: (conv.data || []).map(c => ({ id: c.id, updated_time: c.updated_time, participants: c.participants?.data || [], messages: c.messages?.data || [], destination_id: destination.id, platform: 'instagram' })) });
           }
           const { destination, pageId, token, metaToken } = await facebookContext(env, url.searchParams.get('destination_id'), apiUserId);
-          const conv = await graphGetFallback(`https://graph.facebook.com/v21.0/${pageId}/conversations?fields=id,updated_time,participants,messages.limit(5){id,message,from{id,name},created_time}&limit=${limit}`, token, metaToken);
+          const conv = await graphGetFallback(`https://graph.facebook.com/v21.0/${graphId(pageId)}/conversations?fields=id,updated_time,participants,messages.limit(5){id,message,from{id,name},created_time}&limit=${limit}`, token, metaToken);
           return json({ data: (conv.data || []).map(c => ({ id: c.id, updated_time: c.updated_time, participants: c.participants?.data || [], messages: c.messages?.data || [], destination_id: destination.id, platform: 'facebook' })) });
         } catch (err) { return fail(err.status || (err.code === 'needs_reauth' ? 401 : 502), err.code || 'failed', err.message + (platform === 'instagram' ? ' (inbox Instagram butuh izin instagram_manage_messages dan akun Instagram Pro terhubung)' : ' (DM butuh izin pages_messaging di aplikasi Meta)')); }
       }
@@ -2823,7 +2839,7 @@ async function handleRequestInner(request, env) {
         // diatur di Meta app webhook object instagram.
         try {
           const { destination, pageId, token } = await facebookContext(env, body.destination_id, apiUserId);
-          const result = await graphCall(`https://graph.facebook.com/v21.0/${pageId}/subscribed_apps`, token,
+          const result = await graphCall(`https://graph.facebook.com/v21.0/${graphId(pageId)}/subscribed_apps`, token,
             { subscribed_fields: ['feed', 'messages', 'messaging_postbacks'] });
           return json({ ok: true, destination_id: destination.id, page_id: pageId, result });
         } catch (err) { return fail(err.status || 502, err.code || 'subscribe_failed', err.message); }
@@ -2874,7 +2890,7 @@ async function handleRequestInner(request, env) {
         if (!commentId || !body.text) return fail(400, 'invalid', 'id komentar dan text wajib diisi');
         try {
           const { token } = await facebookContext(env, body.destination_id, apiUserId);
-          const result = await graphCall(`https://graph.facebook.com/v21.0/${commentId}/comments`, token, { message: body.text });
+          const result = await graphCall(`https://graph.facebook.com/v21.0/${graphId(commentId)}/comments`, token, { message: body.text });
           return json({ ok: true, id: result.id });
         } catch (err) { return fail(err.status || (err.code === 'needs_reauth' ? 401 : 502), err.code || 'failed', err.message + ' (balas komentar butuh izin pages_manage_engagement)'); }
       }
@@ -2885,11 +2901,11 @@ async function handleRequestInner(request, env) {
         try {
           if (platform === 'instagram') {
             const { igId, token } = await instagramContext(env, body.destination_id, apiUserId);
-            const result = await graphCall(`https://graph.facebook.com/v21.0/${igId}/messages`, token, { recipient: { id: recipientId }, message: { text: body.text } });
+            const result = await graphCall(`https://graph.facebook.com/v21.0/${graphId(igId)}/messages`, token, { recipient: { id: recipientId }, message: { text: body.text } });
             return json({ ok: true, platform, message_id: result.message_id || null, recipient_id: result.recipient_id || recipientId });
           }
           const { pageId, token } = await facebookContext(env, body.destination_id, apiUserId);
-          const result = await graphCall(`https://graph.facebook.com/v21.0/${pageId}/messages`, token, { recipient: { id: recipientId }, message: { text: body.text }, messaging_type: 'RESPONSE' });
+          const result = await graphCall(`https://graph.facebook.com/v21.0/${graphId(pageId)}/messages`, token, { recipient: { id: recipientId }, message: { text: body.text }, messaging_type: 'RESPONSE' });
           return json({ ok: true, platform, message_id: result.message_id || null, recipient_id: result.recipient_id || recipientId });
         } catch (err) { return fail(err.status || (err.code === 'needs_reauth' ? 401 : 502), err.code || 'failed', err.message + (platform === 'instagram' ? ' (kirim DM Instagram butuh izin instagram_manage_messages dan jendela 24 jam)' : ' (kirim DM butuh izin pages_messaging dan jendela 24 jam)')); }
       }
@@ -3165,7 +3181,7 @@ async function handleRequestInner(request, env) {
         if (qDest && (qDest.platform === 'threads' || qDest.platform === 'instagram')) return handleRequest(new Request(url.origin + '/v1/' + qDest.platform + '/quota?destination_id=' + encodeURIComponent(qDest.id), { headers: { authorization: request.headers.get('authorization') || '' } }), env);
         try {
           const { destination, pageId, token } = await facebookContext(env, accQuota[1] === 'facebook' ? null : accQuota[1], apiUserId);
-          const res = await fetch(`https://graph.facebook.com/v21.0/${pageId}?fields=id,name`, { headers: { authorization: `Bearer ${token}` } });
+          const res = await fetch(`https://graph.facebook.com/v21.0/${graphId(pageId)}?fields=id,name`, { headers: { authorization: `Bearer ${token}` } });
           const parse = (h) => { try { return h ? JSON.parse(h) : null; } catch (e) { return h; } };
           return json({ destination_id: destination.id, platform: 'facebook', page_id: pageId,
             app_usage: parse(res.headers.get('x-app-usage')),
@@ -3192,12 +3208,12 @@ async function handleRequestInner(request, env) {
         }
         try {
           const { destination, pageId, token, metaToken } = await facebookContext(env, accInsights[1] === 'facebook' ? null : accInsights[1], apiUserId);
-          const page = await graphGetFallback(`https://graph.facebook.com/v21.0/${pageId}?fields=id,name,username,about,description,category,category_list,link,website,phone,emails,location{city,country},followers_count,fan_count,talking_about_count,were_here_count,overall_star_rating,rating_count,picture{url},cover{source},is_published,verification_status`, token, metaToken);
-          const feed = await graphGetFallback(`https://graph.facebook.com/v21.0/${pageId}/published_posts?fields=id,message,created_time,permalink_url,shares,likes.summary(true),comments.summary(true)&limit=25`, token, metaToken);
+          const page = await graphGetFallback(`https://graph.facebook.com/v21.0/${graphId(pageId)}?fields=id,name,username,about,description,category,category_list,link,website,phone,emails,location{city,country},followers_count,fan_count,talking_about_count,were_here_count,overall_star_rating,rating_count,picture{url},cover{source},is_published,verification_status`, token, metaToken);
+          const feed = await graphGetFallback(`https://graph.facebook.com/v21.0/${graphId(pageId)}/published_posts?fields=id,message,created_time,permalink_url,shares,likes.summary(true),comments.summary(true)&limit=25`, token, metaToken);
           const posts = (feed.data || []).map(post => ({ id: post.id, message: post.message || null, created_time: post.created_time, permalink_url: post.permalink_url || null, likes: post.likes?.summary?.total_count || 0, comments: post.comments?.summary?.total_count || 0, shares: post.shares?.count || 0 }));
           let pageInsights = null, pageInsightsError = null;
           try {
-            const ins = await graphGetFallback(`https://graph.facebook.com/v21.0/${pageId}/insights?metric=page_impressions,page_engaged_users,page_post_engagements&period=day`, token, metaToken);
+            const ins = await graphGetFallback(`https://graph.facebook.com/v21.0/${graphId(pageId)}/insights?metric=page_impressions,page_engaged_users,page_post_engagements&period=day`, token, metaToken);
             pageInsights = ins.data || [];
           } catch (e) { pageInsightsError = e.message + ' (butuh izin read_insights)'; }
           return json({ destination_id: destination.id, platform: 'facebook', page, totals: { posts: posts.length, likes: posts.reduce((a, x) => a + x.likes, 0), comments: posts.reduce((a, x) => a + x.comments, 0), shares: posts.reduce((a, x) => a + x.shares, 0) }, posts, page_insights: pageInsights, page_insights_error: pageInsightsError });

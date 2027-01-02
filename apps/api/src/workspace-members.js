@@ -157,6 +157,12 @@ export async function inviteMember(env, user, { workspaceId, email, role, origin
     'SELECT id FROM workspace_members WHERE workspace_id = ? AND email = ?'
   ).bind(ws.id, cleanEmail).first();
   if (existing) throw fail(409, 'already_member', 'Email itu sudah jadi anggota workspace ini');
+  if (actorRole === 'admin') {
+    const pendingAdmin = await env.DB.prepare(
+      "SELECT id FROM workspace_invites WHERE workspace_id = ? AND email = ? AND status = 'pending' AND role != 'member'"
+    ).bind(ws.id, cleanEmail).first();
+    if (pendingAdmin) throw fail(403, 'forbidden', 'Admin tidak bisa mengganti undangan admin dari owner');
+  }
   const token = b64url(crypto.getRandomValues(new Uint8Array(32)));
   const invite = {
     id: crypto.randomUUID(), workspace_id: ws.id, email: cleanEmail, role: cleanRole,
@@ -189,7 +195,9 @@ export async function revokeInvite(env, user, workspaceId, inviteId) {
   const { ws, role } = await memberWorkspace(env, user.id, workspaceId);
   if (!['owner', 'admin'].includes(role)) throw fail(403, 'forbidden', 'Hanya owner/admin yang bisa mencabut undangan');
   const res = await env.DB.prepare(
-    "UPDATE workspace_invites SET status = 'revoked' WHERE id = ? AND workspace_id = ? AND status = 'pending'"
+    role === 'admin'
+      ? "UPDATE workspace_invites SET status = 'revoked' WHERE id = ? AND workspace_id = ? AND status = 'pending' AND role = 'member'"
+      : "UPDATE workspace_invites SET status = 'revoked' WHERE id = ? AND workspace_id = ? AND status = 'pending'"
   ).bind(inviteId, ws.id).run();
   if (!res.meta || res.meta.changes === 0) throw fail(404, 'invite_not_found', 'Undangan pending tidak ditemukan');
   return { ok: true, revoked_invite_id: inviteId };
@@ -208,7 +216,17 @@ export async function removeMember(env, user, workspaceId, memberId) {
   if (role === 'admin' && m.role !== 'member') {
     throw fail(403, 'forbidden', 'Admin hanya bisa mengeluarkan member; mengeluarkan admin harus oleh owner');
   }
-  await env.DB.prepare('DELETE FROM workspace_members WHERE id = ?').bind(memberId).run();
+  const removed = await env.DB.prepare(
+    role === 'admin'
+      ? "DELETE FROM workspace_members WHERE id = ? AND workspace_id = ? AND user_id != ? AND role = 'member'"
+      : 'DELETE FROM workspace_members WHERE id = ? AND workspace_id = ? AND user_id != ?'
+  ).bind(memberId, ws.id, ws.user_id).run();
+  if ((removed?.meta?.changes ?? 0) !== 1) throw fail(409, 'member_changed', 'Anggota berubah, muat ulang daftar anggota');
+  if (m.user_id) {
+    await env.DB.prepare(
+      "UPDATE workspace_invites SET status = 'revoked' WHERE workspace_id = ? AND invited_by = ? AND status = 'pending'"
+    ).bind(ws.id, m.user_id).run().catch(() => {});
+  }
   return { ok: true, removed_member_id: memberId, email: m.email };
 }
 
@@ -230,8 +248,17 @@ export async function acceptInvite(env, user, token) {
   if (normalizeEmail(user.email) !== invite.email) {
     throw fail(403, 'email_mismatch', 'Akun ini tidak sesuai. Gunakan alamat email yang menerima undangan.');
   }
+  if (!['admin', 'member'].includes(invite.role)) throw fail(400, 'invalid_role', 'Peran undangan tidak valid');
   const ws = await env.DB.prepare('SELECT * FROM workspaces WHERE id = ?').bind(invite.workspace_id).first();
   if (!ws) throw fail(404, 'workspace_not_found', 'Workspace undangan sudah tidak ada');
+  if (invite.invited_by && invite.invited_by !== ws.user_id) {
+    const inviter = await env.DB.prepare(
+      "SELECT role FROM workspace_members WHERE workspace_id = ? AND user_id = ?"
+    ).bind(ws.id, invite.invited_by).first();
+    if (!inviter || !['owner', 'admin'].includes(inviter.role)) {
+      throw fail(410, 'invite_revoked', 'Pengundang tidak lagi berwenang di workspace ini');
+    }
+  }
   // Klaim undangan dulu secara atomik; accept bersamaan hanya satu menang.
   const claim = await env.DB.prepare(
     `UPDATE workspace_invites SET status = 'accepted', accepted_at = ?, accepted_by = ?
@@ -242,7 +269,10 @@ export async function acceptInvite(env, user, token) {
     await env.DB.prepare(
       `INSERT INTO workspace_members (id, workspace_id, user_id, email, role, created_at)
        VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(workspace_id, user_id) DO UPDATE SET role = excluded.role, email = excluded.email`
+       ON CONFLICT(workspace_id, user_id) DO UPDATE SET
+         role = CASE WHEN workspace_members.role = 'owner' OR (workspace_members.role = 'admin' AND excluded.role = 'member')
+                     THEN workspace_members.role ELSE excluded.role END,
+         email = excluded.email`
     ).bind(crypto.randomUUID(), ws.id, user.id, invite.email, invite.role, nowIso()).run();
   } catch (e) {
     await env.DB.prepare(

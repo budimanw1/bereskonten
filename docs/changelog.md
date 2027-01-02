@@ -2,6 +2,22 @@
 
 ## 2 Januari 2027
 
+- Audit backend tahap berikutnya (PR #52): trial Pro tidak lagi
+  diklaim saat pendaftaran email belum terverifikasi sehingga orang lain
+  tidak bisa membakar trial pemilik mailbox, trial diberikan penuh saat
+  verifikasi email atau login Google terverifikasi, dan login selalu
+  menjalankan verifikasi kata sandi dummy untuk akun yang tidak ada;
+  ID platform Meta/Threads di-encode sebagai satu segmen URL Graph;
+  impor CSV mendukung Idempotency-Key dan menolak jadwal masa lalu;
+  kalender membatasi rentang 62 hari, menolak tanggal tidak nyata, dan
+  mengambil delivery per potongan aman; connect-link reusable tidak
+  dibatalkan attempt lain dan revoke saat menyelesaikan tetap berlaku
+  sesudahnya; invoice voucher menghormati karantina nominal QRIS 24 jam
+  dan tidak lahir tanpa reservasi; media belum ready tidak disajikan;
+  data Shopee diperbarui saat URL/harga diganti; admin tidak bisa
+  mencabut undangan admin owner dan undangan admin yang dikeluarkan
+  ikut dicabut. Harga tidak berubah, review tidak diajukan, tidak ada
+  pembayaran.
 - Audit backend tahap berikutnya (PR #51): akses resource workspace kini
   wajib lewat keanggotaan workspace itu, user_id kreator bukan lagi bukti
   akses sehingga ex-member tidak bisa publish/media/list lewat resource

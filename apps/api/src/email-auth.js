@@ -16,6 +16,7 @@ const TRIAL_DAYS = 14;
 const SESSION_DAYS = 30;
 const VERIFY_HOURS = 48;
 const PBKDF2_ITERATIONS = 100000;
+const DUMMY_PASSWORD_HASH = `pbkdf2-sha256$${PBKDF2_ITERATIONS}$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=`;
 
 const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const b64 = (bytes) => btoa(String.fromCharCode(...bytes));
@@ -180,11 +181,10 @@ export async function handleEmailAuth(request, env, url, path) {
     } else {
       userId = crypto.randomUUID();
       const nowIso = new Date().toISOString();
-      const trialEndsAt = await claimTrial(env, { userId, email, ip: requestIp(request), days: TRIAL_DAYS });
       try {
         await env.DB.prepare(`INSERT INTO users (id, email, name, picture, provider, password_hash, trial_ends_at, email_verified_at, created_at, updated_at)
           VALUES (?, ?, ?, '', 'email', ?, ?, NULL, ?, ?)`)
-          .bind(userId, email, name, await hashPassword(password), trialEndsAt, nowIso, nowIso).run();
+          .bind(userId, email, name, await hashPassword(password), null, nowIso, nowIso).run();
       } catch (e) {
         // Daftar bersamaan email sama: pakai baris pemenang bila belum
         // terkonfirmasi (token baru), selain itu tolak bersih.
@@ -210,7 +210,7 @@ export async function handleEmailAuth(request, env, url, path) {
     const user = validEmail(email)
       ? await env.DB.prepare('SELECT id, password_hash, email_verified_at, status FROM users WHERE email = ?').bind(email).first()
       : null;
-    const ok = user?.password_hash ? await verifyPassword(password, user.password_hash) : false;
+    const ok = await verifyPassword(password, user?.password_hash || DUMMY_PASSWORD_HASH) && Boolean(user?.password_hash);
     if (!ok) return html(loginPage({ email: validEmail(email) ? email : '', message: 'Email atau kata sandi salah. Coba lagi, ya.' }), 401);
     if (!user.email_verified_at) {
       return html(checkEmailPage({ email, sent: emailProviderStatus(env).configured, message: 'Email kamu belum terkonfirmasi, jadi belum bisa masuk. Selesaikan konfirmasi dulu, ya.' }),
@@ -253,11 +253,10 @@ export async function handleEmailAuth(request, env, url, path) {
     }
     const taken = await env.DB.prepare('SELECT id FROM users WHERE email = ? AND id != ?').bind(newEmail, user.id).first();
     if (taken) return html(checkEmailPage({ email: oldEmail, message: 'Email baru itu sudah dipakai akun lain.' }), 409);
-    await env.DB.prepare('UPDATE users SET email = ?, updated_at = ? WHERE id = ?').bind(newEmail, new Date().toISOString(), user.id).run();
+    await env.DB.prepare('UPDATE users SET email = ?, trial_ends_at = NULL, updated_at = ? WHERE id = ?').bind(newEmail, new Date().toISOString(), user.id).run();
+    await env.DB.prepare('DELETE FROM trial_claims WHERE user_id = ?').bind(user.id).run().catch(() => {});
     // Token reset email lama tidak boleh memverifikasi email baru.
     await env.DB.prepare('UPDATE users SET reset_token_hash=NULL, reset_token_expires_at=NULL, reset_token_issued_at=NULL WHERE id=?').bind(user.id).run().catch(()=>{});
-    // Klaim trial email baru agar hapus akun tidak bisa mengulang trial.
-    await claimTrial(env, { userId: user.id, email: newEmail, ip: null, days: TRIAL_DAYS }).catch(()=>null);
     const token = await issueVerifyToken(env, user.id);
     const sent = await sendVerificationEmail(env, request, url, newEmail, user.name, token);
     return html(checkEmailPage({ email: newEmail, sent, message: 'Email diganti. Konfirmasi alamat baru ini untuk mengaktifkan akun.' }),
@@ -274,7 +273,7 @@ export async function handleEmailAuth(request, env, url, path) {
     if (!token || token.length > 200) return fail('Link konfirmasi tidak lengkap.');
     if (password.length < 8) return fail('Tetapkan kata sandi minimal 8 karakter untuk mengaktifkan akun.');
     await ensureAuthTables(env);
-    const user = await env.DB.prepare('SELECT id, verify_token_expires_at FROM users WHERE verify_token_hash = ?')
+    const user = await env.DB.prepare('SELECT id, email, trial_ends_at, verify_token_expires_at FROM users WHERE verify_token_hash = ?')
       .bind(await tokenHash(token)).first();
     if (!user) return fail('Link konfirmasi tidak berlaku. Minta link baru dari halaman konfirmasi email.');
     if (!user.verify_token_expires_at || new Date(user.verify_token_expires_at).getTime() <= Date.now()) {
@@ -302,6 +301,10 @@ export async function handleEmailAuth(request, env, url, path) {
     ]).catch(() => null);
     const verified = batch?.[2];
     if (verified?.meta?.changes !== 1) return fail('Tautan telah digunakan atau kedaluwarsa. Masuk atau minta tautan baru.');
+    if (!user.trial_ends_at) {
+      const trialEndsAt = await claimTrial(env, { userId: user.id, email: user.email, ip: requestIp(request), days: TRIAL_DAYS }).catch(() => null);
+      if (trialEndsAt) await env.DB.prepare('UPDATE users SET trial_ends_at = ? WHERE id = ? AND trial_ends_at IS NULL').bind(trialEndsAt, user.id).run().catch(() => {});
+    }
     let sessionId;
     try { sessionId = await createSession(env, user.id); }
     catch (err) {
