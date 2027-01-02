@@ -36,7 +36,7 @@ function nav(href, glyph, text, current = false) {
 const enterpriseSections = [
     ['Akun saya', [['settings','user','Profil dan preferensi'],['billing','card','Langganan'],['affiliate','gift','Afiliasi']]],
     ['Workspace', [['accounts','link','Akun sosial'],['workspaces','dash','Daftar workspace'],['members','members','Anggota']]],
-    ['Integrasi', [['mcp','spark','Hubungkan AI'],['api-key','key','Kunci API'],['integrations','link','Webhook dan OAuth']]],
+    ['Integrasi', [['mcp','spark','Hubungkan AI'],['api-key','key','Kunci API'],['integrations','link','Agency Connect dan webhook']]],
   ];
 const enterprisePages = new Set(enterpriseSections.flatMap(([, items]) => items.map(([key]) => key)));
 
@@ -82,10 +82,10 @@ function dashboardMenu(active, user, scheduled) {
   const groups = [
     ['Utama', [['overview','dash','Dasbor','/dashboard'],['queue','list','Antrean'],['calendar','calendar','Kalender'],['ideas','idea','Papan ide']]],
     ['Aktivitas', [['inbox','mail','Kotak masuk'],['stats','chart','Statistik']]],
-    ['Peralatan', [['links','link','Tautan singkat']]]
+    ['Peralatan', [['media','photo','Media'],['links','link','Tautan singkat']]]
   ];
   if (user?.mode === 'developer') groups.push(['Developer', [
-    ['api-key','key','Kunci API'],['mcp','spark','MCP Server'],['docs','idea','Dokumentasi API','/docs/api']
+    ['integrations','link','Integrasi'],['api-key','key','Kunci API'],['mcp','spark','MCP Server'],['docs','idea','Dokumentasi API','/docs/api']
   ]]);
   const item = ([key,glyph,label,href]) => {
     const link = nav(href || '/dashboard/'+key,glyph,label,key===active);

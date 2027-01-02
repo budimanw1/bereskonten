@@ -1,3 +1,4 @@
+import { agencyPanel } from './asset-panels.js';
 import { maskedKeyId, safeKeyName } from '../../../packages/shared/src/key-metadata.js';
 import { webhookPanel } from './webhook-panel.js';
 import { displayAccount } from '../../../packages/ui/src/account-label.js';
@@ -295,7 +296,9 @@ export function membersView(user, data = {}) {
 }
 
 export function integrationsView() {
-  return block('link','Webhook',webhookPanel)
+  return '<nav class="bk-ui bk-row" aria-label="Bagian integrasi"><a class="bk-button" href="#agency">Agency Connect</a><a class="bk-button" href="#webhooks">Webhook</a><a class="bk-button" href="/dashboard/media">Media</a></nav>'
+    + block('link','Agency Connect',agencyPanel,'agency')
+    + block('link','Webhook',webhookPanel,'webhooks')
     + block('gear','Aplikasi OAuth','<p>Daftar aplikasi OAuth belum tersedia di halaman ini.</p><a href="/dashboard/accounts">Kelola koneksi akun sosial</a>');
 }
 

@@ -2,6 +2,14 @@
 
 ## 2 Januari 2027
 
+- Dasbor Integrasi mendukung nama brand halaman sambung, origin HTTPS
+  terdaftar dan tautan satu profil serta satu platform, sekali pakai selama
+  30 menit. URL tujuan dan state bersifat opsional.
+- Media menampilkan penggunaan akun dan pustaka workspace. Pemilik aset
+  dapat mengedit nama, dimensi dan teks alternatif serta menghapus pilihan
+  dengan konfirmasi dan laporan per aset. Unggah file bergantung pada R2.
+  Unggah bertahap belum tersedia. Kedua panel memakai sesi dasbor.
+
 - Penyetaraan API tahap komentar & inbox terpadu (PR #57): state
   engagement lokal dari sinkronisasi platform resmi — komentar Facebook,
   Instagram, YouTube, dan balasan Threads; percakapan dan pesan DM Meta;
