@@ -120,6 +120,7 @@ async function makeEnv() {
     META_APP_ID: 'meta-id', META_APP_SECRET: 'meta-secret',
     THREADS_APP_ID: 'th-id', THREADS_APP_SECRET: 'th-secret',
     TIKTOK_CLIENT_KEY: 'tt-key', TIKTOK_CLIENT_SECRET: 'tt-secret',
+    TOKEN_ENCRYPTION_KEY: Buffer.alloc(32, 3).toString('base64'),
     // Token global/env: tidak boleh dipakai untuk user biasa.
     META_ACCESS_TOKEN: 'global-meta', META_PAGE_ACCESS_TOKEN: 'global-page',
     INSTAGRAM_ACCESS_TOKEN: 'global-ig', THREADS_ACCESS_TOKEN: 'global-threads',

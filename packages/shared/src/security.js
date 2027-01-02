@@ -306,6 +306,15 @@ export function hasTokenEncryptionKey(env) {
   return Boolean(env?.TOKEN_ENCRYPTION_KEY);
 }
 
+// Validasi format tanpa membuka nilai kunci: harus base64 tepat 32 byte.
+// Dipakai preflight OAuth dan /health/ready agar kunci salah format tidak
+// baru ketahuan setelah user menyelesaikan otorisasi di platform.
+export function tokenEncryptionKeyValid(env) {
+  if (!env?.TOKEN_ENCRYPTION_KEY) return false;
+  try { return base64DecodeLoose(env.TOKEN_ENCRYPTION_KEY).length === 32; }
+  catch { return false; }
+}
+
 // Buat nilai secret baru (base64 32 byte) untuk diisi ke wrangler secret.
 // Fungsi ini tidak menyimpan apa pun.
 export function generateTokenEncryptionKey() {

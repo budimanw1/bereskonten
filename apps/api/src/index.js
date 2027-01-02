@@ -40,7 +40,7 @@ import { listAccounts, getAccount, disconnectAccount, assertAccountLimit, withAc
 import { ensureBackendHardeningSchema, checkApiKeyRecord, touchApiKeyLastUsed, validateScopes, serializeScopes, effectiveScopes, revokeApiKey, recordError, listErrorLogs, claimIdempotency, completeIdempotency, releaseIdempotency, pruneExpiredIdempotency, effectivePlan, assertQuota, reservePostQuota, releasePostQuota, quotaBackoff } from '../../../packages/shared/src/backend-hardening.js';
 import { listMedia, getMedia, deleteMedia, updateMedia, bulkDeleteMedia, mediaUsage, assertChunkedUploadAvailable, registerMediaFromUrl, uploadMedia, serveMedia, mediaStorageStatus } from './media-storage.js';
 import { emailProviderStatus } from './email-provider.js';
-import { hasTokenEncryptionKey } from '../../../packages/shared/src/security.js';
+import { hasTokenEncryptionKey, tokenEncryptionKeyValid } from '../../../packages/shared/src/security.js';
 import { enforceRateLimit, encryptTokenValue, decryptToken, isEncryptedToken, verifyCsrf } from '../../../packages/shared/src/security.js';
 import { handleAccountSecurity } from './account-security.js';
 import { handleQrisListenerWebhook, handleQrisBillingRequest, isQrisBillingPath, qrisListenerConfigured } from './qris-payments.js';
@@ -1271,18 +1271,43 @@ async function enforceWorkspaceRoute(env, request, url, path) {
 }
 
 // Persist ownership with credentials in the same statement. Never leave an unowned token.
-async function saveCallbackConnection(env, ctx, user, id, platform, access, refresh, external, scope, expiry) {
+// TikTok reconnect memakai koneksi lama milik owner/workspace yang sama:
+// token diperbarui di tempat, bukan baris duplikat yang bisa menabrak
+// constraint unik atau meninggalkan koneksi yatim.
+async function saveCallbackConnection(env, ctx, user, id, platform, access, refresh, external, scope, expiry, opts = {}) {
   const owner = ctx?.ownerUserId || user?.id;
-  if (!owner || !access) throw new Error('Incomplete OAuth connection');
+  if (!owner || !access) throw Object.assign(new Error('Incomplete OAuth connection'), { code: 'connection_save_failed' });
   await ensureConnectLinkSchema(env);
-  if (ctx && !(await claimConnectAttempt(env, ctx))) throw Object.assign(new Error('Connect link no longer available'), { code: 'connect_link_unavailable', status: 409 });
   const identifier = platform === 'tiktok' ? 'external_id' : 'open_id';
   const stamp = now();
+  // Enkripsi sebelum claim: kegagalan kunci tidak meninggalkan attempt
+  // connect-link berstatus completing yang mengunci tautan.
+  const encryptedAccess = await encryptTokenValue(env, access);
+  const encryptedRefresh = refresh ? await encryptTokenValue(env, refresh) : null;
+  if (ctx && !(await claimConnectAttempt(env, ctx))) throw Object.assign(new Error('Connect link no longer available'), { code: 'connect_link_unavailable', status: 409 });
+  const scopeText = grantList(scope).join(' ') || null;
+  if (opts.reuseExternal && external) {
+    const workspaceId = ctx?.workspaceId || null;
+    const existing = await env.DB.prepare(
+      `SELECT id FROM connections WHERE platform = ? AND ${identifier} = ?
+        AND user_id = ? AND COALESCE(workspace_id, '') = COALESCE(?, '')
+       ORDER BY created_at LIMIT 1`)
+      .bind(platform, external, owner, workspaceId).first().catch(() => null);
+    if (existing?.id) {
+      await env.DB.prepare(
+        `UPDATE connections SET access_token = ?, refresh_token = COALESCE(?, refresh_token),
+          scope = ?, expires_at = ?, updated_at = ?, connect_link_id = COALESCE(?, connect_link_id)
+         WHERE id = ?`)
+        .bind(encryptedAccess, encryptedRefresh, scopeText, expiry, stamp, ctx?.linkId || null, existing.id).run();
+      return { id: existing.id, reused: true };
+    }
+  }
   await env.DB.prepare(`INSERT INTO connections
     (id,platform,access_token,refresh_token,${identifier},scope,expires_at,created_at,updated_at,user_id,workspace_id,connect_link_id)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .bind(id,platform,await encryptTokenValue(env,access),refresh ? await encryptTokenValue(env,refresh) : null,
-      external,grantList(scope).join(' ') || null,expiry,stamp,stamp,owner,ctx?.workspaceId || null,ctx?.linkId || null).run();
+    .bind(id,platform,encryptedAccess,encryptedRefresh,
+      external,scopeText,expiry,stamp,stamp,owner,ctx?.workspaceId || null,ctx?.linkId || null).run();
+  return { id, reused: false };
 }
 
 async function rollbackCallbackConnection(env, id) {
@@ -1318,6 +1343,10 @@ const callbackFailureReasons = new Map(Object.entries({
   provider_error: 'Platform mengembalikan kesalahan saat otorisasi, jadi akun belum tersambung. Periksa akun yang dipilih di platform, lalu mulai lagi dari dasbor.',
   provider_no_code: 'Platform tidak mengirim kode otorisasi, jadi akun belum tersambung. Mulai lagi dari dasbor; jangan membuka alamat callback secara manual.',
   sync_incomplete: 'Otorisasi diterima, tetapi akun gagal disimpan atau diverifikasi, jadi sambungan dibatalkan agar tidak setengah jadi. Periksa daftar akun sosial sebelum mengulangi.',
+  provider_unreachable: 'Platform tidak bisa dihubungi server BeresKonten saat menukar otorisasi, jadi akun belum tersimpan. Tunggu sebentar, periksa daftar akun sosial, lalu mulai proses baru dari dasbor bila akunnya belum ada.',
+  token_storage_unavailable: 'Otorisasi diterima, tetapi penyimpanan aman token di server belum siap, jadi akun belum tersimpan. Ini bukan kesalahan akun platformmu; pengelola perlu memeriksa konfigurasi enkripsi token sebelum proses diulangi.',
+  connection_save_failed: 'Otorisasi diterima, tetapi koneksi akun gagal disimpan di database BeresKonten, jadi sambungan belum terkonfirmasi dan tidak dibiarkan setengah jadi. Periksa daftar akun sosial; bila akunnya belum ada, pengelola perlu memeriksa log server sebelum proses diulangi.',
+  connect_link_unavailable: 'Tautan sambung sudah dipakai, dicabut, atau kedaluwarsa saat otorisasi selesai, jadi akun belum disimpan lewat tautan ini. Minta tautan baru ke pengelola.',
   server_error: 'Terjadi kesalahan di server saat mengonfirmasi otorisasi. Periksa daftar akun sosial sebelum mengulangi, agar tidak menyambungkan akun yang sama dua kali.',
 }));
 function callbackFailure(status = 400, reason = null) {
@@ -1325,7 +1354,23 @@ function callbackFailure(status = 400, reason = null) {
     || 'Periksa sesi dan akun tujuan sebelum mengulangi proses. Jika memakai tautan sambung, buka kembali tautan asli dari pengelola.';
   const html = legacyDocument('Otorisasi belum terkonfirmasi', `<p role="alert">${detail}</p>
     <a class="primary" href="/dashboard/accounts">Periksa akun sosial</a> <a href="/login">Masuk</a>`);
-  return new Response(html, {status,headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store'}});
+  return new Response(html, {status,headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store',
+    'x-bereskonten-callback-reason': reason || 'unknown'}});
+}
+// Klasifikasi kegagalan simpan callback tanpa membocorkan pesan mentah
+// database/platform. Kode aman dicatat ke error_logs untuk operator.
+async function callbackSaveFailure(env, ctx, platform, err) {
+  const rawCode = String(err?.code || '').toLowerCase();
+  const reason = rawCode === 'connect_link_unavailable' ? 'connect_link_unavailable'
+    : rawCode.startsWith('token_encryption_key_') ? 'token_storage_unavailable'
+    : 'connection_save_failed';
+  const status = reason === 'connect_link_unavailable' ? 409 : 502;
+  await recordError(env, {
+    message: 'Callback OAuth gagal menyimpan koneksi',
+    code: reason, route: `/auth/${platform}/callback`, method: 'GET', status,
+  }).catch(() => {});
+  await failConnectAttempt(env, ctx);
+  return callbackFailure(status, reason);
 }
 function callbackStateReason(request, cookie, url) {
   if (request.method !== 'GET') return 'invalid_method';
@@ -1530,6 +1575,7 @@ async function handleRequestInner(request, env) {
         if (!connectState && !(await currentUser(env, request).catch(() => null))) {
           return new Response(null, { status: 302, headers: { location: '/login' } });
         }
+        if (!tokenEncryptionKeyValid(env)) return callbackFailure(503, 'token_storage_unavailable');
         const state = connectState || crypto.randomUUID();
         const authUrl = 'https://www.tiktok.com/v2/auth/authorize/?' + new URLSearchParams({
           client_key: (env.TIKTOK_SANDBOX_CLIENT_KEY || env.TIKTOK_CLIENT_KEY),
@@ -1559,29 +1605,49 @@ async function handleRequestInner(request, env) {
             ? 'provider_denied' : providerError ? 'provider_error' : 'provider_no_code');
         }
         if (!(env.TIKTOK_SANDBOX_CLIENT_KEY || env.TIKTOK_CLIENT_KEY) || !(env.TIKTOK_SANDBOX_CLIENT_SECRET || env.TIKTOK_CLIENT_SECRET)) return page('TikTok belum siap', '<p>Koneksi TikTok belum tersedia. Coba lagi nanti atau pilih akun lain di dasbor.</p>');
-        const tokenRes = await fetch('https://open.tiktokapis.com/v2/oauth/token/', { redirect:'error',
-          method: 'POST',
-          headers: { 'content-type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({
-            client_key: (env.TIKTOK_SANDBOX_CLIENT_KEY || env.TIKTOK_CLIENT_KEY),
-            client_secret: (env.TIKTOK_SANDBOX_CLIENT_SECRET || env.TIKTOK_CLIENT_SECRET),
-            code,
-            grant_type: 'authorization_code',
-            redirect_uri: `${trustedOrigin(request, url)}/auth/tiktok/callback`,
-          }).toString(),
-        });
+        let tokenRes;
+        try {
+          tokenRes = await fetch('https://open.tiktokapis.com/v2/oauth/token/', { redirect:'error',
+            method: 'POST',
+            headers: { 'content-type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({
+              client_key: (env.TIKTOK_SANDBOX_CLIENT_KEY || env.TIKTOK_CLIENT_KEY),
+              client_secret: (env.TIKTOK_SANDBOX_CLIENT_SECRET || env.TIKTOK_CLIENT_SECRET),
+              code,
+              grant_type: 'authorization_code',
+              redirect_uri: `${trustedOrigin(request, url)}/auth/tiktok/callback`,
+            }).toString(),
+          });
+        } catch {
+          await recordError(env, { message: 'TikTok tidak bisa dihubungi saat penukaran otorisasi',
+            code: 'provider_unreachable', route: '/auth/tiktok/callback', method: 'GET', status: 502 }).catch(() => {});
+          await failConnectAttempt(env, connectCtx);
+          return callbackFailure(502, 'provider_unreachable');
+        }
         const tokenBody = await tokenRes.json().catch(() => ({}));
-        if (!tokenRes.ok || !tokenBody.access_token) {
+        if (!tokenRes.ok || typeof tokenBody.access_token !== 'string' || !tokenBody.access_token) {
           await failConnectAttempt(env, connectCtx);
           return page('TikTok gagal tersambung', '<p role="alert">TikTok menolak penukaran otorisasi. Selama aplikasi masih sandbox, hanya akun target yang terdaftar di sandbox yang bisa tersambung; periksa akun TikTok yang dipilih. Kode otorisasi juga hanya berlaku sekali dan sebentar, jadi mulai proses baru dari dasbor.</p><a class="primary" href="/dashboard/accounts">Periksa akun sosial</a>');
         }
-        await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT NOT NULL, external_id TEXT, access_token TEXT NOT NULL, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)').run();
-        await ensureConnectLinkSchema(env).catch(() => {});
-        const connId = crypto.randomUUID();
+        let connId = crypto.randomUUID();
+        let reusedConnection = false;
         const ownerUserId = connectCtx?.ownerUserId || loginUser?.id;
-        await saveCallbackConnection(env, connectCtx, loginUser, connId, 'tiktok',
-          tokenBody.access_token, tokenBody.refresh_token, tokenBody.open_id || null, tokenBody.scope || null,
-          tokenBody.expires_in ? new Date(Date.now() + tokenBody.expires_in * 1000).toISOString() : null);
+        try {
+          await env.DB.prepare('CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, platform TEXT NOT NULL, external_id TEXT, access_token TEXT NOT NULL, refresh_token TEXT, scope TEXT, expires_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)').run();
+          const saved = await saveCallbackConnection(env, connectCtx, loginUser, connId, 'tiktok',
+            tokenBody.access_token, tokenBody.refresh_token,
+            typeof tokenBody.open_id === 'string' ? tokenBody.open_id : null, tokenBody.scope || null,
+            Number.isFinite(Number(tokenBody.expires_in)) && Number(tokenBody.expires_in) > 0
+              ? new Date(Date.now() + Math.min(Number(tokenBody.expires_in), 31536000) * 1000).toISOString() : null,
+            { reuseExternal: true });
+          connId = saved.id;
+          reusedConnection = saved.reused;
+        } catch (err) {
+          // Baris baru yang mungkin sempat tertulis dibersihkan; koneksi
+          // lama hasil reuse tidak pernah dihapus oleh kegagalan ini.
+          if (!reusedConnection) await rollbackCallbackConnection(env, connId).catch(() => {});
+          return callbackSaveFailure(env, connectCtx, 'tiktok', err);
+        }
         let synced = [];
         try {
           await env.DB.prepare('CREATE TABLE IF NOT EXISTS destinations (id TEXT PRIMARY KEY, platform TEXT, name TEXT, chat_id TEXT, username TEXT, created_at TEXT, updated_at TEXT)').run();
@@ -1590,16 +1656,26 @@ async function handleRequestInner(request, env) {
             const pr = await fetch('https://open.tiktokapis.com/v2/user/info/?fields=open_id,avatar_url,display_name,username,follower_count,video_count', { headers: { authorization: `Bearer ${tokenBody.access_token}` } });
             profile = (await pr.json().catch(() => ({})))?.data?.user || {};
           } catch (e) {}
-          const openId = tokenBody.open_id || profile.open_id || null;
+          const openId = (typeof tokenBody.open_id === 'string' && tokenBody.open_id)
+            || (typeof profile.open_id === 'string' && profile.open_id) || null;
+          if (!openId) throw Object.assign(new Error('TikTok profile identity missing'), { code: 'sync_incomplete' });
           synced = [await upsertDestination(env, {
             platform: 'tiktok', name: profile.username ? '@' + profile.username : (profile.display_name || 'TikTok'),
             chat_id: openId, username: profile.username || null,
             metadata: { display_name: profile.display_name || null, avatar_url: profile.avatar_url || null, follower_count: profile.follower_count ?? null, video_count: profile.video_count ?? null },
           }, { ownerUserId, workspaceId: connectCtx?.workspaceId || null, connectionId: connId })];
         } catch (e) {}
-        if (!synced?.length) return incompleteSync(env, connectCtx, connId);
+        if (!synced?.length) {
+          if (!reusedConnection) return incompleteSync(env, connectCtx, connId);
+          await failConnectAttempt(env, connectCtx);
+          return callbackFailure(409, 'sync_incomplete');
+        }
         if (connectCtx) {
-          if (!(await completeConnectAttempt(env, connectCtx))) return incompleteSync(env, connectCtx, connId);
+          if (!(await completeConnectAttempt(env, connectCtx))) {
+            if (!reusedConnection) return incompleteSync(env, connectCtx, connId);
+            await failConnectAttempt(env, connectCtx);
+            return callbackFailure(409, 'sync_incomplete');
+          }
           return connectDoneResponse(env, connectCtx, 'tiktok', synced);
         }
         const connCookie = `bk_tiktok_conn=${connId}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000`;
@@ -2447,7 +2523,7 @@ async function handleRequestInner(request, env) {
       if (path === '/robots.txt') return new Response('User-agent: *\nAllow: /\nDisallow: /dashboard\nDisallow: /dashboard/\nDisallow: /v1/\nDisallow: /auth/\nSitemap: https://bereskonten.pages.dev/sitemap.xml\n',{headers:{'content-type':'text/plain; charset=utf-8'}});
       if (path === '/health/cron') return cronProbe(request,env);
       if (path === '/health') return json({ ok: true, service: 'bereskonten', version: '0.1.0' });
-      if (path === '/health/ready') { let db=false; try{db=Boolean(await env.DB.prepare('SELECT 1 AS ok').first());}catch{} const email=emailProviderStatus(env); const media=mediaStorageStatus(env); return json({ok:db,service:'bereskonten',version:'0.1.0',checks:{database:db,token_encryption_configured:hasTokenEncryptionKey(env),email_configured:email.configured,email_provider:email.provider,media_storage_configured:media.configured,meta_webhook_configured:Boolean(env.META_WEBHOOK_VERIFY_TOKEN),qris_listener_configured:qrisListenerConfigured(env),pinterest_configured:Boolean(env.PINTEREST_CLIENT_ID&&env.PINTEREST_CLIENT_SECRET),observability:observabilityReadiness(env)}},db?200:503); }
+      if (path === '/health/ready') { let db=false; try{db=Boolean(await env.DB.prepare('SELECT 1 AS ok').first());}catch{} const email=emailProviderStatus(env); const media=mediaStorageStatus(env); return json({ok:db,service:'bereskonten',version:'0.1.0',checks:{database:db,token_encryption_configured:tokenEncryptionKeyValid(env),email_configured:email.configured,email_provider:email.provider,media_storage_configured:media.configured,meta_webhook_configured:Boolean(env.META_WEBHOOK_VERIFY_TOKEN),qris_listener_configured:qrisListenerConfigured(env),pinterest_configured:Boolean(env.PINTEREST_CLIENT_ID&&env.PINTEREST_CLIENT_SECRET),observability:observabilityReadiness(env)}},db?200:503); }
       const publicMedia=path.match(/^\/media\/([^/]+)$/); if(publicMedia&&(method==='GET'||method==='HEAD')) return serveMedia(env,decodeURIComponent(publicMedia[1]),{request});
       const accountSecurity = await handleAccountSecurity(request, env, url, path).catch((e) => fail(500, 'account_security_failed', 'Perubahan akun belum terkonfirmasi. Periksa kembali sebelum mencoba lagi.'));
       if (accountSecurity) return accountSecurity;
@@ -4140,7 +4216,12 @@ async function handleRequest(request, env) {
     const ctx = await connectContext(env, request, url, provider).catch(() => null);
     if (ctx && !ctx.invalid) await failConnectAttempt(env, ctx);
   }
-  const response = withSecurityHeaders(request, result.status >= 500 ? callbackFailure(502, 'server_error') : result, env);
+  // Halaman kegagalan yang sudah terklasifikasi (mis. token exchange tidak
+  // terjangkau, enkripsi belum siap, simpan koneksi gagal) dipertahankan;
+  // hanya 5xx tak terklasifikasi yang diganti pesan generik.
+  const classified = result.headers.get('x-bereskonten-callback-reason');
+  const response = withSecurityHeaders(request,
+    result.status >= 500 && !classified ? callbackFailure(502, 'server_error') : result, env);
   const path = provider === 'google' ? '/auth/google' : '/';
   if (!response.headers.get('set-cookie')?.includes(cookie+'=')) {
     response.headers.append('set-cookie', `${cookie}=; Path=${path}; Max-Age=0; HttpOnly; Secure; SameSite=Lax`);
