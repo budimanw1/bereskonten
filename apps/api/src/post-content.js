@@ -28,6 +28,8 @@ const OPTION_PLATFORMS = {
   privacy_level: new Set(['tiktok']),
   is_aigc: new Set(['tiktok']),
   description: new Set(['tiktok']),
+  music_usage_confirmed: new Set(['tiktok']),
+  photo_cover_index: new Set(['tiktok']),
 };
 
 function fail(message) {
@@ -87,8 +89,11 @@ export function normalizeTargetOptions(options) {
     for (const [key, value] of Object.entries(raw)) {
       if (!Object.hasOwn(OPTION_PLATFORMS, key)) throw fail(`Opsi platform ${key} belum didukung.`);
       if (key === 'link_url') clean[key] = cleanUrl(value);
-      else if (key === 'made_for_kids' || key.startsWith('disable_') || ['auto_add_music','brand_content_toggle','brand_organic_toggle','is_aigc'].includes(key)) {
+      else if (key === 'made_for_kids' || key.startsWith('disable_') || ['auto_add_music','brand_content_toggle','brand_organic_toggle','is_aigc','music_usage_confirmed'].includes(key)) {
         if (typeof value !== 'boolean') throw fail(`Opsi ${key} wajib boolean.`);
+        clean[key] = value;
+      } else if (key === 'photo_cover_index') {
+        if (!Number.isInteger(value) || value < 0 || value > 34) throw fail('photo_cover_index TikTok wajib bilangan 0-34.');
         clean[key] = value;
       } else if (key === 'video_cover_timestamp_ms') {
         if (!Number.isInteger(value) || value < 0 || value > 3600000) throw fail('video_cover_timestamp_ms tidak valid.');
@@ -107,7 +112,9 @@ export function normalizeTargetOptions(options) {
         clean[key] = value;
       } else {
         if (typeof value !== 'string' || !value.trim()) throw fail(`Opsi ${key} wajib teks.`);
-        clean[key] = value.trim().slice(0, key === 'alt_text' ? 1000 : 300);
+        const max = key === 'alt_text' ? 1000 : key === 'description' ? 4000 : key === 'title' ? 2200 : 300;
+        if (value.trim().length > max) throw fail(`Opsi ${key} maksimal ${max} karakter.`);
+        clean[key] = value.trim();
       }
     }
     if (Object.keys(clean).length) out[String(destinationId)] = clean;

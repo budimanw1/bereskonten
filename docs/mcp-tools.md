@@ -77,6 +77,9 @@ Gunakan `tools/list` di `POST /mcp` untuk daftar tool BeresKonten terkini.
 - `upload_media_url` — Tambah media dari URL publik HTTPS tanpa menyalin byte (berfungsi tanpa R2)
 - `reply_comment` — Balas komentar; platform facebook/instagram/threads
 - `send_dm` — Kirim DM Facebook/Instagram ke penerima
+- `preview_account_move` — Pratinjau pindah akun antar-profile
+- `move_account` — Pindah akun antar-profile milik pemilik yang sama
+- `activate_account` — Aktifkan akun tersuspensi batas paket
 - `disconnect_account` — Putuskan akun
 - `delete_idea` — Hapus ide
 - `delete_link` — Hapus link

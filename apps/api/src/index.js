@@ -39,7 +39,7 @@ import { listIdeas, getIdea, createIdea, updateIdea, deleteIdea, moveIdea, listI
 import { calendarPosts, importPostsCsv, ensurePostSchema } from './calendar.js';
 import { listLinks, getLink, createLink, updateLink, deleteLink, linkStats, handleShortLink } from './links.js';
 import { listAutomations, getAutomation, createAutomation, updateAutomation, deleteAutomation, processComment, recordInboxEvent, verifyMetaSignature, listAutomationRuns, testAutomation, ensureAutomationSchema, automationAccountDisabled } from './automations.js';
-import { listAccounts, getAccount, disconnectAccount, assertAccountLimit, withAccountQuotaLock, ensureAccountSchema, canAccessDestination, legacyOwnerId, planForUser } from './accounts.js';
+import { listAccounts, getAccount, disconnectAccount, assertAccountLimit, withAccountQuotaLock, ensureAccountSchema, canAccessDestination, legacyOwnerId, planForUser, accountMovePreview, moveAccount, activateAccount, isAccountPlanSuspended } from './accounts.js';
 import { ensureBackendHardeningSchema, checkApiKeyRecord, touchApiKeyLastUsed, validateScopes, serializeScopes, effectiveScopes, revokeApiKey, recordError, listErrorLogs, claimIdempotency, completeIdempotency, releaseIdempotency, pruneExpiredIdempotency, effectivePlan, assertQuota, reservePostQuota, releasePostQuota, quotaBackoff } from '../../../packages/shared/src/backend-hardening.js';
 import { listMedia, getMedia, deleteMedia, updateMedia, bulkDeleteMedia, mediaUsage, assertChunkedUploadAvailable, registerMediaFromUrl, uploadMedia, serveMedia, mediaStorageStatus } from './media-storage.js';
 import { emailProviderStatus } from './email-provider.js';
@@ -992,11 +992,17 @@ async function sendToPlatform(env, destination, post, text) {
       || /\.(mp4|mov|webm)(?:\?|$)/i.test(media[0].url);
     if (isVideo && media.length > 1) throw platformError('TikTok video hanya menerima satu file per post', 422);
     const mode = post.options?.post_mode || post.post_mode || 'DIRECT_POST';
+    if (post.options?.music_usage_confirmed !== true) {
+      throw platformError('Konfirmasi Music Usage Confirmation TikTok wajib dipilih pemilik akun sebelum posting.', 422);
+    }
     let creator = null;
-    if (mode === 'DIRECT_POST') {
+    if (mode === 'DIRECT_POST' || !isVideo) {
       creator = await tiktokCreatorInfo(token).catch((e) => { throw platformError(e.message, e.status || 502); });
     }
-    const privacyLevel = post.options?.privacy_level || env.TIKTOK_PRIVACY_LEVEL || 'SELF_ONLY';
+    const privacyLevel = post.options?.privacy_level;
+    if (!privacyLevel && (mode === 'DIRECT_POST' || !isVideo)) {
+      throw platformError('Pilih privasi TikTok dari creator-info; tidak ada pilihan bawaan.', 422);
+    }
     if (creator && creator.privacy_level_options.length && !creator.privacy_level_options.includes(privacyLevel)) {
       throw platformError('Privasi TikTok tidak tersedia untuk akun ini; pilih dari creator-info.', 422);
     }
@@ -1017,22 +1023,22 @@ async function sendToPlatform(env, destination, post, text) {
           ? 'https://open.tiktokapis.com/v2/post/publish/inbox/video/init/'
           : 'https://open.tiktokapis.com/v2/post/publish/video/init/', token, {
           ...(mode === 'DIRECT_POST' ? { post_info: { ...postInfo,
-            title: String(post.options?.title || text).slice(0, 2200),
+            title: (() => { const v=String(post.options?.title || text); if (v.length > 2200) throw platformError('Caption video TikTok maksimal 2200 karakter.',422); return v; })(),
             video_cover_timestamp_ms: post.options?.video_cover_timestamp_ms || 0 } } : {}),
           source_info: { source: 'PULL_FROM_URL', video_url: media[0].url },
         })
       : await graphCall('https://open.tiktokapis.com/v2/post/publish/content/init/', token, {
           post_info: { ...postInfo,
-            title: String(post.options?.title || '').slice(0, 90),
-            description: String(post.options?.description || text).slice(0, 4000),
+            title: (() => { const v=String(post.options?.title || ''); if (v.length > 90) throw platformError('Judul foto TikTok maksimal 90 karakter.',422); return v; })(),
+            description: (() => { const v=String(post.options?.description || text); if (v.length > 4000) throw platformError('Deskripsi foto TikTok maksimal 4000 karakter.',422); return v; })(),
             ...(mode === 'DIRECT_POST' ? { auto_add_music: post.options?.auto_add_music === true } : {}) },
-          source_info: { source: 'PULL_FROM_URL', photo_cover_index: 0, photo_images: media.map((item) => item.url) },
+          source_info: { source: 'PULL_FROM_URL', photo_cover_index: Math.min(post.options?.photo_cover_index || 0, media.length - 1), photo_images: media.map((item) => item.url) },
           post_mode: mode,
           media_type: 'PHOTO',
         });
     if (result.error?.code && result.error.code !== 'ok') throw platformError(result.error.message || 'TikTok menolak posting', 400);
     if (!result.data?.publish_id) throw Object.assign(new Error('Status TikTok belum pasti.'),{code:'unknown'});
-    return { provider_message_id: String(result.data.publish_id) };
+    return { provider_message_id: String(result.data.publish_id), provider_status: 'PROCESSING_UPLOAD', delivery_status: 'publishing' };
   }
   if (destination.platform === 'youtube') return youtubeUpload(env, post, text, destination);
   if (destination.platform === 'linkedin') return linkedinPost(env, destination, post, text);
@@ -1060,6 +1066,7 @@ export async function attemptDelivery(env, delivery) {
   // Akun nonaktif: post terjadwal ditahan (status delivery tidak diubah),
   // bukan diterbitkan dan bukan digagalkan. Aktif lagi = cron meneruskan.
   if (post && await postOwnerDisabled(env, post).catch(() => true)) return false;
+  if (destination && await isAccountPlanSuspended(env, destination).catch(() => false)) return false;
   // Klaim atomik: hanya satu proses (cron/publish-now/retry bersamaan)
   // yang menang. Lease kedaluwarsa memerlukan rekonsiliasi, bukan klaim ulang.
   // Semua transisi akhir wajib token
@@ -1117,7 +1124,10 @@ export async function attemptDelivery(env, delivery) {
     if (!result?.provider_message_id || ['undefined','null','false','0','NaN'].includes(String(result.provider_message_id).trim())) throw new Error('Konfirmasi belum tersedia');
     confirmed=true;
     const time=now();
-    const saved=await update({status:'published',error:null,provider_message_id:result.provider_message_id,published_at:time});
+    const saved=await update({status:result.delivery_status || 'published',error:null,provider_message_id:result.provider_message_id,
+      provider_status:result.provider_status || null,provider_post_id:result.provider_post_id || null,
+      provider_checked_at:result.provider_status ? time : null,
+      published_at:result.delivery_status === 'publishing' ? null : time});
     // A late receipt after quarantine belongs only to this exact attempt. Do not send again.
     if (saved.meta?.changes===0 && ['facebook','instagram','threads','telegram','youtube','linkedin','pinterest'].includes(destination.platform)) {
       await env.DB.prepare(`UPDATE deliveries SET provider_message_id=?,published_at=?,updated_at=?
@@ -1182,10 +1192,62 @@ export async function migratePlaintextTokens(env) {
   return migrated;
 }
 
+
+export async function reconcileTikTokDeliveries(env, { limit = 20 } = {}) {
+  await ensurePostSchema(env).catch(() => {});
+  const cutoff = new Date(Date.now() - 60000).toISOString();
+  const { results } = await env.DB.prepare(
+    `SELECT d.*, dest.connection_id, dest.user_id AS destination_user_id,
+            dest.workspace_id AS destination_workspace_id, dest.chat_id
+       FROM deliveries d JOIN destinations dest ON dest.id = d.destination_id
+      WHERE dest.platform = 'tiktok' AND d.provider_message_id IS NOT NULL
+        AND d.status IN ('publishing','published','unknown')
+        AND COALESCE(d.provider_status,'') NOT IN ('PUBLISH_COMPLETE','SEND_TO_USER_INBOX','FAILED')
+        AND (d.provider_checked_at IS NULL OR d.provider_checked_at <= ?)
+      ORDER BY COALESCE(d.provider_checked_at,'') ASC, d.updated_at ASC LIMIT ?`
+  ).bind(cutoff, Math.min(Math.max(Number(limit) || 20, 1), 50)).all().catch(() => ({ results: [] }));
+  let checked = 0;
+  for (const row of results || []) {
+    const destination = { id: row.destination_id, platform: 'tiktok', connection_id: row.connection_id,
+      user_id: row.destination_user_id, workspace_id: row.destination_workspace_id, chat_id: row.chat_id };
+    const stamp = now();
+    try {
+      const token = await connectionToken(env, 'tiktok', { connectionId: row.connection_id,
+        ownerUserId: row.destination_user_id || null, destination });
+      if (!token) throw Object.assign(new Error('needs reauth'), { code: 'needs_reauth' });
+      const status = await tiktokPublishStatus(token, row.provider_message_id);
+      checked++;
+      if (status.status === 'FAILED') {
+        await env.DB.prepare(`UPDATE deliveries SET status='failed',provider_status='FAILED',provider_checked_at=?,
+          error='TikTok melaporkan publish gagal. Periksa konten lalu retry.',updated_at=?
+          WHERE id=? AND provider_message_id=? AND status IN ('publishing','published','unknown')`)
+          .bind(stamp, stamp, row.id, row.provider_message_id).run();
+      } else if (['PUBLISH_COMPLETE','SEND_TO_USER_INBOX'].includes(status.status)) {
+        await env.DB.prepare(`UPDATE deliveries SET status='published',provider_status=?,provider_post_id=COALESCE(?,provider_post_id),
+          provider_checked_at=?,published_at=COALESCE(published_at,?),error=NULL,updated_at=?
+          WHERE id=? AND provider_message_id=? AND status IN ('publishing','published','unknown')`)
+          .bind(status.status, status.platform_post_id || null, stamp, stamp, stamp, row.id, row.provider_message_id).run();
+      } else {
+        await env.DB.prepare(`UPDATE deliveries SET status=CASE WHEN status='unknown' THEN 'publishing' ELSE status END,
+          provider_status=?,provider_post_id=COALESCE(?,provider_post_id),provider_checked_at=?,updated_at=?
+          WHERE id=? AND provider_message_id=? AND status IN ('publishing','published','unknown')`)
+          .bind(status.status || row.provider_status || 'PROCESSING_UPLOAD', status.platform_post_id || null,
+            stamp, stamp, row.id, row.provider_message_id).run();
+      }
+    } catch {
+      await env.DB.prepare('UPDATE deliveries SET provider_checked_at=? WHERE id=? AND provider_message_id=?')
+        .bind(stamp, row.id, row.provider_message_id).run().catch(() => {});
+    }
+    await refreshPostStatus(env, row.post_id).catch(() => {});
+  }
+  return checked;
+}
+
 export async function runDueDeliveries(env) {
   const ts = now();
   await ensureAdminSchema(env).catch(() => {});
   await ensurePostSchema(env).catch(() => {});
+  await reconcileTikTokDeliveries(env).catch(() => {});
   // Delivery milik akun nonaktif dilewati cron (ditahan), termasuk post
   // lama tanpa user_id yang pemilik workspace-nya nonaktif.
   // Retry lama tanpa bukti penolakan eksplisit harus diperiksa manual.
@@ -1859,7 +1921,7 @@ async function handleRequestInner(request, env) {
         const dashUrl = new URL(trustedOrigin(request, url) + url.pathname + url.search);
         return dashboardPage(env, request, dashUrl, { user, destinations, counts, posts, number, pages: pagesCount, activity, queueView, queueCounts }, csrfGuard);
       }
-      if (path === '/demo' || path === '/demo/publish' || path === '/demo/status' || path === '/dashboard' || path === '/dashboard/schedule') {
+      if (path === '/demo' || path === '/demo/publish' || path === '/demo/status' || path === '/dashboard' || path === '/dashboard/schedule' || path === '/dashboard/tiktok/creator-info') {
         const cookie = request.headers.get('cookie') || '';
         const sess = (cookie.match(/bk_tiktok_conn=([0-9a-f-]{36})/) || cookie.match(/bk_session=([0-9a-f-]{36})/) || [])[1];
         const conn = sess ? await env.DB.prepare("SELECT id, user_id, scope, expires_at FROM connections WHERE id = ? AND platform = 'tiktok'").bind(sess).first().catch(() => null) : null;
@@ -1872,9 +1934,22 @@ async function handleRequestInner(request, env) {
 
         if (path.startsWith('/demo') && (expiryMs(conn.expires_at)??Infinity)<=Date.now())
           return page('Akses TikTok kedaluwarsa','<p role="alert">Hubungkan ulang akun untuk melanjutkan.</p><a href="/auth/tiktok/start">Hubungkan ulang TikTok</a>');
+
+        if (path === '/dashboard/tiktok/creator-info' && method === 'GET') {
+          if (!googleUser) return fail(401, 'unauthorized', 'Masuk dulu untuk membaca creator-info TikTok');
+          const dest = await ownedDestination(env, googleUser.id, url.searchParams.get('destination_id') || '');
+          if (!dest || dest.platform !== 'tiktok') return fail(404, 'not_found', 'Akun TikTok tidak ditemukan');
+          if (await isAccountPlanSuspended(env, dest).catch(() => false)) return fail(422, 'account_plan_inactive', 'Akun TikTok nonaktif karena batas paket; aktifkan akun ini dulu');
+          try {
+            const token = await connectionToken(env, 'tiktok', { connectionId: dest.connection_id, ownerUserId: googleUser.id, destination: dest });
+            if (!token) return fail(401, 'needs_reauth', 'TikTok belum terhubung atau token kedaluwarsa');
+            return json({ data: await tiktokCreatorInfo(token) });
+          } catch (err) { return fail(err.status || 502, err.code || 'tiktok_failed', err.message); }
+        }
         if (path === '/dashboard/schedule' && method === 'POST') {
           const form = await request.formData();
-          const caption = String(form.get('caption') || '').slice(0, 2200);
+          const caption = String(form.get('caption') || '');
+          if (caption.length > 4000) return page('Caption terlalu panjang', '<p role="alert">Caption maksimal 4000 karakter.</p><a href="/dashboard/compose">Kembali</a>');
           const mediaUrl = String(form.get('media_url') || form.get('photo') || '');
           if (mediaUrl) { try { validatePublicHttpsUrl(mediaUrl, 'media_url'); } catch (e) { return page('Media tidak valid', `<p role="alert">${escapeDemoText(e.message)}</p><a href="/demo">Kembali ke demo</a>`); } }
           const whenRaw = String(form.get('scheduled_at') || form.get('at') || '');
@@ -1884,6 +1959,22 @@ async function handleRequestInner(request, env) {
           let dest = wantedDest
             ? await ownedDestination(env, googleUser?.id, wantedDest)
             : await env.DB.prepare("SELECT * FROM destinations WHERE platform = 'tiktok' AND user_id = ? ORDER BY created_at DESC").bind(googleUser?.id || '').first().catch(() => null);
+          let targetOptions = {};
+          try { targetOptions = normalizeTargetOptions(JSON.parse(String(form.get('target_options') || '{}'))); }
+          catch (e) { return page('Opsi TikTok tidak valid', `<p role="alert">${escapeDemoText(e.message)}</p><a href="/dashboard/compose">Kembali</a>`); }
+          if (dest?.platform === 'tiktok') {
+            const opt = targetOptions[dest.id] || {};
+            const isVideo = opt.media_type === 'video' || /\.(mp4|mov|webm)(?:\?|$)/i.test(mediaUrl);
+            if (opt.music_usage_confirmed !== true || (!opt.privacy_level && (opt.post_mode !== 'MEDIA_UPLOAD' || !isVideo))) {
+              return page('Pilihan TikTok belum lengkap', '<p role="alert">Pilih privasi dari creator-info dan setujui Music Usage Confirmation sebelum menjadwalkan.</p><a href="/dashboard/compose">Kembali</a>');
+            }
+            if ((opt.brand_content_toggle || opt.brand_organic_toggle) && opt.privacy_level === 'SELF_ONLY') {
+              return page('Disclosure TikTok tidak valid', '<p role="alert">Konten komersial tidak boleh SELF_ONLY.</p><a href="/dashboard/compose">Kembali</a>');
+            }
+            if (await isAccountPlanSuspended(env, dest).catch(() => false)) {
+              return page('Akun nonaktif', '<p role="alert">Akun TikTok nonaktif karena batas paket; aktifkan akun ini dulu.</p><a href="/dashboard/accounts">Periksa akun</a>');
+            }
+          }
           if (!dest) {
             dest = await withAccountQuotaLock(env, googleUser?.id || null, async () => {
               await assertAccountLimit(env, googleUser?.id);
@@ -1897,8 +1988,9 @@ async function handleRequestInner(request, env) {
           catch (e) { return page('Kuota tercapai', `<p role="alert">${escapeDemoText(e.message)}</p><a href="/demo">Kembali ke demo</a>`); }
           const postId = crypto.randomUUID();
           try {
-            await env.DB.prepare('INSERT INTO posts (id, text, media_url, destination_ids, caption_variants, status, user_id, workspace_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-              .bind(postId, caption, mediaUrl, JSON.stringify([dest.id]), '{}', 'draft', googleUser?.id || null, dest.workspace_id || null, now(), now()).run();
+            await ensurePostSchema(env);
+            await env.DB.prepare('INSERT INTO posts (id, text, media_url, destination_ids, caption_variants, target_options, status, user_id, workspace_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+              .bind(postId, caption, mediaUrl, JSON.stringify([dest.id]), '{}', JSON.stringify(targetOptions), 'draft', googleUser?.id || null, dest.workspace_id || null, now(), now()).run();
           } catch (e) { await releasePostQuota(env, googleUser?.id, 1); throw e; }
           const post = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(postId).first();
           await schedulePost(env, post, when.toISOString());
@@ -1951,14 +2043,15 @@ async function handleRequestInner(request, env) {
         }
         if (path === '/demo/publish' && method === 'POST') {
           const form = await request.formData();
-          const caption = String(form.get('caption') || '').slice(0, 2200);
+          const caption = String(form.get('caption') || '');
+          if (caption.length > 4000) return page('Caption terlalu panjang', '<p role="alert">Caption maksimal 4000 karakter.</p><a href="/dashboard/compose">Kembali</a>');
           const mediaUrl = String(form.get('media_url') || ''); const mode = form.get('mode') === 'MEDIA_UPLOAD' ? 'MEDIA_UPLOAD' : 'DIRECT_POST';
           try {
             const granted=grantList(conn.scope);
             if (granted.length && !granted.includes(mode==='MEDIA_UPLOAD'?'video.upload':'video.publish'))
               throw needsReauth(reconnectMessage);
             // Demo terikat koneksi cookie demo ini saja, bukan fallback global.
-            const result = await sendToPlatform(env, { platform: 'tiktok', chat_id: null, connection_id: conn.id, user_id: conn.user_id || null }, { media_url: mediaUrl, caption_variants: '{}', post_mode: mode }, caption);
+            const result = await sendToPlatform(env, { platform: 'tiktok', chat_id: null, connection_id: conn.id, user_id: conn.user_id || null }, { media_url: mediaUrl, caption_variants: '{}', post_mode: mode, options: { post_mode: mode, privacy_level: String(form.get('privacy_level') || ''), music_usage_confirmed: form.get('music_usage_confirmed') === '1' } }, caption);
             return page('Hasil terbit', '<p>Terkirim ke TikTok. Periksa pemrosesan sebelum mengirim ulang.</p>' + demoStatus(null, result.provider_message_id));
           } catch (err) {
             if (err.code==='needs_reauth') return page('Periksa izin TikTok','<p role="alert">Periksa izin draf atau publikasi untuk akun ini.</p><a href="/auth/tiktok/start">Hubungkan ulang TikTok</a>');
@@ -2067,6 +2160,9 @@ async function handleRequestInner(request, env) {
           { name: 'upload_media_url', description: 'Tambah media dari URL publik HTTPS tanpa menyalin byte (berfungsi tanpa R2)', inputSchema: { type: 'object', properties: { url: { type: 'string' }, workspace_id: { type: 'string' }, filename: { type: 'string' }, content_type: { type: 'string' }, size_bytes: { type: 'number' }, alt_text: { type: 'string' }, width: { type: 'number' }, height: { type: 'number' } }, required: ['url'] } },
           { name: 'reply_comment', description: 'Balas komentar; platform facebook/instagram/threads', inputSchema: { type: 'object', properties: { platform: { type: 'string' }, id: { type: 'string' }, comment_id: { type: 'string' }, post_id: { type: 'string' }, text: { type: 'string' }, destination_id: { type: 'string' } }, required: ['text'] } },
           { name: 'send_dm', description: 'Kirim DM Facebook/Instagram ke penerima', inputSchema: { type: 'object', properties: { platform: { type: 'string' }, recipient_id: { type: 'string' }, conversation_id: { type: 'string' }, destination_id: { type: 'string' }, text: { type: 'string' } }, required: ['text'] } },
+          { name:'preview_account_move',description:'Pratinjau pindah akun antar-profile',inputSchema:{type:'object',properties:{account_id:{type:'string'},profile_id:{type:'string'}},required:['account_id']} },
+          { name:'move_account',description:'Pindah akun ke profile lain milik pemilik yang sama',inputSchema:{type:'object',properties:{account_id:{type:'string'},profile_id:{type:'string'}},required:['account_id','profile_id']} },
+          { name:'activate_account',description:'Aktifkan akun tersuspensi batas paket',inputSchema:{type:'object',properties:{account_id:{type:'string'},replace_account_id:{type:'string'}},required:['account_id']} },
           { name: 'disconnect_account', description: 'Putuskan akun', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'delete_idea', description: 'Hapus ide', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'delete_link', description: 'Hapus link', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
@@ -2171,6 +2267,9 @@ async function handleRequestInner(request, env) {
           if (name === 'invite_workspace_member') route = ['POST', `/v1/workspaces/${encodeURIComponent(args.workspace_id || 'main')}/invites`];
           if (name === 'revoke_connect_link') route = ['DELETE', `/v1/connect-links/${encodeURIComponent(args.id || '')}`];
           if (name === 'publish_post') route = ['POST', `/v1/posts/${encodeURIComponent(args.id || '')}/publish-now`]; if (name === 'schedule_post') route = ['POST', `/v1/posts/${encodeURIComponent(args.id || '')}/schedule`]; if (name === 'get_post_status') route = ['GET', `/v1/posts/${encodeURIComponent(args.id || '')}`]; if (name === 'cancel_scheduled') route = ['POST', `/v1/posts/${encodeURIComponent(args.id || '')}/cancel`]; if (name === 'get_post') route = ['GET', `/v1/posts/${encodeURIComponent(args.id || '')}`]; if (name === 'update_post') route = ['PATCH', `/v1/posts/${encodeURIComponent(args.id || '')}`]; if (name === 'retry_delivery') route = ['POST', `/v1/deliveries/${encodeURIComponent(args.id || '')}/retry`]; if (name === 'check_api_quota') route = ['GET', `/v1/accounts/${encodeURIComponent(args.id || '')}/quota`]; if (name === 'disconnect_account') route = ['DELETE', `/v1/accounts/${encodeURIComponent(args.id || '')}`]; if (name === 'delete_idea') route = ['DELETE', `/v1/ideas/${encodeURIComponent(args.id || '')}`]; if (name === 'update_idea') route = ['PATCH', `/v1/ideas/${encodeURIComponent(args.id || '')}`]; if (name === 'move_idea') route = ['POST', `/v1/ideas/${encodeURIComponent(args.id || '')}/move`]; if (name === 'idea_to_post') route = ['POST', `/v1/ideas/${encodeURIComponent(args.id || '')}/to-post`]; if (name === 'delete_link') route = ['DELETE', `/v1/links/${encodeURIComponent(args.id || '')}`]; if (name === 'update_link') route = ['PATCH', `/v1/links/${encodeURIComponent(args.id || '')}`]; if (name === 'link_stats') route = ['GET', `/v1/links/${encodeURIComponent(args.id || '')}/stats`]; if (name === 'update_automation') route = ['PATCH', `/v1/automations/${encodeURIComponent(args.id || '')}`]; if (name === 'delete_automation') route = ['DELETE', `/v1/automations/${encodeURIComponent(args.id || '')}`]; if (name === 'delete_webhook') route = ['DELETE', `/v1/webhooks/${encodeURIComponent(args.id || '')}`]; if (name === 'delete_post') route = ['DELETE', `/v1/posts/${encodeURIComponent(args.id || '')}`];
+          if (name === 'preview_account_move') route = ['GET', `/v1/accounts/${encodeURIComponent(args.account_id || '')}/move-preview${args.profile_id ? '?profile_id='+encodeURIComponent(args.profile_id) : ''}`];
+          if (name === 'move_account') route = ['POST', `/v1/accounts/${encodeURIComponent(args.account_id || '')}/move`];
+          if (name === 'activate_account') route = ['POST', `/v1/accounts/${encodeURIComponent(args.account_id || '')}/activate`];
           if (name === 'retry_post') route = ['POST', `/v1/posts/${encodeURIComponent(args.id || '')}/retry`];
           if (name === 'remove_post') route = ['POST', `/v1/posts/${encodeURIComponent(args.id || '')}/remove`];
           if (name === 'delete_media') route = ['DELETE', `/v1/media/${encodeURIComponent(args.id || '')}`];
@@ -3840,6 +3939,22 @@ async function handleRequestInner(request, env) {
         } catch (err) { return fail(err.status || (err.code === 'needs_reauth' ? 401 : 502), err.code || 'failed', err.message + (platform === 'instagram' ? ' (kirim DM Instagram butuh izin instagram_manage_messages dan jendela 24 jam)' : ' (kirim DM butuh izin pages_messaging dan jendela 24 jam)')); }
       }
 
+
+      const accountMovePreviewMatch = path.match(/^\/v1\/accounts\/([^/]+)\/move-preview$/);
+      if (accountMovePreviewMatch && method === 'GET') {
+        try { return json({ data: await accountMovePreview(env, apiUserId, decodeURIComponent(accountMovePreviewMatch[1]), url.searchParams.get('profile_id') || undefined) }); }
+        catch (err) { return fail(err.status || 400, err.code || 'account_move_preview_failed', err.message); }
+      }
+      const accountMoveMatch = path.match(/^\/v1\/accounts\/([^/]+)\/move$/);
+      if (accountMoveMatch && method === 'POST') {
+        try { return json({ data: await moveAccount(env, apiUserId, decodeURIComponent(accountMoveMatch[1]), body.profile_id || body.workspace_id) }); }
+        catch (err) { return fail(err.status || 400, err.code || 'account_move_failed', err.message); }
+      }
+      const accountActivateMatch = path.match(/^\/v1\/accounts\/([^/]+)\/activate$/);
+      if (accountActivateMatch && method === 'POST') {
+        try { return json({ data: await activateAccount(env, apiUserId, decodeURIComponent(accountActivateMatch[1]), body.replace_account_id || body.replace_destination_id || null) }); }
+        catch (err) { return fail(err.status || 400, err.code || 'account_activate_failed', err.message); }
+      }
       const delAcc = path.match(/^\/v1\/accounts\/([^/]+)$/);
       if (delAcc && method === 'GET' && !['sync-meta','sync-threads','sync-youtube','sync-linkedin','sync-pinterest'].includes(delAcc[1])) {
         const account = await getAccount(env, apiUserId, decodeURIComponent(delAcc[1]));
@@ -4043,6 +4158,20 @@ async function handleRequestInner(request, env) {
         for (const id of body.destination_ids) destRows.push(await ownedDestination(env, apiUserId, id));
         if (new Set(destRows.map((d) => d.workspace_id || '')).size > 1) {
           return await idemFail(400, 'mixed_workspaces', 'Semua tujuan satu post wajib dari workspace yang sama');
+        }
+        for (const dest of destRows) {
+          if (await isAccountPlanSuspended(env, dest).catch(() => false)) return await idemFail(422, 'account_plan_inactive', 'Akun nonaktif karena batas paket; aktifkan akun ini dulu');
+          if (dest.platform === 'tiktok' && (body.scheduled_at || body.queue || body.publish_now)) {
+            const opt = body.target_options[dest.id] || {};
+            const media = body.target_media[dest.id] || body.media_items;
+            const isVideo = opt.media_type === 'video' || media[0]?.type === 'video' || /\.(mp4|mov|webm)(?:\?|$)/i.test(media[0]?.url || '');
+            if (opt.music_usage_confirmed !== true || (!opt.privacy_level && (opt.post_mode !== 'MEDIA_UPLOAD' || !isVideo))) {
+              return await idemFail(422, 'tiktok_choices_required', 'Pilih privasi TikTok dari creator-info dan setujui Music Usage Confirmation; tidak ada pilihan bawaan');
+            }
+            if ((opt.brand_content_toggle || opt.brand_organic_toggle) && opt.privacy_level === 'SELF_ONLY') {
+              return await idemFail(422, 'tiktok_disclosure_private', 'Konten komersial TikTok tidak boleh SELF_ONLY');
+            }
+          }
         }
         try { validatePostContentForDestinations({ mediaItems: body.media_items, targetMedia: body.target_media, threadParts: body.thread_parts, targetOptions: body.target_options }, destRows); }
         catch (err) { return await idemFail(err.status || 422, err.code || 'unsupported_post_content', err.message); }

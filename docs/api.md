@@ -225,7 +225,7 @@ curl "localhost:3210/v1/shopee/products/<id>/stats?days=30" -H "Authorization: B
 
 ## MCP, role workspace, dan header keamanan
 
-- MCP menyediakan 161 tools; daftar lengkap ada di `docs/mcp-tools.md`.
+- MCP menyediakan 164 tools; daftar lengkap ada di `docs/mcp-tools.md`.
 - Role workspace: owner semua izin; admin operasional termasuk undang/hapus
   member dan otomasi, tetapi tidak billing, hapus workspace, atau kelola
   admin lain; member membaca serta membuat/mengubah/menerbitkan post, ide,
@@ -260,7 +260,7 @@ Pembuatan, daftar, dan penonaktifan voucher hanya untuk API key scope
 `admin`: `POST|GET /v1/billing/vouchers` dan
 `DELETE /v1/billing/vouchers/{code}`. MCP menyediakan
 `validate_voucher`, `create_billing_invoice`, `list_billing_invoices`,
-`get_billing_invoice`, dan `cancel_billing_invoice`; total 161 tools.
+`get_billing_invoice`, dan `cancel_billing_invoice`; total 164 tools.
 
 ## Monitoring error
 
@@ -477,10 +477,25 @@ DIRECT_POST/MEDIA_UPLOAD, `auto_add_music`, disclosure
 `video_cover_timestamp_ms`. Retry hanya aman setelah publish status
 resmi FAILED. Katalog musik, komentar, demografi, dan sisa kuota tidak
 dibuka scope kreator saat ini; endpoint terkait menyatakan batas itu.
-Privasi efektif tetap SELF_ONLY sampai audit TikTok lolos dan konfigurasi
-operator diubah.
+Compose menampilkan creator-info resmi per akun. Privasi wajib dipilih
+pemilik dari `privacy_level_options`; tidak ada pilihan bawaan. Toggle
+komentar, Duet, dan Stitch mengikuti batas creator-info. Disclosure
+`brand_organic_toggle`/`brand_content_toggle`, label `is_aigc`, cover
+video `video_cover_timestamp_ms`, cover foto `photo_cover_index`, mode
+draf/direct, dan `music_usage_confirmed: true` wajib untuk jadwal atau
+terbit. Judul foto maksimal 90, deskripsi foto 4000, dan caption video
+2200 karakter. Sandbox tetap dibatasi TikTok sampai audit lolos.
 
-Opsi TikTok tambahan: `privacy_level`, `description`, dan `is_aigc`.
-Direct Post memeriksa creator-info lebih dulu; draf video memakai
-endpoint inbox resmi dan foto memakai title/description sesuai batas
-TikTok. Token TikTok diperbarui otomatis dari refresh token berotasi.
+Delivery TikTok berstatus `publishing` setelah publish_id diterima.
+Cron memeriksa publish status resmi berkala dengan jeda per delivery:
+PUBLISH_COMPLETE atau SEND_TO_USER_INBOX menjadi published dan menyimpan
+ID post aktual bila diberikan; FAILED menjadi failed dan baru saat itu
+retry aman. Status proses tidak pernah di-retry otomatis.
+
+Akun dapat dipindah antar-profile milik pemilik yang sama lewat
+`GET /v1/accounts/{id}/move-preview` dan `POST /v1/accounts/{id}/move`
+dengan `profile_id`. Komentar, percakapan, dan otomasi ikut; post lama
+tetap di profile asal; akun dengan post terjadwal ditolak 409. Akun di
+atas batas paket berstatus `plan_suspended`, tidak diterbitkan, dan dapat
+diaktifkan lewat `POST /v1/accounts/{id}/activate`, opsional dengan
+`replace_account_id`.

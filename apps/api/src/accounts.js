@@ -22,6 +22,8 @@ export async function ensureAccountSchema(env) {
   for (const [table, col, type] of [
     ['destinations', 'metadata', 'TEXT'], ['destinations', 'user_id', 'TEXT'],
     ['destinations', 'workspace_id', 'TEXT'], ['destinations', 'connection_id', 'TEXT'],
+    ['destinations', 'plan_suspended', 'INTEGER NOT NULL DEFAULT 0'],
+    ['destinations', 'plan_activated_at', 'TEXT'],
     ['connections', 'external_id', 'TEXT'], ['connections', 'user_id', 'TEXT'],
     ['connections', 'workspace_id', 'TEXT'], ['connections', 'updated_at', 'TEXT'],
     ['users', 'plan', 'TEXT'], ['users', 'plan_expires_at', 'TEXT'],
@@ -113,6 +115,138 @@ export async function planForUser(env, userId) {
   return { plan: 'free', plan_label: PLAN_LABELS.free, account_limit: PLAN_ACCOUNT_LIMITS.free, trial_active: false };
 }
 
+
+export function planSuspendedIds(destinations, limit) {
+  const rows = [...(destinations || [])];
+  if (rows.length <= limit) return new Set();
+  rows.sort((a, b) =>
+    Number(Boolean(a.plan_suspended)) - Number(Boolean(b.plan_suspended)) ||
+    String(b.plan_activated_at || '').localeCompare(String(a.plan_activated_at || '')) ||
+    String(a.created_at || '').localeCompare(String(b.created_at || '')) ||
+    String(a.id).localeCompare(String(b.id)));
+  return new Set(rows.slice(limit).map((row) => row.id));
+}
+
+export async function isAccountPlanSuspended(env, destination) {
+  if (!destination?.id) return false;
+  await ensureAccountSchema(env).catch(() => {});
+  const ownerId = destination.user_id || await legacyOwnerId(env);
+  if (!ownerId) return false;
+  const { results } = await env.DB.prepare(
+    'SELECT id, user_id, workspace_id, created_at, plan_suspended, plan_activated_at FROM destinations WHERE user_id = ? OR ((user_id IS NULL OR user_id = \'\') AND (workspace_id IS NULL OR workspace_id = \'\'))'
+  ).bind(ownerId).all().catch(() => ({ results: [] }));
+  const owned = (results || []).filter((row) => row.user_id === ownerId || isLegacyRow(row));
+  const plan = await planForUser(env, ownerId);
+  return planSuspendedIds(owned, plan.account_limit).has(destination.id);
+}
+
+async function ownedAccountForMove(env, userId, accountId) {
+  await ensureAccountSchema(env);
+  const dest = await env.DB.prepare('SELECT * FROM destinations WHERE id = ?').bind(accountId).first().catch(() => null);
+  if (!dest) throw err('Akun tidak ditemukan', 'not_found', 404);
+  const ownerId = dest.user_id || (isLegacyRow(dest) ? await legacyOwnerId(env) : null);
+  if (!ownerId || ownerId !== userId) throw err('Hanya pemilik akun yang dapat memindahkan atau mengaktifkan akun ini', 'owner_key_required', 403);
+  return { dest, ownerId };
+}
+
+async function targetProfile(env, userId, profileId) {
+  const key = String(profileId || '').trim();
+  if (!key) throw err('profile_id wajib diisi', 'invalid_profile', 400);
+  if (key === 'main') return ensureMainWorkspace(env, userId);
+  const row = await env.DB.prepare(
+    'SELECT * FROM workspaces WHERE user_id = ? AND (id = ? OR external_id = ?) ORDER BY (id = ?) DESC LIMIT 1'
+  ).bind(userId, key, key, key).first().catch(() => null);
+  if (!row) throw err('Profile tujuan tidak ditemukan untuk pemilik ini', 'profile_not_found', 404);
+  return row;
+}
+
+async function countIfTable(env, sql, binds) {
+  const row = await env.DB.prepare(sql).bind(...binds).first().catch(() => null);
+  return Number(row?.n || 0);
+}
+
+export async function accountMovePreview(env, userId, accountId, profileId = null) {
+  const { dest } = await ownedAccountForMove(env, userId, accountId);
+  const target = profileId ? await targetProfile(env, userId, profileId) : null;
+  const [comments, conversations, automations, postsStaying, scheduledPosts] = await Promise.all([
+    countIfTable(env, 'SELECT COUNT(*) AS n FROM engagement_comments WHERE destination_id = ?', [dest.id]),
+    countIfTable(env, 'SELECT COUNT(*) AS n FROM engagement_conversations WHERE destination_id = ?', [dest.id]),
+    countIfTable(env, 'SELECT COUNT(*) AS n FROM automations WHERE destination_id = ?', [dest.id]),
+    countIfTable(env, 'SELECT COUNT(*) AS n FROM deliveries WHERE destination_id = ?', [dest.id]),
+    countIfTable(env, "SELECT COUNT(*) AS n FROM deliveries WHERE destination_id = ? AND status IN ('scheduled','retry_wait','sending')", [dest.id]),
+  ]);
+  return {
+    account_id: dest.id, platform: dest.platform,
+    from_profile_id: dest.workspace_id || null,
+    to_profile_id: target?.id || null,
+    comments, conversations, automations,
+    card_images_moved: 0, card_images_copied: 0,
+    posts_staying: postsStaying, scheduled_posts: scheduledPosts,
+    ai_agents: 0, ai_automations: 0,
+    can_move: scheduledPosts === 0,
+    blocked_reason: scheduledPosts ? 'account_has_scheduled_posts' : null,
+  };
+}
+
+export async function moveAccount(env, userId, accountId, profileId) {
+  const { dest, ownerId } = await ownedAccountForMove(env, userId, accountId);
+  const target = await targetProfile(env, userId, profileId);
+  const preview = await accountMovePreview(env, userId, accountId, target.id);
+  if (!preview.can_move) throw err('Akun masih memiliki post terjadwal; tayangkan atau batalkan dulu', 'account_has_scheduled_posts', 409);
+  if (dest.workspace_id === target.id) return { ...preview, moved: false, account: await getAccount(env, userId, dest.id) };
+  const stamp = new Date().toISOString();
+  const writes = [
+    env.DB.prepare('UPDATE destinations SET workspace_id = ?, user_id = ?, updated_at = ? WHERE id = ? AND user_id IS ? AND workspace_id IS ?')
+      .bind(target.id, ownerId, stamp, dest.id, dest.user_id ?? null, dest.workspace_id ?? null),
+  ];
+  for (const table of ['engagement_comments','engagement_conversations','engagement_messages','engagement_syncs','automations']) {
+    const exists = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").bind(table).first().catch(() => null);
+    if (exists) writes.push(env.DB.prepare(`UPDATE ${table} SET workspace_id = ? WHERE destination_id = ? AND user_id = ?`)
+      .bind(target.id, dest.id, ownerId));
+  }
+  if (dest.connection_id) {
+    const rest = await env.DB.prepare('SELECT COUNT(*) AS n FROM destinations WHERE connection_id = ? AND id <> ?')
+      .bind(dest.connection_id, dest.id).first().catch(() => null);
+    if (!rest?.n) writes.push(env.DB.prepare('UPDATE connections SET workspace_id = ?, user_id = ?, updated_at = ? WHERE id = ?')
+      .bind(target.id, ownerId, stamp, dest.connection_id));
+  }
+  let results;
+  try { results = await env.DB.batch(writes); }
+  catch { throw err('Akun berubah saat dipindahkan; periksa lalu coba lagi', 'account_changed', 409); }
+  if ((results?.[0]?.meta?.changes ?? 0) !== 1) throw err('Akun berubah saat dipindahkan; periksa lalu coba lagi', 'account_changed', 409);
+  return { ...preview, moved: true, account: await getAccount(env, userId, dest.id) };
+}
+
+export async function activateAccount(env, userId, accountId, replaceAccountId = null) {
+  const { dest, ownerId } = await ownedAccountForMove(env, userId, accountId);
+  const plan = await planForUser(env, ownerId);
+  const { results } = await env.DB.prepare('SELECT * FROM destinations WHERE user_id = ? OR ((user_id IS NULL OR user_id = \'\') AND (workspace_id IS NULL OR workspace_id = \'\'))')
+    .bind(ownerId).all().catch(() => ({ results: [] }));
+  const owned = (results || []).filter((row) => row.user_id === ownerId || isLegacyRow(row));
+  const suspended = planSuspendedIds(owned, plan.account_limit);
+  if (!suspended.has(dest.id)) return { activated: false, already_active: true, account: await getAccount(env, userId, dest.id) };
+  let replacement = null;
+  if (replaceAccountId) {
+    replacement = owned.find((row) => row.id === String(replaceAccountId)) || null;
+    if (!replacement || replacement.id === dest.id || suspended.has(replacement.id)) {
+      throw err('replace_account_id wajib akun aktif milik pemilik yang sama', 'invalid_replacement_account', 422);
+    }
+  } else {
+    replacement = owned.filter((row) => !suspended.has(row.id))
+      .sort((a,b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))[0] || null;
+  }
+  if (!replacement) throw err('Tidak ada akun aktif yang dapat diganti', 'account_limit_reached', 409);
+  const stamp = new Date().toISOString();
+  const results2 = await env.DB.batch([
+    env.DB.prepare('UPDATE destinations SET plan_suspended = 1, updated_at = ? WHERE id = ? AND user_id IS ?')
+      .bind(stamp, replacement.id, replacement.user_id ?? null),
+    env.DB.prepare('UPDATE destinations SET plan_suspended = 0, plan_activated_at = ?, user_id = ?, updated_at = ? WHERE id = ? AND user_id IS ?')
+      .bind(stamp, ownerId, stamp, dest.id, dest.user_id ?? null),
+  ]);
+  if (results2.some((row) => (row?.meta?.changes ?? 0) !== 1)) throw err('Akun berubah saat diaktifkan; periksa lalu coba lagi', 'account_changed', 409);
+  return { activated: true, replaced_account_id: replacement.id, account: await getAccount(env, userId, dest.id) };
+}
+
 function accountStatus(dest, conn) {
   const ms=expiryMs(conn?.expires_at);
   const expiresAt=ms===null?null:new Date(ms).toISOString();
@@ -154,6 +288,19 @@ export async function listAccounts(env, user, { platform, page, limit, search, s
     const rows=await env.DB.prepare("SELECT destination_id,max(updated_at) AS rejected FROM deliveries d WHERE status='needs_reauth' AND destination_id IN (SELECT value FROM json_each(?)) AND NOT EXISTS (SELECT 1 FROM deliveries p WHERE p.destination_id=d.destination_id AND p.status='published' AND coalesce(p.published_at,p.updated_at)>d.updated_at) GROUP BY destination_id").bind(JSON.stringify(mine.map(d=>d.id))).all().catch(()=>null);
     for (const row of rows?.results||[]) denied.set(row.destination_id,row.rejected);
   }
+  const planForList = await planForUser(env, userId);
+  const ownerGroups = new Map();
+  for (const d of dests || []) {
+    const owner = d.user_id || (isLegacyRow(d) ? legacyOwner : null);
+    if (!owner) continue;
+    if (!ownerGroups.has(owner)) ownerGroups.set(owner, []);
+    ownerGroups.get(owner).push(d);
+  }
+  const suspendedIds = new Set();
+  for (const [owner, rows] of ownerGroups) {
+    const ownerPlan = owner === userId ? planForList : await planForUser(env, owner);
+    for (const id of planSuspendedIds(rows, ownerPlan.account_limit)) suspendedIds.add(id);
+  }
   let accounts = mine.map((d) => {
     let metadata = null;
     try { metadata = d.metadata ? JSON.parse(d.metadata) : null; } catch (e) {}
@@ -170,16 +317,20 @@ export async function listAccounts(env, user, { platform, page, limit, search, s
       workspace_id: d.workspace_id || null,
       legacy: !d.user_id && !d.workspace_id,
       picture_url: metadata?.picture_url || metadata?.profile_picture_url || metadata?.avatar_url || null,
-      ...accountStatus(d, conn),
+      ...(suspendedIds.has(d.id)
+        ? { status: 'plan_suspended', status_label: 'Nonaktif karena batas paket', token_expires_at: accountStatus(d, conn).token_expires_at, token_expired: accountStatus(d, conn).token_expired }
+        : accountStatus(d, conn)),
+      plan_suspended: suspendedIds.has(d.id),
       publishing_access:Date.parse(denied.get(d.id))>=Math.max(Date.parse(conn?.created_at)||0,Date.parse(conn?.updated_at)||0)?'reconnect':
         publishingAccess(d,d.connection_id?connById.get(d.connection_id):null),
     };
   });
   // Ringkasan paket selalu dari seluruh akun, bukan hasil filter/halaman.
-  const plan = await planForUser(env, userId);
+  const plan = planForList;
   const active = accounts.filter((a) => a.status === 'active').length;
   const summary = {
     active_accounts: active,
+    suspended_accounts: accounts.filter((a) => a.plan_suspended).length,
     total_accounts: accounts.length,
     account_limit: plan.account_limit,
     plan: plan.plan,

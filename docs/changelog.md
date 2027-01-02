@@ -2,6 +2,15 @@
 
 ## 2 Januari 2027
 
+- Compose TikTok sesuai audit resmi: creator-info tampil per akun,
+  privasi dipilih tanpa bawaan, toggle komentar/Duet/Stitch, disclosure
+  komersial, Music Usage Confirmation, label AI, batas caption, cover,
+  serta draf/direct. Rekonsiliasi publish status berkala mengubah
+  publishing menjadi published/failed dari status resmi tanpa retry
+  status proses. Move-preview, move akun antar-profile, dan activate
+  akun tersuspensi batas paket tersedia. OpenAPI 171 operasi, MCP 164
+  tools. Sandbox tetap dibatasi TikTok sampai audit lolos.
+
 - Perbaikan audit TikTok: refresh token berotasi, caption foto memakai
   title maksimal 90 dan description maksimal 4000, draf video memakai
   endpoint inbox resmi, creator-info menjadi gerbang Direct Post,

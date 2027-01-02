@@ -69,6 +69,11 @@ export function compose({destinations=[], slot, times, queueMessage, error}) {
         <label class="bk-field">URL media<input class="bk-input" type="url" inputmode="url" id="cp-url" placeholder="https://" aria-describedby="cp-media"></label>
         <p class="bk-help" id="cp-media"></p>
       </section>
+      <section class="bk-card cp-box cp-tiktok" id="cp-tiktok" aria-labelledby="cp-tiktok-title" hidden>
+        <h2 class="bk-heading" id="cp-tiktok-title">Pengaturan TikTok</h2>
+        <p class="bk-help">Creator-info dibaca langsung dari TikTok. Pilih privasi sendiri; tidak ada pilihan bawaan. Sandbox tetap dibatasi TikTok sampai audit lolos.</p>
+        <div id="cp-tiktok-panels" class="cp-box"></div>
+      </section>
       <section class="bk-card cp-box cp-preview" aria-labelledby="cp-preview">
         <h2 class="bk-heading" id="cp-preview">Pratinjau</h2>
         <p class="bk-help" id="cp-prompt">Pilih akun tujuan untuk melihat versi yang akan dikirim.</p>
