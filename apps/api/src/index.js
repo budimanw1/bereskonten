@@ -28,13 +28,13 @@ import {
   accountsView, workspacesView, membersView, integrationsView, mcpView,
 } from '../../web/src/account-views.js';
 import { termsPage, privacyPage } from '../../web/src/legal-pages.js';
-import { ensureWorkspaceSchema, listWorkspaces, createWorkspace, WORKSPACE_COLOURS } from './workspaces.js';
+import { ensureWorkspaceSchema, listWorkspaces, createWorkspace, WORKSPACE_COLOURS, listProfiles, createProfile, getProfileWorkspace, updateProfileWorkspace, deleteProfileWorkspace } from './workspaces.js';
 import { ensureMemberSchema, listMembers, inviteMember, revokeInvite, removeMember, acceptInvite, accessibleWorkspaces } from './workspace-members.js';
 import { listIdeas, createIdea, updateIdea, deleteIdea, moveIdea, listIdeaColumns, createIdeaColumn, updateIdeaColumn, deleteIdeaColumn, ideaToPost } from './ideas.js';
 import { calendarPosts, importPostsCsv, ensurePostSchema } from './calendar.js';
 import { listLinks, createLink, updateLink, deleteLink, linkStats, handleShortLink } from './links.js';
 import { listAutomations, createAutomation, updateAutomation, deleteAutomation, processComment, recordInboxEvent, verifyMetaSignature, listAutomationRuns, testAutomation, ensureAutomationSchema, automationAccountDisabled } from './automations.js';
-import { listAccounts, disconnectAccount, assertAccountLimit, withAccountQuotaLock, ensureAccountSchema, canAccessDestination, legacyOwnerId, planForUser } from './accounts.js';
+import { listAccounts, getAccount, disconnectAccount, assertAccountLimit, withAccountQuotaLock, ensureAccountSchema, canAccessDestination, legacyOwnerId, planForUser } from './accounts.js';
 import { ensureBackendHardeningSchema, checkApiKeyRecord, touchApiKeyLastUsed, validateScopes, serializeScopes, effectiveScopes, revokeApiKey, recordError, listErrorLogs, claimIdempotency, completeIdempotency, releaseIdempotency, pruneExpiredIdempotency, effectivePlan, assertQuota, reservePostQuota, releasePostQuota, quotaBackoff } from '../../../packages/shared/src/backend-hardening.js';
 import { listMedia, getMedia, deleteMedia, registerMediaFromUrl, uploadMedia, serveMedia, mediaStorageStatus } from './media-storage.js';
 import { emailProviderStatus } from './email-provider.js';
@@ -59,7 +59,8 @@ import {
 import { corsPreflight, withSecurityHeaders, trustedOrigin, enforceRequestBodyLimit, fetchPublicHttps, validatePublicHttpsUrl } from './http-security.js';
 import { permissionForRoute, RESOURCE_TABLES } from './route-permissions.js';
 import { canWorkspaceRole } from '../../../packages/shared/src/backend-hardening.js';
-import { CONNECT_PLATFORMS, createConnectLink, listConnectLinks, revokeConnectLink, resolveConnectToken, startConnectAttempt, connectContext, claimConnectAttempt, completeConnectAttempt, failConnectAttempt, connectPage, CONNECT_COOKIE_CLEAR, ensureConnectLinkSchema } from './connect-links.js';
+import { CONNECT_PLATFORMS, createConnectLink, listConnectLinks, revokeConnectLink, resolveConnectToken, startConnectAttempt, connectContext, claimConnectAttempt, completeConnectAttempt, failConnectAttempt, connectPage, CONNECT_COOKIE_CLEAR, ensureConnectLinkSchema, listRedirectOrigins, createRedirectOrigin, deleteRedirectOrigin, getConnectSettings, updateConnectSettings, connectRedirectUrl, normalizeConnectPlatform } from './connect-links.js';
+import { buildOpenApi } from './openapi.js';
 const PLATFORMS = ['telegram', 'instagram', 'tiktok', 'threads', 'youtube', 'facebook', 'x', 'pinterest', 'linkedin', 'discord'];
 const MAX_RETRIES = deliveryLimit;
 const RETRY_DELAYS_MS = [30_000, 120_000, 600_000];
@@ -537,6 +538,20 @@ function oauthStateOk(request, name, url) {
   return Boolean(cookie) && cookie === url.searchParams.get('state');
 }
 const connectInvalidPage = () => new Response(connectPage({ error: 'Tautan sambung tidak valid, sudah dipakai, dicabut, atau kedaluwarsa. Minta tautan baru ke pengelola akunmu.' }), { status: 410, headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': CONNECT_COOKIE_CLEAR } });
+// Selesai connect-link: kembali ke redirect_url klien bila originnya masih
+// terdaftar, selain itu halaman selesai BeresKonten seperti biasa.
+async function connectDoneResponse(env, ctx, platform, destinations, extraCookies = []) {
+  const headers = new Headers({ 'content-type': 'text/html; charset=utf-8' });
+  headers.append('set-cookie', CONNECT_COOKIE_CLEAR);
+  for (const cookie of extraCookies) headers.append('set-cookie', cookie);
+  const redirect = await connectRedirectUrl(env, ctx, { platform, destinations }).catch(() => null);
+  if (redirect) {
+    headers.set('location', redirect);
+    headers.set('referrer-policy', 'no-referrer');
+    return new Response(null, { status: 302, headers });
+  }
+  return new Response(connectPage({ link: { platform }, done: true, destinations }), { headers });
+}
 async function destinationByPlatform(env, platform, destinationId, ownerUserId = null) {
   let d = null;
   if (destinationId) {
@@ -1012,8 +1027,13 @@ async function enforceWorkspaceRoute(env, request, url, path) {
     } catch { payload = {}; }
     workspaceId = workspaceId || payload.workspace_id || payload.workspaceId || null;
   }
-  const wsMatch = path.match(/^\/v1\/workspaces\/([^/]+)/);
-  if (!workspaceId && wsMatch && wsMatch[1] !== 'main') workspaceId = decodeURIComponent(wsMatch[1]);
+  const wsMatch = path.match(/^\/v1\/(?:workspaces|profiles)\/([^/]+)/);
+  // Segmen profile/workspace boleh external_id milik pemilik; gerbang role
+  // hanya untuk id workspace asli, external_id diperiksa modul owner-only.
+  if (!workspaceId && wsMatch && wsMatch[1] !== 'main'
+      && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(wsMatch[1])) {
+    workspaceId = decodeURIComponent(wsMatch[1]);
+  }
   // Workspace resource dari DB otoritatif: workspace_id=main/sendiri dari
   // request tidak boleh melewati gerbang role resource bersama.
   for (const [pattern, table] of RESOURCE_TABLES) {
@@ -1334,7 +1354,7 @@ async function handleRequestInner(request, env) {
         if (!synced?.length) return incompleteSync(env, connectCtx, connId);
         if (connectCtx) {
           if (!(await completeConnectAttempt(env, connectCtx))) return incompleteSync(env, connectCtx, connId);
-          return new Response(connectPage({ link: { platform: 'tiktok' }, done: true, destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': CONNECT_COOKIE_CLEAR } });
+          return connectDoneResponse(env, connectCtx, 'tiktok', synced);
         }
         const connCookie = `bk_tiktok_conn=${connId}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000`;
         if (loginUser) return new Response(null, { status: 302, headers: { location: '/dashboard?ok=TikTok+tersambung', 'set-cookie': connCookie } });
@@ -1944,7 +1964,7 @@ async function handleRequestInner(request, env) {
       if (!synced?.length) return incompleteSync(env, connectCtx, metaConnId);
       if (connectCtx) {
         if (!(await completeConnectAttempt(env, connectCtx))) return incompleteSync(env, connectCtx, metaConnId);
-        return new Response(connectPage({ link: { platform: 'meta' }, done: true, destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': CONNECT_COOKIE_CLEAR } });
+        return connectDoneResponse(env, connectCtx, 'meta', synced);
       }
       return new Response(metaCallbackPage({ ok: true, destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
     }
@@ -1996,7 +2016,7 @@ async function handleRequestInner(request, env) {
       if (!synced?.length) return incompleteSync(env, connectCtx, threadsConnId);
       if (connectCtx) {
         if (!(await completeConnectAttempt(env, connectCtx))) return incompleteSync(env, connectCtx, threadsConnId);
-        return new Response(connectPage({ link: { platform: 'threads' }, done: true, destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': CONNECT_COOKIE_CLEAR } });
+        return connectDoneResponse(env, connectCtx, 'threads', synced);
       }
       return new Response(metaCallbackPage({ ok: true, platform: 'Threads', destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
     }
@@ -2043,10 +2063,7 @@ async function handleRequestInner(request, env) {
       if (!synced?.length) return incompleteSync(env, connectCtx, connId);
       if (connectCtx) {
         if (!(await completeConnectAttempt(env, connectCtx))) return incompleteSync(env, connectCtx, connId);
-        const headers = new Headers({ 'content-type': 'text/html; charset=utf-8' });
-        headers.append('set-cookie', CONNECT_COOKIE_CLEAR);
-        headers.append('set-cookie', 'bk_yt_state=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax');
-        return new Response(connectPage({ link: { platform: 'youtube' }, done: true, destinations: synced }), { headers });
+        return connectDoneResponse(env, connectCtx, 'youtube', synced, ['bk_yt_state=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax']);
       }
       return new Response(metaCallbackPage({ ok: true, platform: 'YouTube', destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': 'bk_yt_state=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax' } });
     }
@@ -2092,10 +2109,7 @@ async function handleRequestInner(request, env) {
       if (!synced?.length) return incompleteSync(env, connectCtx, connId);
       if (connectCtx) {
         if (!(await completeConnectAttempt(env, connectCtx))) return incompleteSync(env, connectCtx, connId);
-        const headers = new Headers({ 'content-type': 'text/html; charset=utf-8' });
-        headers.append('set-cookie', CONNECT_COOKIE_CLEAR);
-        headers.append('set-cookie', clearState);
-        return new Response(connectPage({ link: { platform: 'linkedin' }, done: true, destinations: synced }), { headers });
+        return connectDoneResponse(env, connectCtx, 'linkedin', synced, [clearState]);
       }
       return new Response(metaCallbackPage({ ok: true, platform: 'LinkedIn', destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': clearState } });
     }
@@ -2141,10 +2155,7 @@ async function handleRequestInner(request, env) {
       if (!synced?.length) return incompleteSync(env, connectCtx, connId);
       if (connectCtx) {
         if (!(await completeConnectAttempt(env, connectCtx))) return incompleteSync(env, connectCtx, connId);
-        const headers = new Headers({ 'content-type': 'text/html; charset=utf-8' });
-        headers.append('set-cookie', CONNECT_COOKIE_CLEAR);
-        headers.append('set-cookie', clearState);
-        return new Response(connectPage({ link: { platform: 'pinterest' }, done: true, destinations: synced }), { headers });
+        return connectDoneResponse(env, connectCtx, 'pinterest', synced, [clearState]);
       }
       return new Response(metaCallbackPage({ ok: true, platform: 'Pinterest', destinations: synced }), { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': clearState } });
     }
@@ -2312,7 +2323,7 @@ async function handleRequestInner(request, env) {
         const keyOwner = await env.DB.prepare('SELECT id, email FROM users WHERE id = ?').bind(found.user_id).first().catch(() => null);
         return dispatchAdmin(keyOwner || { id: found.user_id }, 'api_key');
       }
-      if (path === '/v1/openapi.json') return json({ openapi: '3.1.0', info: { title: 'BeresKonten API', version: '0.1.0' }, endpoints: ENDPOINTS });
+      if (path === '/v1/openapi.json') { if (method !== 'GET' && method !== 'HEAD') return fail(405, 'method_not_allowed', 'OpenAPI hanya bisa dibaca'); return json(buildOpenApi(url.origin)); }
       // REST /v1 selalu wajib API key. Key dari dashboard terikat user
       // pemiliknya; key lama/master tanpa user tidak bisa akses data per-user.
       let apiUserId = null;
@@ -2752,6 +2763,87 @@ async function handleRequestInner(request, env) {
       }
       if (path === '/v1/feed' && method === 'GET') return handleRequest(new Request(url.origin + '/v1/threads/posts?' + url.searchParams, { headers: { authorization: request.headers.get('authorization') || '' } }), env);
       if (path === '/v1/mentions' && method === 'GET') return handleRequest(new Request(url.origin + '/v1/threads/mentions?' + url.searchParams, { headers: { authorization: request.headers.get('authorization') || '' } }), env);
+      if (path === '/v1/profiles' || path.startsWith('/v1/profiles/')) {
+        try {
+          if (path === '/v1/profiles' && method === 'GET') {
+            return json(await listProfiles(env, apiUserId, {
+              external_id: url.searchParams.get('external_id'),
+              limit: url.searchParams.get('limit'),
+              cursor: url.searchParams.get('cursor'),
+            }));
+          }
+          if (path === '/v1/profiles' && method === 'POST') {
+            const { profile, created } = await createProfile(env, apiUserId, body);
+            return json({ data: profile }, created ? 201 : 200);
+          }
+          const profileConnect = path.match(/^\/v1\/profiles\/([^/]+)\/connect-links$/);
+          if (profileConnect && method === 'POST') {
+            if (body.headless) return fail(422, 'headless_not_available', 'Headless connect belum tersedia. Gunakan tautan sambung biasa; klien memilih akun di halaman resmi platform.');
+            const profile = await getProfileWorkspace(env, apiUserId, decodeURIComponent(profileConnect[1]));
+            const requested = Array.isArray(body.platforms) && body.platforms.length
+              ? body.platforms : Object.keys(CONNECT_PLATFORMS);
+            const platforms = [];
+            for (const raw of requested) {
+              const name = String(raw || '').trim().toLowerCase();
+              if (name === 'x' || name === 'discord') {
+                return fail(422, 'platform_not_supported', `Platform ${name} belum didukung BeresKonten`);
+              }
+              const canonical = normalizeConnectPlatform(name === 'linkedin_page' ? 'linkedin' : name);
+              if (!canonical) return fail(400, 'invalid_platform', `Platform tidak dikenal: ${name}`);
+              if (!platforms.includes(canonical)) platforms.push(canonical);
+            }
+            const origin = trustedOrigin(request, url);
+            const links = [];
+            for (const platform of platforms) {
+              links.push(await createConnectLink(env, apiUserId, {
+                platform, workspace_id: profile.id, label: profile.name,
+                single_use: true, expires_minutes: 30,
+                redirect_url: body.redirect_url || null, state: body.state || null,
+              }, origin));
+            }
+            return json({ data: {
+              profile_id: profile.id, external_id: profile.external_id,
+              expires_at: links[0]?.expires_at || null,
+              connect_url: links.length === 1 ? links[0].connect_url : null,
+              links,
+            } }, 201);
+          }
+          const profileMatch = path.match(/^\/v1\/profiles\/([^/]+)$/);
+          if (profileMatch && method === 'GET') {
+            return json({ data: await getProfileWorkspace(env, apiUserId, decodeURIComponent(profileMatch[1])) });
+          }
+          if (profileMatch && method === 'PATCH') {
+            return json({ data: await updateProfileWorkspace(env, apiUserId, decodeURIComponent(profileMatch[1]), body) });
+          }
+          if (profileMatch && method === 'DELETE') {
+            return json({ data: await deleteProfileWorkspace(env, apiUserId, decodeURIComponent(profileMatch[1])) });
+          }
+        } catch (err) { return fail(err.status || 400, err.code || 'profiles_failed', err.message); }
+        return fail(405, 'method_not_allowed', 'Method tidak didukung untuk /v1/profiles');
+      }
+      if (path === '/v1/connect/redirect-origins' || path.startsWith('/v1/connect/redirect-origins/')
+          || path === '/v1/connect/settings') {
+        try {
+          if (path === '/v1/connect/redirect-origins' && method === 'GET') {
+            return json({ data: await listRedirectOrigins(env, apiUserId) });
+          }
+          if (path === '/v1/connect/redirect-origins' && method === 'POST') {
+            const { origin, created } = await createRedirectOrigin(env, apiUserId, body);
+            return json({ data: origin }, created ? 201 : 200);
+          }
+          const originMatch = path.match(/^\/v1\/connect\/redirect-origins\/([^/]+)$/);
+          if (originMatch && method === 'DELETE') {
+            return json({ data: await deleteRedirectOrigin(env, apiUserId, decodeURIComponent(originMatch[1])) });
+          }
+          if (path === '/v1/connect/settings' && method === 'GET') {
+            return json({ data: await getConnectSettings(env, apiUserId) });
+          }
+          if (path === '/v1/connect/settings' && method === 'PATCH') {
+            return json({ data: await updateConnectSettings(env, apiUserId, body) });
+          }
+        } catch (err) { return fail(err.status || 400, err.code || 'connect_settings_failed', err.message); }
+        return fail(405, 'method_not_allowed', 'Method tidak didukung untuk /v1/connect');
+      }
       if (path === '/v1/workspaces') {
         if (!apiUserId) return fail(403, 'api_key_not_bound_to_user', 'API key ini belum terikat user. Buat API key baru dari dashboard agar workspace terisolasi per user');
         if (method === 'GET') return json({ data: await listWorkspaces(env, apiUserId) });
@@ -2788,6 +2880,16 @@ async function handleRequestInner(request, env) {
           if (wsMembers[2] === 'invites' && method === 'DELETE' && wsMembers[3]) return json({ data: await revokeInvite(env, apiUser, wsId, decodeURIComponent(wsMembers[3])) });
         } catch (err) { return fail(err.status || 400, err.code || 'workspace_members_failed', err.message); }
         return fail(405, 'method_not_allowed', 'Method tidak didukung untuk anggota workspace');
+      }
+      const wsDetail = path.match(/^\/v1\/workspaces\/([^/]+)$/);
+      if (wsDetail) {
+        const wsId = decodeURIComponent(wsDetail[1]);
+        try {
+          if (method === 'GET') return json({ data: await getProfileWorkspace(env, apiUserId, wsId) });
+          if (method === 'PATCH') return json({ data: await updateProfileWorkspace(env, apiUserId, wsId, body) });
+          if (method === 'DELETE') return json({ data: await deleteProfileWorkspace(env, apiUserId, wsId) });
+        } catch (err) { return fail(err.status || 400, err.code || 'workspace_failed', err.message); }
+        return fail(405, 'method_not_allowed', 'Method tidak didukung untuk workspace ini');
       }
       if (path === '/v1/automations/run' && method === 'POST') {
         try {
@@ -2920,6 +3022,10 @@ async function handleRequestInner(request, env) {
         }
       }
       const delAcc = path.match(/^\/v1\/accounts\/([^/]+)$/);
+      if (delAcc && method === 'GET' && !['sync-meta','sync-threads','sync-youtube','sync-linkedin','sync-pinterest'].includes(delAcc[1])) {
+        const account = await getAccount(env, apiUserId, decodeURIComponent(delAcc[1]));
+        return account ? json({ data: account }) : fail(404, 'not_found', 'Akun tidak ditemukan untuk user ini');
+      }
       if (delAcc && method === 'DELETE') {
         try { return json(await disconnectAccount(env, apiUserId, decodeURIComponent(delAcc[1]))); }
         catch (err) { return fail(err.status || 400, err.code || 'failed', err.message); }

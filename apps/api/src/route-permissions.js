@@ -8,6 +8,8 @@ export function permissionForRoute(method, path) {
   if (/\/members|\/invites/.test(path) || path === '/dashboard/members') {
     return write ? 'members:invite' : 'members:read';
   }
+  if (/^\/v1\/profiles\/[^/]+\/connect-links$/.test(path)) return 'accounts:connect';
+  if (/^\/v1\/profiles/.test(path)) return write ? 'workspace:update' : 'workspace:read';
   if (/^\/v1\/connect-links/.test(path) || path.includes('/connect-link')) {
     return write ? 'accounts:connect' : 'accounts:read';
   }
@@ -15,8 +17,7 @@ export function permissionForRoute(method, path) {
     if (!write) return 'accounts:read';
     return m === 'DELETE' || path.includes('disconnect') ? 'accounts:disconnect' : 'accounts:connect';
   }
-  if (path === '/v1/inbox' || path === '/v1/comments') return 'inbox:read';
-  if (path === '/v1/inbox/send' || path === '/v1/comments/reply') return 'inbox:send';
+  if (/^\/v1\/(inbox|comments)(\/|$)/.test(path)) return write ? 'inbox:send' : 'inbox:read';
   if (/^\/v1\/automations/.test(path) || path === '/dashboard/inbox') {
     return write ? 'automations:manage' : 'workspace:read';
   }

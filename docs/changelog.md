@@ -2,6 +2,26 @@
 
 ## 2 Januari 2027
 
+- Penyetaraan API tahap kontrak bersama dan akun/workspace/connect-link
+  (PR #53): `GET /v1/openapi.json` kini OpenAPI 3.1 valid yang dihasilkan
+  dari registry operasi yang benar-benar hidup, lengkap dengan bearer auth,
+  skema error bersama `{error:{code,message}}`, dan skema profile/connect.
+  Profile API (`GET/POST /v1/profiles`, `GET/PATCH/DELETE
+  /v1/profiles/{id}`) memetakan workspace pemilik API key dengan
+  `external_id` unik per pemilik yang idempoten saat dibuat ulang,
+  pagination cursor, dan hapus aman hanya untuk profile kosong
+  non-default sehingga akun/post/media klien tidak musnah diam-diam.
+  `POST /v1/profiles/{id}/connect-links` membuat tautan sambung 30 menit
+  per platform untuk profile itu dengan `redirect_url` dan `state`;
+  redirect hanya ke origin yang didaftarkan lewat
+  `GET/POST/DELETE /v1/connect/redirect-origins` dan diperiksa ulang saat
+  selesai, `GET/PATCH /v1/connect/settings` mengatur `brand_name` halaman
+  sambung, dan `GET /v1/accounts/{id}` membaca satu akun terhubung milik
+  pemanggil. Batas jujur: headless connect belum tersedia dan ditolak
+  `422 headless_not_available`, X/Discord ditolak
+  `422 platform_not_supported`, hapus profile berisi data ditolak
+  `409 profile_not_empty`, dan review platform tidak diajukan. Harga
+  tidak berubah dan tidak ada pembayaran.
 - Audit backend tahap berikutnya (PR #52): trial Pro tidak lagi
   diklaim saat pendaftaran email belum terverifikasi sehingga orang lain
   tidak bisa membakar trial pemilik mailbox, trial diberikan penuh saat

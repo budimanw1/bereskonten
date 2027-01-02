@@ -1,0 +1,303 @@
+// OpenAPI 3.1 BeresKonten, dihasilkan dari registry operasi yang benar-benar
+// diimplementasikan router. Jangan menambahkan operasi ke registry sebelum
+// route-nya hidup; tes kontrak memeriksa keunikan operationId dan bentuknya.
+
+const op = (method, path, operationId, tag, summary, extra = {}) =>
+  ({ method, path, operationId, tag, summary, ...extra });
+
+export const API_OPERATIONS = [
+  op('get', '/v1/openapi.json', 'getOpenApi', 'Me', 'Spesifikasi OpenAPI 3.1 ini', { public: true }),
+  op('get', '/v1/me', 'getMe', 'Me', 'Identitas API key dan profil pemiliknya'),
+  op('get', '/v1/profile', 'getUserProfile', 'Me', 'Profil pengguna pemilik API key'),
+  op('patch', '/v1/profile', 'updateUserProfile', 'Me', 'Ubah profil pengguna'),
+
+  op('get', '/v1/profiles', 'listProfiles', 'Profiles', 'Daftar profile (workspace) milik pemilik API key'),
+  op('post', '/v1/profiles', 'createProfile', 'Profiles', 'Buat profile; external_id yang sama mengembalikan profile lama', { status: 201 }),
+  op('get', '/v1/profiles/{id}', 'getProfile', 'Profiles', 'Ambil profile berdasarkan id atau external_id'),
+  op('patch', '/v1/profiles/{id}', 'updateProfile', 'Profiles', 'Ubah nama, warna, zona waktu, atau external_id profile'),
+  op('delete', '/v1/profiles/{id}', 'deleteProfile', 'Profiles', 'Hapus profile kosong non-default'),
+  op('post', '/v1/profiles/{id}/connect-links', 'createProfileConnectLinks', 'Connect', 'Buat tautan sambung akun untuk profile ini', { status: 201 }),
+
+  op('get', '/v1/connect/redirect-origins', 'listRedirectOrigins', 'Connect', 'Daftar origin redirect yang diizinkan'),
+  op('post', '/v1/connect/redirect-origins', 'createRedirectOrigin', 'Connect', 'Daftarkan origin redirect', { status: 201 }),
+  op('delete', '/v1/connect/redirect-origins/{id}', 'deleteRedirectOrigin', 'Connect', 'Cabut origin redirect'),
+  op('get', '/v1/connect/settings', 'getConnectSettings', 'Connect', 'Pengaturan halaman sambung'),
+  op('patch', '/v1/connect/settings', 'updateConnectSettings', 'Connect', 'Ubah brand_name halaman sambung'),
+
+  op('get', '/v1/workspaces', 'listWorkspaces', 'Workspaces', 'Daftar workspace milik pemilik API key'),
+  op('post', '/v1/workspaces', 'createWorkspace', 'Workspaces', 'Buat workspace', { status: 201 }),
+  op('get', '/v1/workspaces/{id}', 'getWorkspace', 'Workspaces', 'Ambil workspace'),
+  op('patch', '/v1/workspaces/{id}', 'updateWorkspace', 'Workspaces', 'Ubah workspace milik sendiri'),
+  op('delete', '/v1/workspaces/{id}', 'deleteWorkspace', 'Workspaces', 'Hapus workspace kosong non-default'),
+  op('get', '/v1/workspaces/{id}/members', 'listWorkspaceMembers', 'Workspaces', 'Daftar anggota workspace'),
+  op('delete', '/v1/workspaces/{id}/members/{memberId}', 'removeWorkspaceMember', 'Workspaces', 'Keluarkan anggota workspace'),
+  op('post', '/v1/workspaces/{id}/invites', 'inviteWorkspaceMember', 'Workspaces', 'Undang anggota workspace', { status: 201 }),
+  op('delete', '/v1/workspaces/{id}/invites/{inviteId}', 'revokeWorkspaceInvite', 'Workspaces', 'Cabut undangan workspace'),
+  op('get', '/v1/workspaces/{id}/posting-times', 'listPostingTimes', 'Workspaces', 'Daftar jam tayang workspace'),
+  op('put', '/v1/workspaces/{id}/posting-times', 'replacePostingTimes', 'Workspaces', 'Ganti jam tayang workspace'),
+  op('post', '/v1/workspaces/{id}/posting-times', 'addPostingTime', 'Workspaces', 'Tambah jam tayang', { status: 201 }),
+  op('delete', '/v1/workspaces/{id}/posting-times/{timeId}', 'deletePostingTime', 'Workspaces', 'Hapus jam tayang'),
+  op('get', '/v1/workspaces/{id}/queue/next', 'nextQueueSlot', 'Workspaces', 'Slot antrean berikutnya'),
+
+  op('get', '/v1/accounts', 'listAccounts', 'Accounts', 'Daftar akun sosial terhubung'),
+  op('get', '/v1/accounts/{id}', 'getAccount', 'Accounts', 'Ambil satu akun terhubung'),
+  op('delete', '/v1/accounts/{id}', 'disconnectAccount', 'Accounts', 'Putuskan akun terhubung'),
+  op('get', '/v1/accounts/{id}/insights', 'getAccountInsights', 'Accounts', 'Insight akun dari platform'),
+  op('get', '/v1/accounts/{id}/quota', 'getAccountQuota', 'Accounts', 'Kuota/batas platform akun'),
+  op('post', '/v1/accounts/sync-meta', 'syncMetaAccounts', 'Accounts', 'Sinkronkan akun Meta yang sudah terhubung'),
+  op('post', '/v1/accounts/sync-threads', 'syncThreadsAccount', 'Accounts', 'Sinkronkan akun Threads yang sudah terhubung'),
+  op('post', '/v1/accounts/sync-youtube', 'syncYoutubeAccount', 'Accounts', 'Sinkronkan channel YouTube yang sudah terhubung'),
+  op('post', '/v1/accounts/sync-linkedin', 'syncLinkedinAccounts', 'Accounts', 'Sinkronkan akun LinkedIn yang sudah terhubung'),
+  op('post', '/v1/accounts/sync-pinterest', 'syncPinterestAccount', 'Accounts', 'Sinkronkan akun Pinterest yang sudah terhubung'),
+
+  op('get', '/v1/connect-links', 'listConnectLinks', 'Connect', 'Daftar tautan sambung'),
+  op('post', '/v1/connect-links', 'createConnectLink', 'Connect', 'Buat tautan sambung satu platform', { status: 201 }),
+  op('delete', '/v1/connect-links/{id}', 'revokeConnectLink', 'Connect', 'Cabut tautan sambung'),
+  op('post', '/v1/connect-links/{id}/revoke', 'revokeConnectLinkPost', 'Connect', 'Cabut tautan sambung'),
+
+  op('get', '/v1/destinations', 'listDestinations', 'Accounts', 'Daftar destination posting'),
+  op('post', '/v1/destinations', 'createDestination', 'Accounts', 'Buat destination manual', { status: 201 }),
+  op('get', '/v1/destinations/{id}', 'getDestination', 'Accounts', 'Ambil destination'),
+  op('delete', '/v1/destinations/{id}', 'deleteDestination', 'Accounts', 'Hapus destination'),
+  op('post', '/v1/destinations/{id}/test', 'testDestination', 'Accounts', 'Uji destination'),
+
+  op('get', '/v1/posts', 'listPosts', 'Posts', 'Daftar post'),
+  op('post', '/v1/posts', 'createPost', 'Posts', 'Buat post/draf/jadwal', { status: 201 }),
+  op('get', '/v1/posts/counts', 'countPosts', 'Posts', 'Hitung post per status'),
+  op('post', '/v1/posts/import-csv', 'importPostsCsv', 'Posts', 'Impor post dari CSV'),
+  op('get', '/v1/posts/{id}', 'getPost', 'Posts', 'Ambil post'),
+  op('patch', '/v1/posts/{id}', 'updatePost', 'Posts', 'Ubah post'),
+  op('delete', '/v1/posts/{id}', 'deletePost', 'Posts', 'Hapus/batalkan post'),
+  op('post', '/v1/posts/{id}/schedule', 'schedulePost', 'Posts', 'Jadwalkan post'),
+  op('post', '/v1/posts/{id}/publish-now', 'publishPostNow', 'Posts', 'Terbitkan post sekarang'),
+  op('post', '/v1/posts/{id}/cancel', 'cancelPost', 'Posts', 'Batalkan post terjadwal'),
+  op('get', '/v1/calendar', 'getCalendar', 'Posts', 'Post dalam rentang kalender'),
+  op('get', '/v1/deliveries', 'listDeliveries', 'Posts', 'Daftar delivery per destination'),
+  op('post', '/v1/deliveries/{id}/retry', 'retryDelivery', 'Posts', 'Ulang delivery gagal yang aman diulang'),
+  op('post', '/v1/deliveries/{id}/mark-done', 'markDeliveryDone', 'Posts', 'Tandai delivery manual selesai'),
+
+  op('get', '/v1/media', 'listMedia', 'Media', 'Daftar pustaka media'),
+  op('post', '/v1/media', 'uploadMedia', 'Media', 'Unggah media multipart (butuh penyimpanan R2 aktif)', { status: 201 }),
+  op('post', '/v1/media/from-url', 'createMediaFromUrl', 'Media', 'Daftarkan media dari URL publik', { status: 201 }),
+  op('get', '/v1/media/{id}', 'getMedia', 'Media', 'Ambil metadata media'),
+  op('delete', '/v1/media/{id}', 'deleteMedia', 'Media', 'Hapus media'),
+
+  op('get', '/v1/comments', 'listComments', 'Comments', 'Daftar komentar platform terhubung'),
+  op('post', '/v1/comments/reply', 'replyComment', 'Comments', 'Balas komentar di platform'),
+  op('get', '/v1/inbox', 'listInbox', 'Inbox', 'Daftar percakapan DM Meta'),
+  op('post', '/v1/inbox/send', 'sendInboxMessage', 'Inbox', 'Kirim DM Meta dalam jendela platform'),
+
+  op('get', '/v1/insights/summary', 'getInsightsSummary', 'Insights', 'Ringkasan delivery dan destination'),
+  op('get', '/v1/insights/best-times', 'getBestTimes', 'Insights', 'Jam tayang workspace'),
+  op('get', '/v1/feed', 'getFeed', 'Feed', 'Linimasa Threads akun terhubung'),
+  op('get', '/v1/mentions', 'listMentions', 'Feed', 'Mention Threads akun terhubung'),
+
+  op('get', '/v1/ideas', 'listIdeas', 'Ideas', 'Daftar ide'),
+  op('post', '/v1/ideas', 'createIdea', 'Ideas', 'Buat ide', { status: 201 }),
+  op('patch', '/v1/ideas/{id}', 'updateIdea', 'Ideas', 'Ubah ide'),
+  op('delete', '/v1/ideas/{id}', 'deleteIdea', 'Ideas', 'Hapus ide'),
+  op('post', '/v1/ideas/{id}/move', 'moveIdea', 'Ideas', 'Pindah ide antar kolom'),
+  op('post', '/v1/ideas/{id}/to-post', 'ideaToPost', 'Ideas', 'Ubah ide menjadi post', { status: 201 }),
+  op('get', '/v1/idea-columns', 'listIdeaColumns', 'Ideas', 'Daftar kolom ide'),
+  op('post', '/v1/idea-columns', 'createIdeaColumn', 'Ideas', 'Buat kolom ide', { status: 201 }),
+  op('patch', '/v1/idea-columns/{id}', 'updateIdeaColumn', 'Ideas', 'Ubah kolom ide'),
+  op('delete', '/v1/idea-columns/{id}', 'deleteIdeaColumn', 'Ideas', 'Hapus kolom ide'),
+
+  op('get', '/v1/links', 'listLinks', 'Links', 'Daftar tautan singkat'),
+  op('post', '/v1/links', 'createLink', 'Links', 'Buat tautan singkat', { status: 201 }),
+  op('patch', '/v1/links/{id}', 'updateLink', 'Links', 'Ubah tautan singkat'),
+  op('delete', '/v1/links/{id}', 'deleteLink', 'Links', 'Hapus tautan singkat'),
+  op('get', '/v1/links/{id}/stats', 'getLinkStats', 'Links', 'Statistik klik tautan singkat'),
+
+  op('get', '/v1/automations', 'listAutomations', 'Automations', 'Daftar aturan otomasi komentar ke DM'),
+  op('post', '/v1/automations', 'createAutomation', 'Automations', 'Buat aturan otomasi', { status: 201 }),
+  op('patch', '/v1/automations/{id}', 'updateAutomation', 'Automations', 'Ubah aturan otomasi'),
+  op('delete', '/v1/automations/{id}', 'deleteAutomation', 'Automations', 'Hapus aturan otomasi'),
+  op('post', '/v1/automations/run', 'runAutomations', 'Automations', 'Jalankan polling otomasi sekarang'),
+  op('get', '/v1/automations/status', 'getAutomationStatus', 'Automations', 'Status otomasi dan webhook Meta'),
+  op('get', '/v1/automations/runs', 'listAutomationRuns', 'Automations', 'Riwayat jalannya otomasi'),
+  op('post', '/v1/automations/test', 'testAutomation', 'Automations', 'Uji aturan otomasi tanpa mengirim'),
+  op('post', '/v1/automations/subscribe-webhook', 'subscribeAutomationWebhook', 'Automations', 'Subscribe Fanspage ke webhook Meta'),
+
+  op('get', '/v1/webhooks', 'listWebhooks', 'Webhooks', 'Daftar webhook keluar (host tersamar)'),
+  op('post', '/v1/webhooks', 'createWebhook', 'Webhooks', 'Daftarkan webhook keluar', { status: 201 }),
+  op('delete', '/v1/webhooks/{id}', 'deleteWebhook', 'Webhooks', 'Cabut webhook keluar'),
+
+  op('get', '/v1/api-keys', 'listApiKeys', 'Me', 'Daftar API key milik sendiri'),
+  op('post', '/v1/api-keys', 'createApiKey', 'Me', 'Buat API key baru', { status: 201 }),
+  op('delete', '/v1/api-keys/{id}', 'revokeApiKey', 'Me', 'Cabut API key'),
+];
+
+const errorResponse = (description) => ({
+  description,
+  content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } },
+});
+
+function parametersFor(path) {
+  return [...path.matchAll(/\{(\w+)\}/g)].map((m) => ({
+    name: m[1], in: 'path', required: true,
+    schema: { type: 'string', minLength: 1, maxLength: 128 },
+  }));
+}
+
+const REQUEST_SCHEMAS = {
+  createProfile: { $ref: '#/components/schemas/ProfileCreate' },
+  updateProfile: { $ref: '#/components/schemas/ProfileUpdate' },
+  createWorkspace: { $ref: '#/components/schemas/ProfileCreate' },
+  updateWorkspace: { $ref: '#/components/schemas/ProfileUpdate' },
+  createProfileConnectLinks: { $ref: '#/components/schemas/ProfileConnectLinkCreate' },
+  createConnectLink: { $ref: '#/components/schemas/ConnectLinkCreate' },
+  createRedirectOrigin: { $ref: '#/components/schemas/RedirectOriginCreate' },
+  updateConnectSettings: { $ref: '#/components/schemas/ConnectSettings' },
+};
+
+export function buildOpenApi(origin = 'https://bereskonten.pages.dev') {
+  const paths = {};
+  for (const operation of API_OPERATIONS) {
+    paths[operation.path] = paths[operation.path] || {};
+    const write = !['get', 'head'].includes(operation.method);
+    const success = operation.status || 200;
+    const entry = {
+      operationId: operation.operationId,
+      tags: [operation.tag],
+      summary: operation.summary,
+      parameters: parametersFor(operation.path),
+      responses: {
+        [success]: {
+          description: 'Berhasil',
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/Envelope' } } },
+        },
+        400: errorResponse('Permintaan tidak valid'),
+        401: errorResponse('API key tidak ada atau tidak benar'),
+        403: errorResponse('Paket, scope, atau role tidak mengizinkan'),
+        404: errorResponse('Data tidak ditemukan atau bukan milik pemanggil'),
+        409: errorResponse('Konflik status data'),
+        422: errorResponse('Permintaan valid tetapi tidak bisa diproses'),
+        429: errorResponse('Terlalu banyak permintaan'),
+      },
+    };
+    if (!operation.public) entry.security = [{ bearerAuth: [] }];
+    if (operation.operationId === 'listProfiles') {
+      entry.parameters.push(
+        { name: 'external_id', in: 'query', schema: { type: 'string', maxLength: 128 } },
+        { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 } },
+        { name: 'cursor', in: 'query', schema: { type: 'string', maxLength: 512 } },
+      );
+    }
+    if (write && operation.method !== 'delete') {
+      entry.requestBody = {
+        required: operation.method !== 'post' || !/revoke|schedule|publish|cancel|retry|mark|run|sync|test|subscribe/.test(operation.operationId),
+        content: {
+          'application/json': {
+            schema: REQUEST_SCHEMAS[operation.operationId]
+              || { type: 'object', additionalProperties: true },
+          },
+        },
+      };
+    }
+    paths[operation.path][operation.method] = entry;
+  }
+  return {
+    openapi: '3.1.0',
+    info: {
+      title: 'BeresKonten API',
+      version: '0.2.0',
+      description: 'API publik BeresKonten. Semua endpoint /v1 selain OpenAPI wajib Authorization: Bearer <api_key> milik pengguna berbayar/trial, dengan scope read untuk GET dan write untuk perubahan. Error selalu berbentuk {error:{code,message}}. Profile adalah workspace milik pemilik API key; external_id boleh dipakai menggantikan id profile.',
+    },
+    servers: [{ url: origin }],
+    tags: [...new Set(API_OPERATIONS.map((o) => o.tag))].map((name) => ({ name })),
+    paths,
+    components: {
+      securitySchemes: {
+        bearerAuth: { type: 'http', scheme: 'bearer', description: 'API key BeresKonten dari dashboard' },
+      },
+      schemas: {
+        Error: {
+          type: 'object', required: ['error'], additionalProperties: false,
+          properties: {
+            error: {
+              type: 'object', required: ['code', 'message'], additionalProperties: false,
+              properties: { code: { type: 'string' }, message: { type: 'string' } },
+            },
+          },
+        },
+        Envelope: {
+          type: 'object',
+          description: 'Sebagian besar respons memakai {data: ...}; daftar profile juga memuat next_cursor.',
+          properties: {
+            data: {},
+            next_cursor: { type: ['string', 'null'] },
+          },
+          additionalProperties: true,
+        },
+        Profile: {
+          type: 'object',
+          required: ['id', 'name', 'external_id', 'is_default', 'created_at'],
+          properties: {
+            id: { type: 'string', format: 'uuid' },
+            name: { type: 'string' },
+            external_id: { type: ['string', 'null'], maxLength: 128 },
+            colour: { type: 'string' },
+            timezone: { type: 'string' },
+            is_default: { type: 'boolean' },
+            account_count: { type: 'integer', minimum: 0 },
+            created_at: { type: 'string', format: 'date-time' },
+          },
+        },
+        ProfileCreate: {
+          type: 'object', required: ['name'], additionalProperties: false,
+          properties: {
+            name: { type: 'string', minLength: 2, maxLength: 80 },
+            external_id: { type: ['string', 'null'], maxLength: 128 },
+            colour: { type: 'string' },
+            timezone: { type: 'string', default: 'Asia/Jakarta' },
+          },
+        },
+        ProfileUpdate: {
+          type: 'object', additionalProperties: false,
+          properties: {
+            name: { type: 'string', minLength: 2, maxLength: 80 },
+            external_id: { type: ['string', 'null'], maxLength: 128 },
+            colour: { type: 'string' },
+            timezone: { type: 'string' },
+          },
+        },
+        ConnectPlatform: {
+          type: 'string',
+          enum: ['meta', 'facebook', 'instagram', 'threads', 'tiktok', 'youtube', 'linkedin', 'linkedin_page', 'pinterest'],
+        },
+        ConnectLinkCreate: {
+          type: 'object', required: ['platform'], additionalProperties: true,
+          properties: {
+            platform: { $ref: '#/components/schemas/ConnectPlatform' },
+            workspace_id: { type: 'string' },
+            label: { type: 'string', maxLength: 80 },
+            single_use: { type: 'boolean', default: true },
+            reusable: { type: 'boolean' },
+            expires_minutes: { type: 'number', minimum: 5, maximum: 43200 },
+            expires_hours: { type: 'number', minimum: 1, maximum: 720 },
+            redirect_url: { type: 'string', format: 'uri' },
+            state: { type: 'string', maxLength: 512 },
+          },
+        },
+        ProfileConnectLinkCreate: {
+          type: 'object', additionalProperties: false,
+          properties: {
+            platforms: { type: 'array', minItems: 1, maxItems: 6, items: { $ref: '#/components/schemas/ConnectPlatform' } },
+            redirect_url: { type: 'string', format: 'uri' },
+            state: { type: 'string', maxLength: 512 },
+            headless: { type: 'boolean', default: false, description: 'Belum tersedia; true ditolak 422 headless_not_available.' },
+          },
+        },
+        RedirectOriginCreate: {
+          type: 'object', required: ['origin'], additionalProperties: false,
+          properties: { origin: { type: 'string', format: 'uri', example: 'https://app.contoh.id' } },
+        },
+        ConnectSettings: {
+          type: 'object', additionalProperties: false,
+          properties: { brand_name: { type: ['string', 'null'], maxLength: 80 } },
+        },
+      },
+    },
+  };
+}
