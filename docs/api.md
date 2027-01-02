@@ -225,7 +225,7 @@ curl "localhost:3210/v1/shopee/products/<id>/stats?days=30" -H "Authorization: B
 
 ## MCP, role workspace, dan header keamanan
 
-- MCP menyediakan 147 tools; daftar lengkap ada di `docs/mcp-tools.md`.
+- MCP menyediakan 149 tools; daftar lengkap ada di `docs/mcp-tools.md`.
 - Role workspace: owner semua izin; admin operasional termasuk undang/hapus
   member dan otomasi, tetapi tidak billing, hapus workspace, atau kelola
   admin lain; member membaca serta membuat/mengubah/menerbitkan post, ide,
@@ -260,7 +260,7 @@ Pembuatan, daftar, dan penonaktifan voucher hanya untuk API key scope
 `admin`: `POST|GET /v1/billing/vouchers` dan
 `DELETE /v1/billing/vouchers/{code}`. MCP menyediakan
 `validate_voucher`, `create_billing_invoice`, `list_billing_invoices`,
-`get_billing_invoice`, dan `cancel_billing_invoice`; total 147 tools.
+`get_billing_invoice`, dan `cancel_billing_invoice`; total 149 tools.
 
 ## Monitoring error
 
