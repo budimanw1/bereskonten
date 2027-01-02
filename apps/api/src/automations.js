@@ -183,6 +183,14 @@ async function findAutomation(env, userId, id, workspaceId) {
   return automation;
 }
 
+export async function getAutomation(env, userId, id, workspaceId) {
+  const automation = await findAutomation(env, userId, id, workspaceId);
+  const stats = await env.DB.prepare(
+    'SELECT status, COUNT(*) AS n FROM automation_runs WHERE automation_id = ? GROUP BY status'
+  ).bind(automation.id).all();
+  return { ...publicAutomation(automation), runs: Object.fromEntries(stats.results.map((r) => [r.status, Number(r.n)])) };
+}
+
 export async function updateAutomation(env, userId, id, input = {}) {
   const existing = await findAutomation(env, userId, id, input.workspace_id);
   const fields = cleanAutomation(input, existing);

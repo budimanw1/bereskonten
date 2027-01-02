@@ -159,6 +159,10 @@ export async function createIdeaColumn(env, userId, input = {}) {
   return publicColumn(col);
 }
 
+export async function getIdea(env, userId, ideaId, workspaceId) {
+  return publicIdea(await findIdea(env, userId, ideaId, workspaceId));
+}
+
 export async function updateIdeaColumn(env, userId, columnId, input = {}) {
   const workspace = await resolveWorkspace(env, userId, input.workspace_id);
   const col = await env.DB.prepare(

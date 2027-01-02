@@ -117,6 +117,8 @@ export const API_OPERATIONS = [
   op('post', '/v1/inbox/messages/{id}/retry', 'retryDm', 'Inbox', 'Kirim ulang DM berstatus failed; unknown ditolak'),
   op('post', '/v1/inbox/messages/{id}/react', 'reactToDm', 'Inbox', 'Reaksi DM (belum disediakan API resmi Meta yang terhubung; menjawab 422 jujur)'),
   op('get', '/v1/inbox/messages/{id}/attachments/{index}', 'getDmAttachment', 'Inbox', 'Unduh lampiran pelanggan lewat redirect ke CDN platform'),
+  op('get', '/v1/replies/{id}', 'getReply', 'Inbox', 'Status balasan keluar DM/otomasi dari state lokal'),
+  op('get', '/v1/accounts/{id}/contacts/{platformId}', 'getInstagramContact', 'Inbox', 'Kontak Instagram dari percakapan DM tersinkronisasi'),
   op('get', '/v1/inbox/saved-replies', 'listSavedReplies', 'Inbox', 'Daftar saved replies pemilik API key'),
   op('post', '/v1/inbox/saved-replies', 'createSavedReply', 'Inbox', 'Buat saved reply', { status: 201 }),
   op('put', '/v1/inbox/saved-replies/{id}', 'updateSavedReply', 'Inbox', 'Ubah saved reply'),
@@ -126,6 +128,8 @@ export const API_OPERATIONS = [
   op('get', '/v1/insights/best-times', 'getBestTimes', 'Insights', 'Jam tayang workspace'),
 
   op('get', '/v1/ideas', 'listIdeas', 'Ideas', 'Daftar ide'),
+  op('get', '/v1/ideas/board', 'getIdeaBoard', 'Ideas', 'Papan ide per kolom'),
+  op('get', '/v1/ideas/{id}', 'getIdea', 'Ideas', 'Ambil satu ide'),
   op('post', '/v1/ideas', 'createIdea', 'Ideas', 'Buat ide', { status: 201 }),
   op('patch', '/v1/ideas/{id}', 'updateIdea', 'Ideas', 'Ubah ide'),
   op('delete', '/v1/ideas/{id}', 'deleteIdea', 'Ideas', 'Hapus ide'),
@@ -137,12 +141,15 @@ export const API_OPERATIONS = [
   op('delete', '/v1/idea-columns/{id}', 'deleteIdeaColumn', 'Ideas', 'Hapus kolom ide'),
 
   op('get', '/v1/links', 'listLinks', 'Links', 'Daftar tautan singkat'),
+  op('get', '/v1/links/{id}', 'getLink', 'Links', 'Ambil satu tautan singkat'),
   op('post', '/v1/links', 'createLink', 'Links', 'Buat tautan singkat', { status: 201 }),
   op('patch', '/v1/links/{id}', 'updateLink', 'Links', 'Ubah tautan singkat'),
   op('delete', '/v1/links/{id}', 'deleteLink', 'Links', 'Hapus tautan singkat'),
   op('get', '/v1/links/{id}/stats', 'getLinkStats', 'Links', 'Statistik klik tautan singkat'),
 
   op('get', '/v1/automations', 'listAutomations', 'Automations', 'Daftar aturan otomasi komentar ke DM'),
+  op('get', '/v1/automations/{id}', 'getAutomation', 'Automations', 'Ambil satu aturan otomasi'),
+  op('get', '/v1/automations/{id}/runs', 'listAutomationRunsById', 'Automations', 'Riwayat satu aturan otomasi'),
   op('post', '/v1/automations', 'createAutomation', 'Automations', 'Buat aturan otomasi', { status: 201 }),
   op('patch', '/v1/automations/{id}', 'updateAutomation', 'Automations', 'Ubah aturan otomasi'),
   op('delete', '/v1/automations/{id}', 'deleteAutomation', 'Automations', 'Hapus aturan otomasi'),

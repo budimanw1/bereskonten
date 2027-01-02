@@ -2,6 +2,12 @@
 
 ## 2 Januari 2027
 
+- Post mendukung multi-media/carousel berurutan, media berbeda per target,
+  thread parts Threads, dan opsi platform aman per target. Kombinasi yang
+  belum didukung adapter ditolak sebelum jadwal. Exact-path ide, link,
+  otomasi, queued reply dari state lokal, dan kontak Instagram dari DM
+  tersinkronisasi tersedia. OpenAPI 160 operasi, MCP 154 tools.
+
 - Webhook publik mencakup konfigurasi, filter profil, riwayat, test event
   terdeduplikasi, resend terbatas dan account.connected. Tanda tangan,
   pemeriksaan tujuan operator dan antrean dipakai bersama dasbor.

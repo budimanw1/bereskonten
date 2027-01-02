@@ -858,3 +858,75 @@ export async function deleteSavedReply(env, { userId, id }) {
   if (!res?.meta?.changes) throw contractError('Saved reply tidak ditemukan', 'not_found', 404);
   return { ok: true, id };
 }
+
+// Satu balasan keluar berdasarkan state lokal yang benar-benar ada.
+// DM manual dan run otomasi dibedakan lewat source; status tidak diganti
+// label queued bila prosesnya memang pending/processing/sent/failed/unknown.
+export async function getQueuedReply(env, { userId, workspaceIds = [], id }) {
+  await ensureEngagementSchema(env);
+  const access = accessClause(userId, workspaceIds);
+  const message = await env.DB.prepare(
+    `SELECT * FROM engagement_messages WHERE id = ? AND direction = 'out' AND ${access.sql}`
+  ).bind(id, ...access.binds).first();
+  if (message) {
+    return {
+      id: message.id, source: 'dm', status: message.status,
+      account_id: message.destination_id, destination_id: message.destination_id,
+      profile_id: message.workspace_id || null, workspace_id: message.workspace_id || null,
+      platform: message.platform, conversation_id: message.conversation_id,
+      platform_message_id: message.platform_message_id || null,
+      text: message.body || null, error: message.error || null,
+      queued_at: message.created_at, created_at: message.created_at, updated_at: message.updated_at,
+    };
+  }
+  const run = await env.DB.prepare(
+    `SELECT r.*, a.workspace_id AS automation_workspace_id, a.user_id AS automation_user_id,
+            a.destination_id AS automation_destination_id, a.reply AS dm_text, a.public_reply_text
+       FROM automation_runs r JOIN automations a ON a.id = r.automation_id
+      WHERE r.id = ? AND (a.user_id = ? ${workspaceIds.length ? `OR a.workspace_id IN (${workspaceIds.map(() => '?').join(',')})` : ''})`
+  ).bind(id, userId, ...workspaceIds).first().catch(() => null);
+  if (!run) return null;
+  return {
+    id: run.id, source: 'automation', status: run.status,
+    account_id: run.automation_destination_id, destination_id: run.automation_destination_id,
+    profile_id: run.automation_workspace_id || null, workspace_id: run.automation_workspace_id || null,
+    automation_id: run.automation_id, comment_id: run.comment_id || null,
+    text: run.dm_text || null, public_reply_text: run.public_reply_text || null,
+    error: run.error || null, queued_at: run.created_at,
+    created_at: run.created_at, updated_at: run.created_at,
+  };
+}
+
+// Kontak Instagram hanya diturunkan dari percakapan DM yang pernah
+// tersinkronisasi untuk destination itu. Ini bukan daftar follower dan
+// preview pesan tidak ikut agar data pihak ketiga tidak bocor berlebihan.
+export async function getInstagramContact(env, { userId, workspaceIds = [], destinationId, contactPlatformId }) {
+  await ensureEngagementSchema(env);
+  const access = accessClause(userId, workspaceIds);
+  const rows = await env.DB.prepare(
+    `SELECT * FROM engagement_conversations
+      WHERE destination_id = ? AND platform = 'instagram' AND contact_platform_id = ? AND ${access.sql}
+      ORDER BY COALESCE(last_message_at, updated_at) DESC`
+  ).bind(destinationId, String(contactPlatformId), ...access.binds).all();
+  const conversations = rows.results || [];
+  if (!conversations.length) return null;
+  const latest = conversations[0];
+  const sync = await env.DB.prepare(
+    `SELECT finished_at, started_at, status FROM engagement_syncs
+      WHERE user_id = ? AND kind = 'inbox' ORDER BY started_at DESC LIMIT 1`
+  ).bind(latest.user_id).first().catch(() => null);
+  return {
+    platform_id: latest.contact_platform_id,
+    account_id: latest.destination_id, destination_id: latest.destination_id,
+    profile_id: latest.workspace_id || null, workspace_id: latest.workspace_id || null,
+    platform: 'instagram', name: latest.contact_name || null,
+    username: latest.contact_username || null,
+    conversation_count: conversations.length,
+    latest_conversation_id: latest.id,
+    first_seen_at: conversations.map((r) => r.first_seen_at).sort()[0],
+    last_seen_at: conversations.map((r) => r.last_seen_at).sort().at(-1),
+    last_message_at: latest.last_message_at || null,
+    last_sync_at: sync?.finished_at || sync?.started_at || null,
+    source: 'instagram_dm_conversations',
+  };
+}

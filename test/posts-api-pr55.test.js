@@ -100,7 +100,7 @@ test('normalize: targets/content/media dipetakan, options asing dan idea_id dito
   assert.deepEqual(out.destination_ids, ['d1', 'd2']);
   assert.equal(out.caption_variants.d1, 'varian');
   assert.throws(() => normalizePostInput({ targets: [{ account_id: 'd1', options: { first_comment: 'x' } }] }),
-    (e) => e.code === 'invalid_options');
+    (e) => e.code === 'unsupported_post_content');
   assert.throws(() => normalizePostInput({ idea_id: 'i1', targets: [{ account_id: 'd1' }] }),
     (e) => e.code === 'idea_id_not_supported');
   assert.equal(mapPostStatusFilter('canceled'), 'cancelled');

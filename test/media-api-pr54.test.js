@@ -395,7 +395,7 @@ test('MCP media_usage/update_media/bulk_delete_media terdaftar dan berfungsi', a
   for (const name of ['list_media', 'media_usage', 'update_media', 'bulk_delete_media', 'upload_media_url', 'delete_media']) {
     assert.ok(names.includes(name), name);
   }
-  assert.equal(names.length, 149);
+  assert.equal(names.length, 154);
   const updated = await rpc('tools/call', {
     name: 'update_media', arguments: { id, alt_text: 'dari MCP' },
   });

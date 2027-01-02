@@ -141,6 +141,10 @@ async function findLink(env, userId, idOrSlug, workspaceId) {
   return link;
 }
 
+export async function getLink(env, userId, idOrSlug, workspaceId, origin) {
+  return publicLink(await findLink(env, userId, idOrSlug, workspaceId), origin);
+}
+
 export async function updateLink(env, userId, idOrSlug, input = {}, origin) {
   const link = await findLink(env, userId, idOrSlug, input.workspace_id);
   const url = input.url !== undefined ? cleanUrl(input.url) : link.url;
