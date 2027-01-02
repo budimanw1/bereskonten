@@ -154,6 +154,15 @@ test('start TikTok gagal lebih awal bila enkripsi token tidak siap', async () =>
   assert.equal(res.headers.get('location'), null);
 });
 
+test('kunci enkripsi format hex 64 karakter diterima', async () => {
+  const env = makeEnv({ TOKEN_ENCRYPTION_KEY: '0123456789abcdef'.repeat(4) });
+  const session = await seedOwner(env);
+  const res = await callback(env, session, okFetch());
+  assert.equal(res.status, 302);
+  assert.equal(count(env, 'connections'), 1);
+  assert.equal(count(env, 'destinations'), 1);
+});
+
 test('tabel connections warisan minimal ditambal sebelum simpan', async () => {
   const env = makeEnv();
   const session = await seedOwner(env);

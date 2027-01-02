@@ -306,12 +306,25 @@ export function hasTokenEncryptionKey(env) {
   return Boolean(env?.TOKEN_ENCRYPTION_KEY);
 }
 
-// Validasi format tanpa membuka nilai kunci: harus base64 tepat 32 byte.
-// Dipakai preflight OAuth dan /health/ready agar kunci salah format tidak
-// baru ketahuan setelah user menyelesaikan otorisasi di platform.
+// Kunci diterima sebagai base64/base64url tepat 32 byte, atau hex tepat
+// 64 karakter (hasil `openssl rand -hex 32` yang lazim terpasang).
+// Keduanya dipetakan ke byte kunci yang sama secara deterministik.
+function tokenEncryptionKeyBytes(raw) {
+  const text = String(raw || '').trim().replace(/\s+/g, '');
+  if (/^[0-9a-fA-F]{64}$/.test(text)) {
+    const out = new Uint8Array(32);
+    for (let i = 0; i < 32; i++) out[i] = parseInt(text.slice(i * 2, i * 2 + 2), 16);
+    return out;
+  }
+  return base64DecodeLoose(text);
+}
+
+// Validasi format tanpa membuka nilai kunci. Dipakai preflight OAuth dan
+// /health/ready agar kunci salah format tidak baru ketahuan setelah user
+// menyelesaikan otorisasi di platform.
 export function tokenEncryptionKeyValid(env) {
   if (!env?.TOKEN_ENCRYPTION_KEY) return false;
-  try { return base64DecodeLoose(env.TOKEN_ENCRYPTION_KEY).length === 32; }
+  try { return tokenEncryptionKeyBytes(env.TOKEN_ENCRYPTION_KEY).length === 32; }
   catch { return false; }
 }
 
@@ -326,13 +339,13 @@ async function tokenEncryptionKey(env) {
   if (!raw) return null;
   let bytes;
   try {
-    bytes = base64DecodeLoose(raw);
+    bytes = tokenEncryptionKeyBytes(raw);
   } catch {
-    throw codedError('TOKEN_ENCRYPTION_KEY bukan base64 yang valid.', 'token_encryption_key_invalid');
+    throw codedError('TOKEN_ENCRYPTION_KEY bukan base64/hex yang valid.', 'token_encryption_key_invalid');
   }
   if (bytes.length !== 32) {
     throw codedError(
-      `TOKEN_ENCRYPTION_KEY harus base64 dari 32 byte (diterima ${bytes.length} byte).`,
+      `TOKEN_ENCRYPTION_KEY harus base64 dari 32 byte atau hex 64 karakter (diterima ${bytes.length} byte).`,
       'token_encryption_key_invalid');
   }
   return crypto.subtle.importKey('raw', bytes, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
