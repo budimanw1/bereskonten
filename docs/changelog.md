@@ -2,6 +2,15 @@
 
 ## 2 Januari 2027
 
+- Kontrak Shopee Seller Chat API disiapkan sebelum izin Chat tersedia.
+  Daftar percakapan, baca pesan, kirim teks/gambar/kartu produk/kartu
+  order, inbox lokal, dan Webchat Push code 10 terverifikasi tanda tangan
+  tersedia di kode. Otomasi hanya membuat draf dan pengiriman wajib
+  persetujuan manusia. Tanpa Partner App atau
+  `SHOPEE_SELLER_CHAT_ENABLED=1` setelah persetujuan Shopee, status
+  menjawab belum dikonfigurasi/izin belum aktif dan operasi eksternal
+  menjawab 503. OpenAPI gabungan 301 operasi, MCP 226 tools.
+
 - Shopee Seller Open Platform API v2 disiapkan sebelum Partner ID dan Key
   tersedia. Partner App multi toko memakai otorisasi shop resmi, tanda
   tangan HMAC SHA256, access token 4 jam, refresh token terenkripsi,

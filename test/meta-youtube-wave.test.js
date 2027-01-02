@@ -210,7 +210,7 @@ test('OpenAPI gelombang terdaftar', () => {
     'get /v1/instagram/stories', 'get /v1/instagram/story-insights',
     'get /v1/facebook/posts', 'post /v1/facebook/reply',
   ]) assert.ok(paths.includes(expected), expected);
-  assert.equal(API_OPERATIONS.length, 293);
+  assert.equal(API_OPERATIONS.length, 301);
 });
 
 const worker = (await import('../apps/api/src/index.js')).default;
