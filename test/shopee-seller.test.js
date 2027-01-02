@@ -5,7 +5,11 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   shopeeSellerStatus, shopeeSign, shopeeAuthUrl, saveShopeeSellerShop,
   listShopeeSellerShops, getShopeeSellerShop, callShopeeSeller,
-  refreshShopeeSellerToken, SHOPEE_SELLER_OPERATIONS,
+  refreshShopeeSellerToken, SHOPEE_SELLER_OPERATIONS, shopeeSellerChatStatus,
+  listShopeeSellerChatConversations, listShopeeSellerChatMessages,
+  sendShopeeSellerChatMessage, createShopeeSellerChatDraft,
+  decideShopeeSellerChatDraft, verifyShopeeSellerWebhook,
+  processShopeeSellerWebhook, normalizeShopeeChatMessage,
 } from '../apps/api/src/shopee-seller.js';
 import { API_OPERATIONS } from '../apps/api/src/openapi.js';
 
@@ -114,4 +118,90 @@ test('OpenAPI memuat operasi Shopee Seller', () => {
   assert.ok(paths.includes('post /v1/shopee-seller/shops/{id}/products/stock'));
   assert.ok(paths.includes('get /v1/shopee-seller/shops/{id}/returns/list'));
   assert.equal(Object.keys(SHOPEE_SELLER_OPERATIONS).length, 47);
+});
+
+
+test('chat tanpa env atau izin menjawab status jujur dan 503', async () => {
+  assert.equal(shopeeSellerChatStatus(makeEnv()).status, 'not_configured');
+  const env = configured();
+  assert.equal(shopeeSellerChatStatus(env).status, 'permission_pending');
+  const saved = await saveShopeeSellerShop(env, { user_id: 'u1' }, 999,
+    { access_token: 'access-1', refresh_token: 'refresh-1', expire_in: 14400 });
+  const row = await getShopeeSellerShop(env, 'u1', saved.id, []);
+  await assert.rejects(() => listShopeeSellerChatConversations(env, row),
+    (e) => e.status === 503 && e.code === 'shopee_seller_chat_permission_pending');
+  const local = await listShopeeSellerChatConversations(env, row, {}, { sync: false });
+  assert.equal(local.chat.status, 'permission_pending');
+  assert.equal(local.conversations.length, 0);
+});
+
+test('payload chat teks gambar item order tervalidasi', () => {
+  assert.deepEqual(normalizeShopeeChatMessage({ to_id: 42, message_type: 'text', content: { text: 'Halo' } }),
+    { to_id: 42, message_type: 'text', content: { text: 'Halo' } });
+  assert.equal(normalizeShopeeChatMessage({ to_id: 42, type: 'image', image_url: 'https://example.com/a.jpg' }).message_type, 'image');
+  assert.deepEqual(normalizeShopeeChatMessage({ to_id: 42, type: 'product', item_id: 77 }).content, { item_id: 77 });
+  assert.deepEqual(normalizeShopeeChatMessage({ to_id: 42, type: 'order', order_sn: '260102ABC' }).content, { order_sn: '260102ABC' });
+  assert.throws(() => normalizeShopeeChatMessage({ to_id: 42, type: 'image', image_url: 'http://example.com/a.jpg' }), /HTTPS/);
+});
+
+test('inbox sync, draf otomasi, persetujuan manusia, dan webhook terverifikasi', async () => {
+  const env = makeEnv({ SHOPEE_SELLER_PARTNER_ID: '123456', SHOPEE_SELLER_PARTNER_KEY: 'partner-secret',
+    SHOPEE_SELLER_ENV: 'sandbox', SHOPEE_SELLER_CHAT_ENABLED: '1' });
+  const saved = await saveShopeeSellerShop(env, { user_id: 'u1', workspace_id: 'w1' }, 999,
+    { access_token: 'access-1', refresh_token: 'refresh-1', expire_in: 14400 });
+  const row = await getShopeeSellerShop(env, 'u1', saved.id, []);
+  const calls = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const u = new URL(String(url)); calls.push({ u, init });
+    if (u.pathname.endsWith('/get_conversation_list')) return Response.json({ error: '', response: {
+      conversation_list: [{ conversation_id: 'c1', to_id: 42, to_name: 'Pembeli', unread_count: 1,
+        latest_message_content: { text: 'Stok ada?' }, last_message_time: 1700000000 }], next_cursor: 'n1' } });
+    if (u.pathname.endsWith('/get_message')) return Response.json({ error: '', response: {
+      message_list: [{ message_id: 'm1', from_id: 42, message_type: 'text', content: { text: 'Stok ada?' }, created_time: 1700000000 }] } });
+    if (u.pathname.endsWith('/send_message')) return Response.json({ error: '', response: { message_id: 'm2', conversation_id: 'c1' } });
+    return Response.json({ error: 'unexpected' }, { status: 500 });
+  };
+  try {
+    const inbox = await listShopeeSellerChatConversations(env, row);
+    assert.equal(inbox.conversations[0].buyer_name, 'Pembeli');
+    const messages = await listShopeeSellerChatMessages(env, row, 'c1');
+    assert.equal(messages.messages[0].content.text, 'Stok ada?');
+    await assert.rejects(() => sendShopeeSellerChatMessage(env, row,
+      { conversation_id: 'c1', to_id: 42, message_type: 'text', content: { text: 'Ada' } }),
+      (e) => e.code === 'human_approval_required');
+    const { draft } = await createShopeeSellerChatDraft(env, row,
+      { conversation_id: 'c1', to_id: 42, message_type: 'item', content: { item_id: 77 }, source: 'automation' },
+      { user_id: 'u1' });
+    assert.equal(draft.status, 'pending_approval');
+    const decided = await decideShopeeSellerChatDraft(env, row, draft.id, 'approve', { user_id: 'u1' });
+    assert.equal(decided.draft.status, 'sent');
+    await assert.rejects(() => decideShopeeSellerChatDraft(env, row, draft.id, 'approve', { user_id: 'u1' }),
+      (e) => e.code === 'draft_already_decided');
+  } finally { globalThis.fetch = original; }
+  assert.ok(calls.some((c) => c.u.pathname === '/api/v2/sellerchat/send_message'));
+  const sendCall = calls.find((c) => c.u.pathname.endsWith('/send_message'));
+  assert.deepEqual(JSON.parse(sendCall.init.body),
+    { to_id: 42, message_type: 'item', content: { item_id: 77 } });
+
+  const payload = { shop_id: 999, code: 10, timestamp: 1700000001, data: {
+    conversation_id: 'c2', message_id: 'm3', from_id: 43, message_type: 'text',
+    content: { text: 'Kapan kirim?' }, created_time: 1700000001 } };
+  const raw = JSON.stringify(payload);
+  const callback = 'https://bereskonten.pages.dev/webhooks/shopee-seller';
+  const signature = createHmac('sha256', 'partner-secret').update(`${callback}|${raw}`).digest('hex');
+  assert.equal(await verifyShopeeSellerWebhook(env, callback, raw, signature), true);
+  assert.equal(await verifyShopeeSellerWebhook(env, callback, raw, '0'.repeat(64)), false);
+  assert.equal((await processShopeeSellerWebhook(env, payload, raw)).matched_shop, true);
+  assert.equal((await processShopeeSellerWebhook(env, payload, raw)).duplicate, true);
+  const local = await listShopeeSellerChatConversations(env, row, {}, { sync: false });
+  assert.ok(local.conversations.some((c) => c.conversation_id === 'c2'));
+});
+
+test('OpenAPI memuat kontrak chat Shopee', () => {
+  const paths = API_OPERATIONS.map((op) => `${op.method} ${op.path}`);
+  assert.ok(paths.includes('get /v1/shopee-seller/chat/status'));
+  assert.ok(paths.includes('post /v1/shopee-seller/shops/{id}/chat/send'));
+  assert.ok(paths.includes('post /v1/shopee-seller/shops/{id}/chat/drafts/{draftId}/approve'));
+  assert.equal(API_OPERATIONS.length, 301);
 });

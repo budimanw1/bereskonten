@@ -178,6 +178,7 @@ export function accountsView(data = {}, notice = '', connect = {}) {
       <h2 id="shopee-seller-title" class="bk-heading">Shopee Seller</h2>
       <p>${esc(connect.shopee_seller.status_label)}</p>
       ${connect.shopee_seller.note ? `<p class="bk-help">${esc(connect.shopee_seller.note)}</p>` : ''}
+      ${connect.shopee_seller.chat ? `<p class="bk-help">Chat pembeli: ${esc(connect.shopee_seller.chat.status_label)}. Balasan otomasi wajib disetujui manusia.</p>` : ''}
       ${connect.shopee_seller.shops?.length ? `<ul class="account-list">${connect.shopee_seller.shops.map(shop => `<li><strong>${esc(shop.shop_name || ('Toko ' + shop.shop_id))}</strong><span>${esc(shop.region || '')} · tersambung ${dateLabel(shop.connected_at)}</span></li>`).join('')}</ul>` : ''}
       ${connect.shopee_seller.connect_path ? `<p><a class="bk-button" href="${esc(connect.shopee_seller.connect_path)}">Sambungkan toko Shopee</a></p>` : ''}
     </section>` : ''}

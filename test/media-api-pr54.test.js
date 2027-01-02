@@ -400,7 +400,7 @@ test('MCP media_usage/update_media/bulk_delete_media terdaftar dan berfungsi', a
   for (const name of ['list_media', 'media_usage', 'update_media', 'bulk_delete_media', 'upload_media_url', 'delete_media']) {
     assert.ok(names.includes(name), name);
   }
-  assert.equal(names.length, 222); // +22 tool X/Telegram/Discord
+  assert.equal(names.length, 226); // +22 tool X/Telegram/Discord
   for (const name of ['sync_x_account','x_cost_estimate','telegram_history','list_discord_channels']) {
     assert.ok(names.includes(name), name);
   }

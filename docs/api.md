@@ -592,6 +592,19 @@ menjawab `not_configured` dan operasi menjawab 503
 `shopee_seller_not_configured`. `SHOPEE_SELLER_ENV=sandbox` memakai host
 sandbox resmi. Kategori Partner App menentukan izin API yang tersedia.
 
+Chat pembeli memakai izin Chat API terpisah. Status ada di
+`GET /v1/shopee-seller/chat/status`. Percakapan dan pesan ada di
+`/v1/shopee-seller/shops/{id}/chat/conversations` dan
+`.../chat/conversations/{conversationId}/messages`; `sync=false` membaca
+inbox lokal tanpa memanggil Shopee. Kirim manual lewat `.../chat/send`
+mendukung `text`, `image`, `item`, dan `order`, tetapi wajib
+`human_approved: true`. Otomasi hanya membuat draf di `.../chat/drafts`;
+manusia menyetujui atau menolak draf sebelum pengiriman. Webchat Push
+code 10 diterima di `POST /webhooks/shopee-seller` dan tanda tangan
+`Authorization` diverifikasi dari callback URL, body mentah, dan Partner
+Key. Tanpa Partner App atau izin Chat, status jujur dan operasi eksternal
+menjawab 503.
+
 Exact-path TikTok tambahan: `GET /v1/platform-posts`,
 `GET /v1/accounts/{id}/history`, `GET /v1/accounts/{id}/posts`,
 `GET /v1/accounts/{id}/posts/{postId}`,

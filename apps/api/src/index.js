@@ -73,7 +73,7 @@ import { buildOpenApi } from './openapi.js';
 import { tiktokCreatorInfo, tiktokPublishingLimit, tiktokMusicCapability, tiktokVideos, tiktokVideo, tiktokPublishStatus, tiktokAudience, tiktokCommentsUnavailable, uploadTikTokVideoFile } from './tiktok.js';
 import { normalizeTikTokPlatformPost, tikTokBestTimes, tikTokCreatorLookupUnavailable, ensureTikTokInsightSchema, saveTikTokInsightSnapshot, tikTokInsightHistory, rotateTikTokInsightSnapshots } from './tiktok-superior.js';
 import { TIKTOK_BUSINESS_SCOPES, tiktokBusinessConfig, tiktokBusinessStatus, getTikTokBusinessConnection, exchangeTikTokBusinessCode, saveTikTokBusinessConnection, listTikTokBusinessComments, mutateTikTokBusinessComment, tiktokBusinessAccountInsights, tiktokBusinessVideoInsights, tiktokBusinessDemographics, subscribeTikTokBusinessWebhook, verifyTikTokBusinessWebhook, processTikTokBusinessWebhook, disconnectTikTokBusiness, normalizeTikTokBusinessComments } from './tiktok-business.js';
-import { shopeeSellerConfig, shopeeSellerStatus, shopeeAuthUrl, exchangeShopeeSellerCode, saveShopeeSellerShop, listShopeeSellerShops, getShopeeSellerShop, refreshShopeeSellerToken, callShopeeSeller, disconnectShopeeSellerShop, SHOPEE_SELLER_OPERATIONS } from './shopee-seller.js';
+import { shopeeSellerConfig, shopeeSellerStatus, shopeeSellerChatStatus, shopeeAuthUrl, exchangeShopeeSellerCode, saveShopeeSellerShop, listShopeeSellerShops, getShopeeSellerShop, refreshShopeeSellerToken, callShopeeSeller, disconnectShopeeSellerShop, listShopeeSellerChatConversations, listShopeeSellerChatMessages, sendShopeeSellerChatMessage, createShopeeSellerChatDraft, listShopeeSellerChatDrafts, decideShopeeSellerChatDraft, verifyShopeeSellerWebhook, processShopeeSellerWebhook, SHOPEE_SELLER_OPERATIONS } from './shopee-seller.js';
 import { normalizeMediaItems, normalizeTargetMedia, normalizeThreadParts, normalizeTargetOptions, validatePostContentForDestinations, storedPostContent, effectivePostContent } from './post-content.js';
 import { normalizePostInput, mapPostStatusFilter, scheduledPostCounts, cancelScheduledForAccount, REMOVABLE_POST_STATUSES } from './posts-api.js';
 import { WAVE_PLATFORMS, instagramPlan, facebookPlan, threadsPlan, normalizeWavePost, mergeWavePosts, bestTimesFromPosts, youtubeQuotaInfo, publishingLimitShape, dmMessagePayload, dmReactionPayload } from './meta-youtube-wave.js';
@@ -2693,6 +2693,10 @@ async function handleRequestInner(request, env) {
           { name:'shopee_seller_payment',description:'Escrow payout dan dompet Shopee Seller',inputSchema:{ type:'object',properties:{ shop_id:{type:'string'},operation:{type:'string'},params:{type:'object'} },required:['shop_id'] } },
           { name:'shopee_seller_discounts',description:'Diskon Shopee Seller',inputSchema:{ type:'object',properties:{ shop_id:{type:'string'},operation:{type:'string'},params:{type:'object'} },required:['shop_id'] } },
           { name:'shopee_seller_returns',description:'Retur Shopee Seller',inputSchema:{ type:'object',properties:{ shop_id:{type:'string'},operation:{type:'string'},params:{type:'object'} },required:['shop_id'] } },
+          { name:'shopee_seller_chat_status',description:'Status izin Chat API Shopee Seller',inputSchema:{ type:'object',properties:{} } },
+          { name:'shopee_seller_chat_conversations',description:'Daftar percakapan chat Shopee Seller',inputSchema:{ type:'object',properties:{ shop_id:{type:'string'},sync:{type:'boolean'} },required:['shop_id'] } },
+          { name:'shopee_seller_chat_messages',description:'Pesan percakapan Shopee Seller',inputSchema:{ type:'object',properties:{ shop_id:{type:'string'},conversation_id:{type:'string'},sync:{type:'boolean'} },required:['shop_id','conversation_id'] } },
+          { name:'shopee_seller_chat_draft',description:'Buat draf balasan Shopee yang wajib disetujui manusia',inputSchema:{ type:'object',properties:{ shop_id:{type:'string'},conversation_id:{type:'string'},to_id:{type:'string'},message_type:{type:'string',enum:['text','image','item','order']},content:{type:'object'} },required:['shop_id','to_id','message_type','content'] } },
           { name:'tiktok_audience',description:'Statistik akun TikTok resmi, demografi bila tersedia',inputSchema:{ type:'object',properties:{ account_id:{type:'string'} },required:['account_id'] } },
           { name:'tiktok_insight_history',description:'Snapshot harian statistik TikTok resmi dan delta',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},from:{type:'string'},to:{type:'string'},limit:{type:'integer'} },required:['account_id'] } },
           { name:'tiktok_best_times',description:'Jam terbaik TikTok dari riwayat resmi dengan skor dan confidence',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},timezone:{type:'string'},days:{type:'integer'} },required:['account_id'] } },
@@ -2854,6 +2858,10 @@ async function handleRequestInner(request, env) {
           } else if (name.startsWith('shopee_seller_')) {
             if (name==='shopee_seller_status') route = ['GET','/v1/shopee-seller/status'];
             else if (name==='shopee_seller_shops') route = ['GET','/v1/shopee-seller/shops'];
+            else if (name==='shopee_seller_chat_status') route = ['GET','/v1/shopee-seller/chat/status'];
+            else if (name==='shopee_seller_chat_conversations') route = ['GET','/v1/shopee-seller/shops/'+encodeURIComponent(String(args.shop_id || ''))+'/chat/conversations'+(args.sync===false?'?sync=false':'')];
+            else if (name==='shopee_seller_chat_messages') route = ['GET','/v1/shopee-seller/shops/'+encodeURIComponent(String(args.shop_id || ''))+'/chat/conversations/'+encodeURIComponent(String(args.conversation_id || ''))+'/messages'+(args.sync===false?'?sync=false':'')];
+            else if (name==='shopee_seller_chat_draft') route = ['POST','/v1/shopee-seller/shops/'+encodeURIComponent(String(args.shop_id || ''))+'/chat/drafts'];
             else {
               const category = { shopee_seller_shop_info:'shop', shopee_seller_products:'products', shopee_seller_orders:'orders', shopee_seller_logistics:'logistics', shopee_seller_payment:'payment', shopee_seller_discounts:'discounts', shopee_seller_returns:'returns' }[name];
               const fallback = { shop:'info', products:'list', orders:'list', logistics:'channels', payment:'escrow-list', discounts:'list', returns:'list' }[category];
@@ -3605,6 +3613,21 @@ async function handleRequestInner(request, env) {
         let payload;
         try { payload = JSON.parse(raw); } catch { return fail(400, 'invalid_json', 'Body webhook bukan JSON'); }
         try { return json(await processTikTokBusinessWebhook(env, payload)); }
+        catch (err) { return fail(err.status || 502, err.code || 'webhook_failed', err.message); }
+      }
+      if (path === '/webhooks/shopee-seller') {
+        if (method !== 'POST') return fail(405, 'method_not_allowed', 'Webhook Shopee Seller hanya menerima POST');
+        if (!shopeeSellerConfig(env).configured) return fail(503, 'shopee_seller_not_configured', 'Shopee Seller belum dikonfigurasi');
+        const limited = await enforceRateLimit(env, request, { limit: 300, route: 'POST /webhooks/shopee-seller' }).catch(() => null);
+        if (limited) return limited;
+        const raw = await request.text();
+        const callbackUrl = `${trustedOrigin(request, url)}/webhooks/shopee-seller`;
+        if (!(await verifyShopeeSellerWebhook(env, callbackUrl, raw, request.headers.get('authorization')))) {
+          return fail(403, 'webhook_signature_failed', 'Tanda tangan webhook Shopee Seller tidak valid');
+        }
+        let payload;
+        try { payload = JSON.parse(raw); } catch { return fail(400, 'invalid_json', 'Body webhook bukan JSON'); }
+        try { return json(await processShopeeSellerWebhook(env, payload, raw)); }
         catch (err) { return fail(err.status || 502, err.code || 'webhook_failed', err.message); }
       }
       if (path === '/webhooks/meta') {
@@ -4836,6 +4859,29 @@ async function handleRequestInner(request, env) {
       if (path === '/v1/shopee-seller/shops' && method === 'GET') {
         const wsIds = await accessibleWsIds(env, apiUserId);
         return json({ data: await listShopeeSellerShops(env, apiUserId, wsIds) });
+      }
+      if (path === '/v1/shopee-seller/chat/status' && method === 'GET') {
+        return json({ data: shopeeSellerChatStatus(env) });
+      }
+      const shopeeChatMatch = path.match(/^\/v1\/shopee-seller\/shops\/([^/]+)\/chat\/(conversations|conversations\/([^/]+)\/messages|send|drafts|drafts\/([^/]+)\/(approve|reject))$/);
+      if (shopeeChatMatch) {
+        const wsIds = await accessibleWsIds(env, apiUserId);
+        const row = await getShopeeSellerShop(env, apiUserId, decodeURIComponent(shopeeChatMatch[1]), wsIds);
+        if (!row) return fail(404, 'not_found', 'Toko Shopee Seller tidak ditemukan');
+        const kind = shopeeChatMatch[2];
+        try {
+          if (kind === 'conversations' && method === 'GET') return json({ data: await listShopeeSellerChatConversations(env, row,
+            Object.fromEntries(url.searchParams), { sync: url.searchParams.get('sync') !== 'false' }) });
+          if (kind.startsWith('conversations/') && method === 'GET') return json({ data: await listShopeeSellerChatMessages(env, row,
+            decodeURIComponent(shopeeChatMatch[3]), Object.fromEntries(url.searchParams),
+            { sync: url.searchParams.get('sync') !== 'false' }) });
+          if (kind === 'send' && method === 'POST') return json({ data: await sendShopeeSellerChatMessage(env, row, body, { user_id: apiUserId }) });
+          if (kind === 'drafts' && method === 'GET') return json({ data: await listShopeeSellerChatDrafts(env, row) });
+          if (kind === 'drafts' && method === 'POST') return json({ data: await createShopeeSellerChatDraft(env, row, body, { user_id: apiUserId }) }, 201);
+          if (kind.startsWith('drafts/') && method === 'POST') return json({ data: await decideShopeeSellerChatDraft(env, row,
+            decodeURIComponent(shopeeChatMatch[4]), shopeeChatMatch[5], { user_id: apiUserId }) });
+          return fail(405, 'method_not_allowed', 'Method tidak didukung untuk chat Shopee Seller ini');
+        } catch (err) { return fail(err.status || 502, err.code || 'shopee_seller_chat_failed', err.message); }
       }
       const shopeeSellerMatch = path.match(/^\/v1\/shopee-seller\/shops\/([^/]+)(?:\/(refresh|shop\/info|shop\/profile|products\/[a-z-]+|orders\/[a-z-]+|logistics\/[a-z-]+|payment\/[a-z-]+|discounts\/[a-z-]+|returns\/[a-z-]+))?$/);
       if (shopeeSellerMatch) {
