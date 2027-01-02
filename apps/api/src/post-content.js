@@ -25,6 +25,9 @@ const OPTION_PLATFORMS = {
   brand_organic_toggle: new Set(['tiktok']),
   video_cover_timestamp_ms: new Set(['tiktok']),
   post_mode: new Set(['tiktok']),
+  privacy_level: new Set(['tiktok']),
+  is_aigc: new Set(['tiktok']),
+  description: new Set(['tiktok']),
 };
 
 function fail(message) {
@@ -84,7 +87,7 @@ export function normalizeTargetOptions(options) {
     for (const [key, value] of Object.entries(raw)) {
       if (!Object.hasOwn(OPTION_PLATFORMS, key)) throw fail(`Opsi platform ${key} belum didukung.`);
       if (key === 'link_url') clean[key] = cleanUrl(value);
-      else if (key === 'made_for_kids' || key.startsWith('disable_') || ['auto_add_music','brand_content_toggle','brand_organic_toggle'].includes(key)) {
+      else if (key === 'made_for_kids' || key.startsWith('disable_') || ['auto_add_music','brand_content_toggle','brand_organic_toggle','is_aigc'].includes(key)) {
         if (typeof value !== 'boolean') throw fail(`Opsi ${key} wajib boolean.`);
         clean[key] = value;
       } else if (key === 'video_cover_timestamp_ms') {
@@ -95,6 +98,9 @@ export function normalizeTargetOptions(options) {
         clean[key] = value;
       } else if (key === 'post_mode') {
         if (!['DIRECT_POST', 'MEDIA_UPLOAD'].includes(value)) throw fail('post_mode TikTok tidak valid.');
+        clean[key] = value;
+      } else if (key === 'privacy_level') {
+        if (!['PUBLIC_TO_EVERYONE','MUTUAL_FOLLOW_FRIENDS','FOLLOWER_OF_CREATOR','SELF_ONLY'].includes(value)) throw fail('privacy_level TikTok tidak valid.');
         clean[key] = value;
       } else if (key === 'privacy') {
         if (!['public', 'unlisted', 'private'].includes(value)) throw fail('Privasi YouTube tidak valid.');

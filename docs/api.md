@@ -479,3 +479,8 @@ resmi FAILED. Katalog musik, komentar, demografi, dan sisa kuota tidak
 dibuka scope kreator saat ini; endpoint terkait menyatakan batas itu.
 Privasi efektif tetap SELF_ONLY sampai audit TikTok lolos dan konfigurasi
 operator diubah.
+
+Opsi TikTok tambahan: `privacy_level`, `description`, dan `is_aigc`.
+Direct Post memeriksa creator-info lebih dulu; draf video memakai
+endpoint inbox resmi dan foto memakai title/description sesuai batas
+TikTok. Token TikTok diperbarui otomatis dari refresh token berotasi.

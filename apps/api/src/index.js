@@ -390,6 +390,31 @@ async function ownedConnection(env, platform, { connectionId = null, ownerUserId
 async function connectionToken(env, platform, opts = {}) {
   const row = await ownedConnection(env, platform, opts);
   const expiry=expiryMs(row?.expires_at);
+  if (platform === 'tiktok' && row?.refresh_token && expiry !== null && expiry <= Date.now() + 60000) {
+    const clientKey = env.TIKTOK_SANDBOX_CLIENT_KEY || env.TIKTOK_CLIENT_KEY;
+    const clientSecret = env.TIKTOK_SANDBOX_CLIENT_SECRET || env.TIKTOK_CLIENT_SECRET;
+    if (clientKey && clientSecret) {
+      const refresh = await decryptToken(env, row.refresh_token);
+      const res = await fetch('https://open.tiktokapis.com/v2/oauth/token/', {
+        method: 'POST', redirect: 'error',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ client_key: clientKey, client_secret: clientSecret,
+          grant_type: 'refresh_token', refresh_token: refresh }).toString(),
+      }).catch(() => null);
+      const data = await res?.json().catch(() => ({}));
+      if (res?.ok && data.access_token) {
+        const expiresAt = new Date(Date.now() + Math.min(Number(data.expires_in) || 7200, 31536000) * 1000).toISOString();
+        const updated = await env.DB.prepare(
+          'UPDATE connections SET access_token = ?, refresh_token = ?, scope = COALESCE(?, scope), expires_at = ?, updated_at = ? WHERE id = ? AND access_token IS ?'
+        ).bind(await encryptTokenValue(env, data.access_token),
+          await encryptTokenValue(env, data.refresh_token || refresh), data.scope || null,
+          expiresAt, now(), row.id, row.access_token ?? null).run();
+        if ((updated?.meta?.changes ?? 0) === 1) return data.access_token;
+        const fresh = await env.DB.prepare('SELECT access_token, expires_at FROM connections WHERE id = ?').bind(row.id).first();
+        if (fresh?.access_token && expiryMs(fresh.expires_at) > Date.now()) return decryptToken(env, fresh.access_token);
+      }
+    }
+  }
   if (expiry!==null && expiry<=Date.now()) throw needsReauth(reconnectMessage);
   return row?.access_token ? decryptToken(env, row.access_token) : null;
 }
@@ -966,25 +991,43 @@ async function sendToPlatform(env, destination, post, text) {
     const isVideo = post.options?.media_type === 'video' || media[0].type === 'video'
       || /\.(mp4|mov|webm)(?:\?|$)/i.test(media[0].url);
     if (isVideo && media.length > 1) throw platformError('TikTok video hanya menerima satu file per post', 422);
+    const mode = post.options?.post_mode || post.post_mode || 'DIRECT_POST';
+    let creator = null;
+    if (mode === 'DIRECT_POST') {
+      creator = await tiktokCreatorInfo(token).catch((e) => { throw platformError(e.message, e.status || 502); });
+    }
+    const privacyLevel = post.options?.privacy_level || env.TIKTOK_PRIVACY_LEVEL || 'SELF_ONLY';
+    if (creator && creator.privacy_level_options.length && !creator.privacy_level_options.includes(privacyLevel)) {
+      throw platformError('Privasi TikTok tidak tersedia untuk akun ini; pilih dari creator-info.', 422);
+    }
+    if ((post.options?.brand_content_toggle || post.options?.brand_organic_toggle) && privacyLevel === 'SELF_ONLY') {
+      throw platformError('Konten komersial TikTok tidak boleh privat SELF_ONLY.', 422);
+    }
     const postInfo = {
-      title: String(post.options?.title || text).slice(0, 2200),
-      privacy_level: env.TIKTOK_PRIVACY_LEVEL || 'SELF_ONLY',
-      disable_comment: post.options?.disable_comment === true,
-      disable_duet: post.options?.disable_duet === true,
-      disable_stitch: post.options?.disable_stitch === true,
+      privacy_level: privacyLevel,
+      disable_comment: creator?.comment_disabled || post.options?.disable_comment === true,
+      disable_duet: creator?.duet_disabled || post.options?.disable_duet === true,
+      disable_stitch: creator?.stitch_disabled || post.options?.disable_stitch === true,
       brand_content_toggle: post.options?.brand_content_toggle === true,
       brand_organic_toggle: post.options?.brand_organic_toggle === true,
+      is_aigc: post.options?.is_aigc === true,
     };
     const result = isVideo
-      ? await graphCall('https://open.tiktokapis.com/v2/post/publish/video/init/', token, {
-          post_info: { ...postInfo, video_cover_timestamp_ms: post.options?.video_cover_timestamp_ms || 0 },
+      ? await graphCall(mode === 'MEDIA_UPLOAD'
+          ? 'https://open.tiktokapis.com/v2/post/publish/inbox/video/init/'
+          : 'https://open.tiktokapis.com/v2/post/publish/video/init/', token, {
+          ...(mode === 'DIRECT_POST' ? { post_info: { ...postInfo,
+            title: String(post.options?.title || text).slice(0, 2200),
+            video_cover_timestamp_ms: post.options?.video_cover_timestamp_ms || 0 } } : {}),
           source_info: { source: 'PULL_FROM_URL', video_url: media[0].url },
-          post_mode: post.options?.post_mode || post.post_mode || 'DIRECT_POST',
         })
       : await graphCall('https://open.tiktokapis.com/v2/post/publish/content/init/', token, {
-          post_info: { ...postInfo, auto_add_music: post.options?.auto_add_music !== false },
+          post_info: { ...postInfo,
+            title: String(post.options?.title || '').slice(0, 90),
+            description: String(post.options?.description || text).slice(0, 4000),
+            ...(mode === 'DIRECT_POST' ? { auto_add_music: post.options?.auto_add_music === true } : {}) },
           source_info: { source: 'PULL_FROM_URL', photo_cover_index: 0, photo_images: media.map((item) => item.url) },
-          post_mode: post.options?.post_mode || post.post_mode || 'DIRECT_POST',
+          post_mode: mode,
           media_type: 'PHOTO',
         });
     if (result.error?.code && result.error.code !== 'ok') throw platformError(result.error.message || 'TikTok menolak posting', 400);
