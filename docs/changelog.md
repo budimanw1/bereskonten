@@ -2,6 +2,26 @@
 
 ## 2 Januari 2027
 
+- Penyetaraan API tahap media (PR #54): dua belas operasi media kini ada
+  di REST/OpenAPI — `GET /v1/media`, `POST /v1/media` (multipart atau JSON
+  `{url}`), `POST /v1/media/upload`, `POST /v1/media/from-url`,
+  `GET /v1/media/usage`, `GET/PATCH/DELETE /v1/media/{id}`,
+  `POST /v1/media/bulk-delete`, serta kontrak
+  `POST /v1/media/uploads`, `PUT /v1/media/{id}/parts/{part}`, dan
+  `POST /v1/media/{id}/complete`. Usage melaporkan pemakaian upload,
+  jumlah aset external, kuota paket, sisa, dan persen per pemilik API key
+  (opsional dipersempit per workspace) tanpa butuh R2. PATCH hanya
+  mengubah `alt_text`, `filename`, `width`, dan `height`; field lain
+  ditolak, bukan diabaikan. Hapus satuan dan bulk-delete (maksimal 100 id,
+  hasil per id) menolak aset yang masih dipakai post aktif dengan
+  `409 media_in_use`, dan aset orang lain tidak dibocorkan keberadaannya.
+  Tiga tool MCP baru (`media_usage`, `update_media`, `bulk_delete_media`)
+  membuat total 127 tools. Batas jujur: upload file tetap butuh binding R2
+  `MEDIA` dan menjawab 503 tanpa binding, sedangkan presigned/chunked
+  belum aktif dan menjawab 503 tanpa sesi/URL karangan karena kredensial
+  S3 R2 dan sesi multipart belum dikonfigurasi. Harga tidak berubah,
+  review tidak diajukan, dan tidak ada pembayaran.
+
 - Penyetaraan API tahap kontrak bersama dan akun/workspace/connect-link
   (PR #53): `GET /v1/openapi.json` kini OpenAPI 3.1 valid yang dihasilkan
   dari registry operasi yang benar-benar hidup, lengkap dengan bearer auth,

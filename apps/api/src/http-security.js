@@ -235,7 +235,7 @@ export function requestBodyLimit(request) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/$/, '') || '/';
   const type = request.headers.get('content-type') || '';
-  if (path === '/v1/media' && type.includes('multipart/form-data')) return 501 * 1024 * 1024;
+  if ((path === '/v1/media' || path === '/v1/media/upload') && type.includes('multipart/form-data')) return 501 * 1024 * 1024;
   if (path === '/v1/posts/import-csv') return 5 * 1024 * 1024;
   if (path.startsWith('/webhooks/')) return 256 * 1024;
   return 1024 * 1024;

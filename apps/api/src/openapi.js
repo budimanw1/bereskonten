@@ -77,10 +77,17 @@ export const API_OPERATIONS = [
   op('post', '/v1/deliveries/{id}/mark-done', 'markDeliveryDone', 'Posts', 'Tandai delivery manual selesai'),
 
   op('get', '/v1/media', 'listMedia', 'Media', 'Daftar pustaka media'),
-  op('post', '/v1/media', 'uploadMedia', 'Media', 'Unggah media multipart (butuh penyimpanan R2 aktif)', { status: 201 }),
-  op('post', '/v1/media/from-url', 'createMediaFromUrl', 'Media', 'Daftarkan media dari URL publik', { status: 201 }),
+  op('post', '/v1/media', 'uploadMedia', 'Media', 'Unggah media multipart (butuh R2 aktif) atau daftarkan dari URL JSON', { status: 201 }),
+  op('post', '/v1/media/upload', 'uploadMediaFile', 'Media', 'Unggah media multipart (butuh penyimpanan R2 aktif)', { status: 201 }),
+  op('post', '/v1/media/from-url', 'createMediaFromUrl', 'Media', 'Daftarkan media dari URL publik tanpa menyalin byte', { status: 201 }),
+  op('get', '/v1/media/usage', 'getMediaUsage', 'Media', 'Pemakaian dan kuota media pemilik API key'),
+  op('post', '/v1/media/bulk-delete', 'bulkDeleteMedia', 'Media', 'Hapus banyak media; yang masih dipakai post aktif dilewati dan dilaporkan'),
+  op('post', '/v1/media/uploads', 'createMediaUploadSession', 'Media', 'Sesi upload presigned/chunked (belum aktif; menjawab 503 jujur)'),
+  op('put', '/v1/media/{id}/parts/{part}', 'uploadMediaPart', 'Media', 'Kirim part upload chunked (belum aktif; menjawab 503 jujur)'),
+  op('post', '/v1/media/{id}/complete', 'completeMediaUpload', 'Media', 'Selesaikan upload chunked (belum aktif; menjawab 503 jujur)'),
   op('get', '/v1/media/{id}', 'getMedia', 'Media', 'Ambil metadata media'),
-  op('delete', '/v1/media/{id}', 'deleteMedia', 'Media', 'Hapus media'),
+  op('patch', '/v1/media/{id}', 'updateMedia', 'Media', 'Ubah alt_text, filename, width, atau height media'),
+  op('delete', '/v1/media/{id}', 'deleteMedia', 'Media', 'Hapus media yang tidak dipakai post aktif'),
 
   op('get', '/v1/comments', 'listComments', 'Comments', 'Daftar komentar platform terhubung'),
   op('post', '/v1/comments/reply', 'replyComment', 'Comments', 'Balas komentar di platform'),
@@ -149,7 +156,14 @@ const REQUEST_SCHEMAS = {
   createConnectLink: { $ref: '#/components/schemas/ConnectLinkCreate' },
   createRedirectOrigin: { $ref: '#/components/schemas/RedirectOriginCreate' },
   updateConnectSettings: { $ref: '#/components/schemas/ConnectSettings' },
+  createMediaFromUrl: { $ref: '#/components/schemas/MediaFromUrlCreate' },
+  updateMedia: { $ref: '#/components/schemas/MediaUpdate' },
+  bulkDeleteMedia: { $ref: '#/components/schemas/MediaBulkDelete' },
+  createMediaUploadSession: { $ref: '#/components/schemas/MediaUploadSessionCreate' },
+  completeMediaUpload: { $ref: '#/components/schemas/MediaUploadComplete' },
 };
+
+const MEDIA_MULTIPART_OPERATIONS = new Set(['uploadMedia', 'uploadMediaFile']);
 
 export function buildOpenApi(origin = 'https://bereskonten.pages.dev') {
   const paths = {};
@@ -184,16 +198,50 @@ export function buildOpenApi(origin = 'https://bereskonten.pages.dev') {
         { name: 'cursor', in: 'query', schema: { type: 'string', maxLength: 512 } },
       );
     }
+    if (operation.tag === 'Media') {
+      entry.responses[413] = errorResponse('File atau kuota media melebihi batas paket');
+      entry.responses[415] = errorResponse('Tipe file media tidak didukung');
+      entry.responses[503] = errorResponse('Penyimpanan media R2 atau upload chunked belum aktif');
+    }
+    if (operation.operationId === 'listMedia') {
+      entry.parameters.push(
+        { name: 'workspace_id', in: 'query', schema: { type: 'string', maxLength: 128 } },
+        { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
+        { name: 'offset', in: 'query', schema: { type: 'integer', minimum: 0, default: 0 } },
+      );
+    }
+    if (operation.operationId === 'getMediaUsage') {
+      entry.parameters.push(
+        { name: 'workspace_id', in: 'query', schema: { type: 'string', maxLength: 128 } },
+      );
+    }
     if (write && operation.method !== 'delete') {
-      entry.requestBody = {
-        required: operation.method !== 'post' || !/revoke|schedule|publish|cancel|retry|mark|run|sync|test|subscribe/.test(operation.operationId),
-        content: {
-          'application/json': {
-            schema: REQUEST_SCHEMAS[operation.operationId]
-              || { type: 'object', additionalProperties: true },
+      if (MEDIA_MULTIPART_OPERATIONS.has(operation.operationId)) {
+        entry.requestBody = {
+          required: true,
+          content: {
+            'multipart/form-data': { schema: { $ref: '#/components/schemas/MediaUploadForm' } },
+            ...(operation.operationId === 'uploadMedia'
+              ? { 'application/json': { schema: { $ref: '#/components/schemas/MediaFromUrlCreate' } } }
+              : {}),
           },
-        },
-      };
+        };
+      } else if (operation.operationId === 'uploadMediaPart') {
+        entry.requestBody = {
+          required: true,
+          content: { 'application/octet-stream': { schema: { type: 'string', format: 'binary' } } },
+        };
+      } else {
+        entry.requestBody = {
+          required: operation.method !== 'post' || !/revoke|schedule|publish|cancel|retry|mark|run|sync|test|subscribe/.test(operation.operationId),
+          content: {
+            'application/json': {
+              schema: REQUEST_SCHEMAS[operation.operationId]
+                || { type: 'object', additionalProperties: true },
+            },
+          },
+        };
+      }
     }
     paths[operation.path][operation.method] = entry;
   }
@@ -201,8 +249,8 @@ export function buildOpenApi(origin = 'https://bereskonten.pages.dev') {
     openapi: '3.1.0',
     info: {
       title: 'BeresKonten API',
-      version: '0.2.0',
-      description: 'API publik BeresKonten. Semua endpoint /v1 selain OpenAPI wajib Authorization: Bearer <api_key> milik pengguna berbayar/trial, dengan scope read untuk GET dan write untuk perubahan. Error selalu berbentuk {error:{code,message}}. Profile adalah workspace milik pemilik API key; external_id boleh dipakai menggantikan id profile.',
+      version: '0.3.0',
+      description: 'API publik BeresKonten. Semua endpoint /v1 selain OpenAPI wajib Authorization: Bearer <api_key> milik pengguna berbayar/trial, dengan scope read untuk GET dan write untuk perubahan. Error selalu berbentuk {error:{code,message}}. Profile adalah workspace milik pemilik API key; external_id boleh dipakai menggantikan id profile. Upload file media butuh R2 aktif; media dari URL, usage, PATCH metadata, dan bulk-delete berfungsi tanpa R2, sedangkan presigned/chunked belum aktif dan menjawab 503.',
     },
     servers: [{ url: origin }],
     tags: [...new Set(API_OPERATIONS.map((o) => o.tag))].map((name) => ({ name })),
@@ -296,6 +344,74 @@ export function buildOpenApi(origin = 'https://bereskonten.pages.dev') {
         ConnectSettings: {
           type: 'object', additionalProperties: false,
           properties: { brand_name: { type: ['string', 'null'], maxLength: 80 } },
+        },
+        MediaUploadForm: {
+          type: 'object', required: ['file'], additionalProperties: false,
+          properties: {
+            file: { type: 'string', format: 'binary' },
+            workspace_id: { type: 'string', maxLength: 128 },
+            alt_text: { type: 'string', maxLength: 500 },
+            width: { type: 'integer', minimum: 1, maximum: 100000 },
+            height: { type: 'integer', minimum: 1, maximum: 100000 },
+          },
+        },
+        MediaFromUrlCreate: {
+          type: 'object', required: ['url'], additionalProperties: false,
+          properties: {
+            url: { type: 'string', format: 'uri', description: 'URL HTTPS publik; byte tidak disalin' },
+            workspace_id: { type: 'string', maxLength: 128 },
+            filename: { type: 'string', maxLength: 255 },
+            content_type: { type: 'string', maxLength: 128 },
+            size_bytes: { type: 'integer', minimum: 1 },
+            alt_text: { type: ['string', 'null'], maxLength: 500 },
+            width: { type: 'integer', minimum: 1, maximum: 100000 },
+            height: { type: 'integer', minimum: 1, maximum: 100000 },
+          },
+        },
+        MediaUpdate: {
+          type: 'object', additionalProperties: false, minProperties: 1,
+          properties: {
+            alt_text: { type: ['string', 'null'], maxLength: 500 },
+            filename: { type: 'string', minLength: 1, maxLength: 255 },
+            width: { type: ['integer', 'null'], minimum: 1, maximum: 100000 },
+            height: { type: ['integer', 'null'], minimum: 1, maximum: 100000 },
+          },
+        },
+        MediaBulkDelete: {
+          type: 'object', required: ['ids'], additionalProperties: false,
+          properties: {
+            ids: {
+              type: 'array', minItems: 1, maxItems: 100,
+              items: { type: 'string', minLength: 1, maxLength: 128 },
+            },
+          },
+        },
+        MediaUploadSessionCreate: {
+          type: 'object', additionalProperties: false,
+          description: 'Kontrak sesi presigned/chunked; belum aktif dan menjawab 503 tanpa membuat sesi.',
+          properties: {
+            filename: { type: 'string', maxLength: 255 },
+            content_type: { type: 'string', maxLength: 128 },
+            size_bytes: { type: 'integer', minimum: 1 },
+            workspace_id: { type: 'string', maxLength: 128 },
+            alt_text: { type: ['string', 'null'], maxLength: 500 },
+          },
+        },
+        MediaUploadComplete: {
+          type: 'object', additionalProperties: false,
+          description: 'Kontrak penyelesaian chunked; belum aktif dan menjawab 503.',
+          properties: {
+            parts: {
+              type: 'array', maxItems: 10000,
+              items: {
+                type: 'object', required: ['part'], additionalProperties: true,
+                properties: {
+                  part: { type: 'integer', minimum: 1, maximum: 10000 },
+                  etag: { type: 'string', maxLength: 256 },
+                },
+              },
+            },
+          },
         },
       },
     },

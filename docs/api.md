@@ -97,17 +97,33 @@ curl "localhost:3210/v1/shopee/products/<id>/stats?days=30" -H "Authorization: B
   `DELETE /v1/api-keys/{id}`; secret hanya tampil sekali saat dibuat.
 - `POST /v1/posts` memakai idempotency scoped per user+route+key selama
   24 jam dan kuota post bulanan paket efektif. Trial habis turun ke Gratis.
-- Media: `GET /v1/media`, `POST /v1/media` multipart field `file`,
-  `POST /v1/media/from-url`, `GET/DELETE /v1/media/{id}`, publik
+- Media: `GET /v1/media`, `POST /v1/media` multipart field `file` (atau
+  JSON `{url}`), alias `POST /v1/media/upload` multipart,
+  `POST /v1/media/from-url`, `GET /v1/media/usage`,
+  `GET/PATCH/DELETE /v1/media/{id}`, `POST /v1/media/bulk-delete`, publik
   `GET /media/{id}`. Upload file butuh binding R2 `MEDIA`; tanpa binding
-  jawabannya 503 jujur, sedangkan register URL tetap berfungsi.
+  jawabannya 503 jujur, sedangkan register URL, usage, PATCH metadata
+  (`alt_text`, `filename`, `width`, `height`), dan bulk-delete aset
+  external tetap berfungsi. Kuota usage dihitung per pemilik API key dari
+  aset upload saja (external tidak memakan R2); parameter `workspace_id`
+  mempersempit angka pemakaian ke workspace itu, tetapi sisa kuota tetap
+  dari total pemilik. Hapus satuan maupun bulk menolak aset yang masih
+  dipakai post aktif (status selain published/cancelled/expired) dengan
+  `409 media_in_use` berisi `post_count`/`post_ids`; bulk-delete maksimal
+  100 id, hasil dilaporkan per id, dan aset orang lain tampil sebagai
+  `not_found`. Kontrak presigned/chunked `POST /v1/media/uploads`,
+  `PUT /v1/media/{id}/parts/{part}`, dan
+  `POST /v1/media/{id}/complete` belum aktif: menjawab 503
+  `media_storage_unavailable`/`chunked_upload_not_available` tanpa membuat
+  sesi atau URL karangan, karena binding R2 saja tidak memberi URL
+  presigned (butuh kredensial S3 R2 terpisah).
 - Error internal dicatat tersanitasi; `GET /v1/errors` butuh scope `admin`.
 - Operasi secret, email, R2, backup/restore: `docs/backend-operations.md`.
 - Migrasi monorepo tahap shim: `docs/monorepo-migration.md`.
 
 ## MCP, role workspace, dan header keamanan
 
-- MCP menyediakan 119 tools; daftar lengkap ada di `docs/mcp-tools.md`.
+- MCP menyediakan 127 tools; daftar lengkap ada di `docs/mcp-tools.md`.
 - Role workspace: owner semua izin; admin operasional termasuk undang/hapus
   member dan otomasi, tetapi tidak billing, hapus workspace, atau kelola
   admin lain; member membaca serta membuat/mengubah/menerbitkan post, ide,
@@ -142,7 +158,7 @@ Pembuatan, daftar, dan penonaktifan voucher hanya untuk API key scope
 `admin`: `POST|GET /v1/billing/vouchers` dan
 `DELETE /v1/billing/vouchers/{code}`. MCP menyediakan
 `validate_voucher`, `create_billing_invoice`, `list_billing_invoices`,
-`get_billing_invoice`, dan `cancel_billing_invoice`; total 124 tools.
+`get_billing_invoice`, dan `cancel_billing_invoice`; total 127 tools.
 
 ## Monitoring error
 
