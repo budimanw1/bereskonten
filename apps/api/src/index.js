@@ -11,9 +11,9 @@ import { merchantConfig, merchantQr } from './merchant-qr.js';
 import { referralPage } from './referral-ledger.js';
 import { dispatchHooks } from './hook-dispatch.js';
 import { safeKeyName } from '../../../packages/shared/src/key-metadata.js';
-import { dashboardHooks, ensureHookSchema, maskedHost, MAX_WEBHOOKS_PER_USER } from './dashboard-webhooks.js';
+import { dashboardHooks } from './dashboard-webhooks.js';
 import { privateByDefault } from '../../../packages/shared/src/response-policy.js';
-import { removeWebhook } from './remove-webhook.js';
+import { webhookApi } from './public-webhooks.js';
 import { legacyDocument, inviteDocument, demoProfile, demoVideos, demoForm, demoStatus } from '../../web/src/legacy-views.js';
 import { escapeUI as escapeDemoText } from '../../../packages/ui/src/ui-system.js';
 // BeresKonten API — entry Cloudflare Worker (apps/api) + D1 + Cron Trigger.
@@ -64,7 +64,7 @@ import {
 import { corsPreflight, withSecurityHeaders, trustedOrigin, enforceRequestBodyLimit, fetchPublicHttps, validatePublicHttpsUrl } from './http-security.js';
 import { permissionForRoute, RESOURCE_TABLES } from './route-permissions.js';
 import { canWorkspaceRole } from '../../../packages/shared/src/backend-hardening.js';
-import { CONNECT_PLATFORMS, createConnectLink, listConnectLinks, revokeConnectLink, resolveConnectToken, startConnectAttempt, connectContext, claimConnectAttempt, completeConnectAttempt, failConnectAttempt, connectPage, CONNECT_COOKIE_CLEAR, ensureConnectLinkSchema, listRedirectOrigins, createRedirectOrigin, deleteRedirectOrigin, getConnectSettings, updateConnectSettings, connectRedirectUrl, normalizeConnectPlatform } from './connect-links.js';
+import { agencyLinks, failedAgencyRedirect, CONNECT_PLATFORMS, createConnectLink, listConnectLinks, revokeConnectLink, resolveConnectToken, startConnectAttempt, connectContext, claimConnectAttempt, completeConnectAttempt, failConnectAttempt, connectPage, CONNECT_COOKIE_CLEAR, ensureConnectLinkSchema, listRedirectOrigins, createRedirectOrigin, deleteRedirectOrigin, getConnectSettings, updateConnectSettings, connectRedirectUrl, normalizeConnectPlatform } from './connect-links.js';
 import { buildOpenApi } from './openapi.js';
 import { normalizePostInput, mapPostStatusFilter, scheduledPostCounts, cancelScheduledForAccount, REMOVABLE_POST_STATUSES } from './posts-api.js';
 import { parseLimit, decodeCursor, encodeCursor } from './api-contract.js';
@@ -81,6 +81,8 @@ const MAX_RETRIES = deliveryLimit;
 const RETRY_DELAYS_MS = [30_000, 120_000, 600_000];
 const ENDPOINTS = [
   ...analyticsOperations.map(op => op.method.toUpperCase() + ' ' + op.path),
+  'GET /v1/webhooks/{id}', 'PATCH /v1/webhooks/{id}', 'GET /v1/webhooks/{id}/deliveries',
+  'POST /v1/webhooks/{id}/deliveries/{deliveryId}/resend', 'POST /v1/webhooks/{id}/test',
   'GET /v1/referrals/events', 'GET /v1/webhooks', 'POST /v1/webhooks', 'DELETE /v1/webhooks/{id}',
   'GET /health', 'GET /health/ready', 'GET /v1/api-keys', 'POST /v1/api-keys', 'DELETE /v1/api-keys/{id}', 'GET /v1/errors', 'GET /v1/errors/summary', 'GET /v1/admin/summary', 'GET /v1/admin/users', 'GET /v1/admin/users/{id}', 'POST /v1/admin/users/{id}/extend-trial', 'PATCH /v1/admin/users/{id}/plan', 'POST /v1/admin/users/{id}/disable', 'POST /v1/admin/users/{id}/enable', 'PATCH /v1/admin/users/{id}/status', 'GET /v1/admin/audit-logs', 'GET /v1/media', 'POST /v1/media', 'POST /v1/media/upload', 'POST /v1/media/from-url', 'GET /v1/media/usage', 'POST /v1/media/bulk-delete', 'POST /v1/media/uploads', 'PUT /v1/media/{id}/parts/{part}', 'POST /v1/media/{id}/complete', 'GET /v1/media/{id}', 'PATCH /v1/media/{id}', 'DELETE /v1/media/{id}', 'GET /v1/openapi.json', 'GET /v1/me', 'GET /v1/accounts',
   'GET /v1/destinations', 'POST /v1/destinations', 'GET /v1/destinations/{id}', 'DELETE /v1/destinations/{id}', 'POST /v1/destinations/{id}/test',
@@ -139,7 +141,7 @@ const DOC_PAGES = {
   'api/posts': ['API Post','Buat post, jadwalkan, terbitkan sekarang, ubah, batalkan, dan coba ulang yang gagal lewat endpoint posts dan deliveries. Setiap tujuan platform punya status sendiri supaya kegagalan satu platform tidak mengulang yang sudah terbit. Kirim `Idempotency-Key` saat membuat post supaya request dobel tidak jadi post dobel. **Status: endpoint dasar sudah ada dan terdokumentasi di API reference.**'],
   'api/media': ['API Media','Upload foto dan video sekali, lalu pakai ulang di banyak post dari pustaka media. Media juga bisa diambil dari URL publik. **Status: sedang dibangun; saat ini post memakai URL foto publik (JPEG).**'],
   'api/komentar-statistik': ['API Komentar & statistik','Baca komentar, balas sebagai pemilik akun, dan baca metrik akun serta post lewat API. Statistik TikTok dasar sudah tampil di dashboard. **Status: sebagian (statistik akun TikTok), komentar dan statistik per post sedang dibangun.**'],
-  'api/webhook': ['Webhook','Dapatkan notifikasi saat post terbit atau gagal, akun terhubung, dan komentar atau DM masuk, tanpa polling. Setiap webhook ditandatangani supaya penerima bisa memverifikasi pengirimnya. **Status: sedang dibangun.**'],
+  'api/webhook': ['Webhook','Kelola endpoint dan periksa riwayat pengiriman bertanda tangan di /docs/api/webhook.'],
   'api/error': ['Error','Error dikembalikan sebagai JSON dengan kode dan pesan bahasa sederhana, misalnya `unauthorized` bila API key salah. Pesan kegagalan posting ditulis supaya pengguna awam paham sebabnya dan tahu langkah berikutnya. **Status: format dasar sudah dipakai; katalog kode lengkap sedang disusun.**'],
   'api/rate-limit': ['Rate limit','Request API dibatasi per menit per akun supaya adil dan aman, dengan header sisa kuota di respons. Bila kena batas, tunggu sampai reset lalu coba lagi dengan jeda bertambah. **Status: sedang dibangun.**'],
   'mcp': ['Tool MCP','Server MCP BeresKonten akan memungkinkan AI agent seperti Claude dan ChatGPT menjadwalkan konten, membaca antrean, dan membalas komentar atas izinmu. Akses baca dan tulis dipisah supaya AI tidak bisa menerbitkan tanpa izin tulis. **Status: sedang dibangun.**'],
@@ -1561,6 +1563,9 @@ async function handleRequestInner(request, env) {
         if (!connectMatch[2]) {
           const { link, error } = await resolveConnectToken(env, token);
           if (error) return new Response(connectPage({ error }), { status: 410, headers: { 'content-type': 'text/html; charset=utf-8' } });
+          if (link.headless) return new Response(null,{ status:302, headers:{
+            location:'/connect/'+token+'/start','referrer-policy':'no-referrer','cache-control':'private, no-store',
+          } });
           return new Response(connectPage({ link, token }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
         }
         const { link, attempt, error } = await startConnectAttempt(env, token);
@@ -1905,8 +1910,10 @@ async function handleRequestInner(request, env) {
           { name: 'create_connect_link', description: 'Buat tautan Connect with a link per platform (meta/facebook/instagram, threads, tiktok, youtube) untuk workspace milik pemilik API key. Klien menyambungkan akunnya tanpa login BeresKonten; akun tersimpan milik workspace pembuat. single_use bawaan true, expires_hours bawaan 72', inputSchema: { type: 'object', properties: { platform: { type: 'string' }, workspace_id: { type: 'string' }, single_use: { type: 'boolean' }, reusable: { type: 'boolean' }, expires_hours: { type: 'number' }, expires_at: { type: 'string' }, label: { type: 'string' } }, required: ['platform'] } },
           { name: 'list_connect_links', description: 'Daftar tautan sambung milik pemilik API key beserta status pending/used/revoked/expired', inputSchema: { type: 'object', properties: {} } },
           { name: 'revoke_connect_link', description: 'Cabut tautan sambung milik pemilik API key', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
-          { name: 'list_webhooks', description: 'Daftar webhook', inputSchema: { type: 'object', properties: {} } },
-          { name: 'create_webhook', description: 'Buat webhook', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
+          { name:'list_webhooks',description:'Daftar webhook tersamar',inputSchema:{ type:'object',properties:{ profile_id:{type:'string'},limit:{type:'integer'},cursor:{type:'string'} } } },
+          { name:'get_webhook',description:'Konfigurasi webhook tanpa secret',inputSchema:{ type:'object',properties:{ id:{type:'string'} },required:['id'] } },
+          { name:'list_webhook_deliveries',description:'Riwayat percobaan pengiriman tanpa payload atau URL',inputSchema:{ type:'object',properties:{ id:{type:'string'},limit:{type:'integer'},cursor:{type:'string'} },required:['id'] } },
+          { name: 'create_webhook', description: 'Daftarkan webhook nonaktif tanpa kunci. Aktifkan lewat dasbor atau REST.', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
           { name: 'cancel_scheduled', description: 'Batalkan post terjadwal', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'delete_post', description: 'Hapus post', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
           { name: 'get_post', description: 'Detail post', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
@@ -2002,6 +2009,14 @@ async function handleRequestInner(request, env) {
           const name = rpc.params?.name; const args = rpc.params?.arguments || {};
           const routes = { me: ['GET','/v1/me'], get_profile: ['GET','/v1/profile'], update_profile: ['PATCH','/v1/profile'], list_accounts: ['GET','/v1/accounts'], sync_meta_accounts: ['POST','/v1/accounts/sync-meta'], sync_threads_account: ['POST','/v1/accounts/sync-threads'], sync_youtube_channel: ['POST','/v1/accounts/sync-youtube'], sync_linkedin_account: ['POST','/v1/accounts/sync-linkedin'], linkedin_profile: ['GET','/v1/linkedin/profile'], list_linkedin_posts: ['GET','/v1/linkedin/posts'], linkedin_insights: ['GET','/v1/linkedin/insights'], sync_pinterest_account: ['POST','/v1/accounts/sync-pinterest'], pinterest_profile: ['GET','/v1/pinterest/profile'], list_pinterest_boards: ['GET','/v1/pinterest/boards'], list_pinterest_pins: ['GET','/v1/pinterest/pins'], pinterest_insights: ['GET','/v1/pinterest/insights'], create_pinterest_affiliate_pin: ['POST','/v1/pinterest/affiliate-pins'], youtube_channel: ['GET','/v1/youtube/channel'], list_youtube_videos: ['GET','/v1/youtube/videos'], youtube_video_status: ['GET','/v1/youtube/video-status'], youtube_insights: ['GET','/v1/youtube/insights'], youtube_comments: ['GET','/v1/youtube/comments'], reply_youtube_comment: ['POST','/v1/youtube/reply'], youtube_quota: ['GET','/v1/youtube/quota'], threads_profile: ['GET','/v1/threads/profile'], list_threads_posts: ['GET','/v1/threads/posts'], threads_insights: ['GET','/v1/threads/insights'], threads_post_insights: ['GET','/v1/threads/post-insights'], threads_replies: ['GET','/v1/threads/replies'], reply_threads: ['POST','/v1/threads/reply'], threads_mentions: ['GET','/v1/threads/mentions'], threads_quota: ['GET','/v1/threads/quota'], instagram_profile: ['GET','/v1/instagram/profile'], list_instagram_media: ['GET','/v1/instagram/media'], instagram_insights: ['GET','/v1/instagram/insights'], instagram_media_insights: ['GET','/v1/instagram/media-insights'], instagram_comments: ['GET','/v1/instagram/comments'], reply_instagram_comment: ['POST','/v1/instagram/reply'], instagram_quota: ['GET','/v1/instagram/quota'], list_destinations: ['GET','/v1/destinations'], list_posts: ['GET','/v1/posts'], create_post: ['POST','/v1/posts'], list_comments: ['GET','/v1/comments'], list_ideas: ['GET','/v1/ideas'], create_idea: ['POST','/v1/ideas'], create_idea_column: ['POST','/v1/idea-columns'], list_links: ['GET','/v1/links'], create_link: ['POST','/v1/links'], calendar_posts: ['GET','/v1/calendar'], import_posts_csv: ['POST','/v1/posts/import-csv'], list_media: ['GET','/v1/media'], list_inbox: ['GET','/v1/inbox'], list_automations: ['GET','/v1/automations'], create_automation: ['POST','/v1/automations'], run_automations: ['POST','/v1/automations/run'], automation_status: ['GET','/v1/automations/status'], list_automation_runs: ['GET','/v1/automations/runs'], test_automation: ['POST','/v1/automations/test'], list_workspaces: ['GET','/v1/workspaces'], create_workspace: ['POST','/v1/workspaces'], create_connect_link: ['POST','/v1/connect-links'], list_connect_links: ['GET','/v1/connect-links'], list_webhooks: ['GET','/v1/webhooks'], create_webhook: ['POST','/v1/webhooks'], best_times: ['GET','/v1/insights/best-times'], upload_media_url: ['POST','/v1/media/from-url'], list_api_keys: ['GET','/v1/api-keys'], reply_comment: ['POST','/v1/comments/reply'], send_dm: ['POST','/v1/inbox/send'], list_profiles: ['GET','/v1/workspaces'], posts_count: ['GET','/v1/posts/counts'], list_shopee_affiliate_products: ['GET','/v1/shopee/products'], create_shopee_affiliate_product: ['POST','/v1/shopee/products'], shopee_credentials_status: ['GET','/v1/shopee/credentials'], shopee_product_offers: ['GET','/v1/shopee/product-offers'], shopee_generate_short_link: ['POST','/v1/shopee/generate-short-link'], shopee_import_offer: ['POST','/v1/shopee/products/import-offer'], shopee_conversion_report: ['GET','/v1/shopee/conversion-report'] };
           let route = analyticsRoute(name,args) || routes[name];
+          if (name==='get_webhook' || name==='list_webhook_deliveries') {
+            if (typeof args.id==='string' && /^[a-zA-Z0-9_-]{1,128}$/.test(args.id)) {
+              route = ['GET','/v1/webhooks/'+args.id+(name==='get_webhook'?'':'/deliveries')];
+            }
+          }
+          if (name==='create_webhook' && Object.keys(args).some(k=>k!=='url')) {
+            return reply({isError:true,content:[{ type:'text',text:'Gunakan REST untuk aktivasi dan kunci tanda tangan.' }]});
+          }
           if (name === 'list_posting_times' || name === 'set_posting_times' || name === 'add_posting_time') route = [name === 'list_posting_times' ? 'GET' : name === 'set_posting_times' ? 'PUT' : 'POST', `/v1/workspaces/${encodeURIComponent(args.workspace_id || 'main')}/posting-times`];
           if (name === 'delete_posting_time') route = ['DELETE', `/v1/workspaces/${encodeURIComponent(args.workspace_id || 'main')}/posting-times/${encodeURIComponent(args.id || '')}`];
           if (name === 'next_queue_slot') route = ['GET', `/v1/workspaces/${encodeURIComponent(args.workspace_id || 'main')}/queue/next`];
@@ -2694,6 +2709,10 @@ async function handleRequestInner(request, env) {
           const digest = presented ? await sha256(presented) : '';
           const found = presented ? await env.DB.prepare('SELECT * FROM api_keys WHERE key_hash = ?').bind(digest).first() : null;
           if (!found) return fail(401, 'unauthorized', 'Header Authorization: Bearer <api_key> wajib dan harus benar');
+          if ((found.workspace_id || found.profile_id) &&
+              (/^\/v1\/webhooks(?:\/|$)/.test(path) || /^\/v1\/profiles\/[^/]+\/connect-links$/.test(path))) {
+            return fail(403,'owner_key_required','Gunakan API key pemilik.');
+          }
           const requiredScope = path === '/v1/errors' || path === '/v1/errors/summary' || (path === '/v1/api-keys' || path.startsWith('/v1/api-keys/')) && method !== 'GET' && method !== 'HEAD' || (path === '/v1/billing/vouchers' || path.startsWith('/v1/billing/vouchers/')) && path !== '/v1/billing/vouchers/validate' ? 'admin' : (method === 'GET' || method === 'HEAD' ? 'read' : 'write');
           const authz = checkApiKeyRecord(found, requiredScope);
           if (!authz.ok) return fail(authz.status || 403, authz.code || 'api_key_forbidden', authz.message || 'API key tidak diizinkan');
@@ -3401,8 +3420,15 @@ async function handleRequestInner(request, env) {
           }
           const profileConnect = path.match(/^\/v1\/profiles\/([^/]+)\/connect-links$/);
           if (profileConnect && method === 'POST') {
-            if (body.headless) return fail(422, 'headless_not_available', 'Headless connect belum tersedia. Gunakan tautan sambung biasa; klien memilih akun di halaman resmi platform.');
             const profile = await getProfileWorkspace(env, apiUserId, decodeURIComponent(profileConnect[1]));
+            if (body.headless !== undefined && body.headless !== false) {
+              try {
+                return json({ data:await agencyLinks(env,apiUserId,profile,body,trustedOrigin(request,url)) },201);
+              } catch (err) {
+                if (err.status>=400 && err.status<500 && err.code) return failErr(err);
+                return fail(503,'agency_connect_unavailable','Periksa kesiapan layanan sambungan.');
+              }
+            }
             const requested = Array.isArray(body.platforms) && body.platforms.length
               ? body.platforms : Object.keys(CONNECT_PLATFORMS);
             const platforms = [];
@@ -3584,19 +3610,8 @@ async function handleRequestInner(request, env) {
         try { return json(await loadAttributions(env,apiUserId,url)); }
         catch { return fail(503,'attribution_unavailable','Catatan belum dapat dimuat.'); }
       }
-      if (path === '/v1/webhooks') {
-        await ensureHookSchema(env.DB);
-        if (method === 'POST') {
-          if (typeof body.url !== 'string' || body.url.length > 2048) return fail(400,'invalid_url','URL webhook tidak valid');
-          let target; try { target = validatePublicHttpsUrl(body.url, 'url'); } catch { return fail(400,'invalid_url','URL webhook harus HTTPS publik'); }
-          if (target.hash || /bk_[a-f0-9]{48}/i.test(body.url)) return fail(400,'invalid_url','URL webhook tidak boleh memuat fragmen atau API key');
-          const id = crypto.randomUUID();
-          const inserted = await env.DB.prepare(`INSERT INTO webhooks (id, url, user_id, created_at) SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM webhooks WHERE user_id=? AND url=?) AND (SELECT COUNT(*) FROM webhooks WHERE user_id=?) < ?`).bind(id,target.href,apiUserId,now(),apiUserId,target.href,apiUserId,MAX_WEBHOOKS_PER_USER).run();
-          if (!inserted.meta?.changes) return fail(409,'webhook_conflict','Webhook sudah terdaftar atau batas tercapai');
-          return json({ id, host: maskedHost(target.href) }, 201);
-        }
-        const { results } = await env.DB.prepare('SELECT id,url,created_at FROM webhooks WHERE user_id = ? ORDER BY created_at DESC LIMIT 100').bind(apiUserId).all();
-        return json({ data: results.map((row) => ({ id: row.id, host: maskedHost(row.url), created_at: row.created_at })) });
+      if (path === '/v1/webhooks' || path.startsWith('/v1/webhooks/')) {
+        return webhookApi(env,apiUserId,request,path,body);
       }
 
       if (path === '/v1/insights/best-times' && method === 'GET') {
@@ -3639,15 +3654,6 @@ async function handleRequestInner(request, env) {
         } catch (err) { return fail(err.status || (err.code === 'needs_reauth' ? 401 : 502), err.code || 'failed', err.message + (platform === 'instagram' ? ' (kirim DM Instagram butuh izin instagram_manage_messages dan jendela 24 jam)' : ' (kirim DM butuh izin pages_messaging dan jendela 24 jam)')); }
       }
 
-      const delHook = path.match(/^\/v1\/webhooks\/(.+)$/);
-      if (delHook && method === 'DELETE') {
-        try {
-          await ensureHookSchema(env.DB);
-          return json(await removeWebhook(env.DB, apiUserId, delHook[1]));
-        } catch {
-          return fail(503, 'webhook_delete_unconfirmed', 'Pencabutan belum terkonfirmasi. Muat ulang daftar sebelum mencoba lagi.');
-        }
-      }
       const delAcc = path.match(/^\/v1\/accounts\/([^/]+)$/);
       if (delAcc && method === 'GET' && !['sync-meta','sync-threads','sync-youtube','sync-linkedin','sync-pinterest'].includes(delAcc[1])) {
         const account = await getAccount(env, apiUserId, decodeURIComponent(delAcc[1]));
@@ -4186,6 +4192,15 @@ async function handleRequest(request, env) {
   // Halaman kegagalan yang sudah terklasifikasi (mis. token exchange tidak
   // terjangkau, enkripsi belum siap, simpan koneksi gagal) dipertahankan;
   // hanya 5xx tak terklasifikasi yang diganti pesan generik.
+  if (provider !== 'tiktok' && provider !== 'google' && !result.headers.has('location')) {
+    const location = await failedAgencyRedirect(env,request,url,provider).catch(() => null);
+    if (location) {
+      const headers = new Headers({ location,'referrer-policy':'no-referrer','cache-control':'private, no-store' });
+      headers.append('set-cookie',CONNECT_COOKIE_CLEAR);
+      headers.append('set-cookie',oauthStateCookie(cookie,'',0));
+      return withSecurityHeaders(request,new Response(null,{status:302,headers}),env);
+    }
+  }
   const classified = result.headers.get('x-bereskonten-callback-reason');
   const response = withSecurityHeaders(request,
     result.status >= 500 && !classified ? callbackFailure(502, 'server_error') : result, env);

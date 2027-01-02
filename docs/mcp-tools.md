@@ -55,8 +55,10 @@ Gunakan `tools/list` di `POST /mcp` untuk daftar tool BeresKonten terkini.
 - `create_connect_link` — Buat tautan Connect with a link per platform (meta/facebook/instagram, threads, tiktok, youtube) untuk workspace milik pemilik API key. Klien menyambungkan akunnya tanpa login BeresKonten; akun tersimpan milik workspace pembuat. single_use bawaan true, expires_hours bawaan 72
 - `list_connect_links` — Daftar tautan sambung milik pemilik API key beserta status pending/used/revoked/expired
 - `revoke_connect_link` — Cabut tautan sambung milik pemilik API key
-- `list_webhooks` — Daftar webhook
-- `create_webhook` — Buat webhook
+- `list_webhooks` — Endpoint pemilik, filter profile_id dan cursor
+- `get_webhook` — Konfigurasi tersamar berdasarkan id
+- `list_webhook_deliveries` — Riwayat berdasarkan id endpoint dan cursor
+- `create_webhook` — Pendaftaran URL nonaktif. Gunakan REST untuk aktivasi, pengambilan secret sekali, test, resend, dan headless connect agar rahasia dan tindakan eksternal tidak masuk alur agen.
 - `cancel_scheduled` — Batalkan post terjadwal
 - `delete_post` — Hapus post
 - `get_post` — Detail post

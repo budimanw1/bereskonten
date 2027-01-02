@@ -30,6 +30,18 @@ async function deferOrBlock(db,id,lease,occurredAt) {
     .bind(...(fresh?[Date.now()+300000,id,lease]:[id,lease])).run();
 }
 
+export function deliveryData(row) {
+  if (row.event === 'webhook.test') return { test:true };
+  if (row.event === 'account.connected') {
+    try {
+      const { account_id, profile_id, platform } = JSON.parse(row.resource_json);
+      if (account_id && platform) return { account_id, profile_id, platform };
+    } catch {}
+    return null;
+  }
+  return row.post_id ? { post_id:row.post_id } : null;
+}
+
 async function deliver(env,id) {
   const db = env.DB;
   const lease = crypto.randomUUID(), now = Date.now();
@@ -39,7 +51,7 @@ async function deliver(env,id) {
   const job = await db.prepare('SELECT * FROM hook_jobs WHERE id=? AND lease=? AND state=\'sending\'')
     .bind(id,lease).first();
   if (!job) return;
-  if (!Object.hasOwn(hookEvents,job.event)) {
+  if (job.event!=='webhook.test' && !Object.hasOwn(hookEvents,job.event)) {
     await db.prepare("UPDATE hook_jobs SET state='blocked',lease=NULL,lease_until=NULL WHERE id=? AND lease=? AND state='sending'")
       .bind(id,lease).run();
     return;
@@ -60,7 +72,7 @@ async function deliver(env,id) {
     // Rekonfigurasi saat job sending: pindahkan ke revision baru bila
     // event masih dilanggani, batalkan bila sudah dicabut.
     let subscribed=false;
-    try { const v=JSON.parse(row.events||'[]'); subscribed=Array.isArray(v)&&v.includes(job.event); } catch {}
+    try { const v=JSON.parse(row.events||'[]'); subscribed=Array.isArray(v)&&v.length>0&&(job.event==='webhook.test'||v.includes(job.event)); } catch {}
     await db.prepare(subscribed
       ? `UPDATE hook_jobs SET state='queued',revision=?,due=?,claims=MAX(claims-1,0),lease=NULL,lease_until=NULL
          WHERE id=? AND lease=? AND state='sending'`
@@ -86,7 +98,13 @@ async function deliver(env,id) {
       .bind(id,lease).run();
     return;
   }
-  const body = JSON.stringify({version:1,id,type:row.event,occurred_at:row.occurred_at,data:{post_id:row.post_id}});
+  const data = deliveryData(row);
+  if (!data) {
+    await db.prepare("UPDATE hook_jobs SET state='blocked',lease=NULL,lease_until=NULL WHERE id=? AND lease=? AND state='sending'")
+      .bind(id,lease).run();
+    return;
+  }
+  const body = JSON.stringify({version:1,id,type:row.event,occurred_at:row.occurred_at,data});
   const time = String(Math.floor(Date.now()/1000));
   let signature;
   try { signature = await sign(secret,time,body); }
@@ -99,7 +117,7 @@ async function deliver(env,id) {
     WHERE j.id=? AND j.lease=? AND j.state='sending' AND j.lease_until>?
       AND s.revision=? AND w.url=? AND s.signing_key=?
       AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(s.events) THEN s.events ELSE '[]' END)
-        WHERE value=j.event AND type='text')`)
+        WHERE (value=j.event OR j.event='webhook.test') AND type='text')`)
     .bind(id,lease,Date.now()+6000,row.revision,row.url,row.signing_key).first();
   if (!active) {
     // Nothing was sent. Do not burn the claim or strand the job in
@@ -116,7 +134,7 @@ async function deliver(env,id) {
     if (!cur || cur.state!=='sending') return;
     if (cur.user_status==='disabled') { await deferOrBlock(db,id,lease,job.occurred_at); return; }
     let subscribed=false;
-    try { const v=JSON.parse(cur.events||'[]'); subscribed=Array.isArray(v)&&v.includes(job.event); } catch {}
+    try { const v=JSON.parse(cur.events||'[]'); subscribed=Array.isArray(v)&&v.length>0&&(job.event==='webhook.test'||v.includes(job.event)); } catch {}
     // A manually recovered job must never migrate to a new revision,
     // destination or key: configuration change cancels it instead.
     const changed = cur.revision!==job.revision || cur.url!==row.url || cur.signing_key!==row.signing_key;

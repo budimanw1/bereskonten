@@ -2,6 +2,13 @@
 
 ## 2 Januari 2027
 
+- Webhook publik mencakup konfigurasi, filter profil, riwayat, test event
+  terdeduplikasi, resend terbatas dan account.connected. Tanda tangan,
+  pemeriksaan tujuan operator dan antrean dipakai bersama dasbor.
+- Headless connect untuk Agency dengan origin terdaftar, state klien,
+  nama brand, kuota dan ketersediaan per platform. Alur persetujuan
+  OAuth tetap berlaku. Kontrak OpenAPI dan discovery MCP diperbarui.
+
 - Perbaikan callback TikTok: kegagalan menukar otorisasi, penyimpanan
   aman token yang belum siap, tautan sambung yang sudah tidak tersedia,
   dan kegagalan menyimpan koneksi kini menampilkan penyebab spesifik,
