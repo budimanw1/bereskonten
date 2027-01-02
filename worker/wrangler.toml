@@ -33,6 +33,13 @@ database_id = "5045ac45-cfe2-478a-8a85-3569a95d8139"
 #   wrangler secret put PINTEREST_CLIENT_ID
 #   wrangler secret put PINTEREST_CLIENT_SECRET
 #   wrangler secret put THREADS_ACCESS_TOKEN
+#   wrangler secret put X_CLIENT_ID          # X OAuth2 PKCE; kosong = belum dikonfigurasi
+#   wrangler secret put X_CLIENT_SECRET      # opsional, confidential client
+#   wrangler secret put X_BEARER_TOKEN       # opsional, hanya usage X
+#   wrangler secret put DISCORD_CLIENT_ID    # Discord OAuth bot; kosong = belum dikonfigurasi
+#   wrangler secret put DISCORD_CLIENT_SECRET
+#   wrangler secret put DISCORD_BOT_TOKEN
+# Telegram bot token pengguna disimpan terenkripsi per koneksi, bukan secret Worker.
 #   wrangler secret put CRON_PROBE_SECRET  # pengawas eksternal, belum diaktifkan
 
 [vars]

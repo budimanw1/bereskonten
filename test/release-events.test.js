@@ -362,7 +362,7 @@ test('new scope requests are bounded, legacy unknowns do not imply permission',(
   assert.equal(publishingAccess(dest,{scope:'video.upload'}),'reconnect');
   assert.equal(publishingAccess(dest,{scope:'video.publish',expires_at:1},2000),'reconnect');
   assert.equal(publishingAccess(dest,{scope:'video.publish'}),'check');
-  assert.equal(publishingAccess({platform:'discord'},null),'manual');
+  assert.equal(publishingAccess({platform:'discord'},null),'unknown'); // Discord otomatis; tanpa koneksi akses belum pasti
 });
 
 test('one alert and one resolved edge, no repeated or older samples',async()=>{

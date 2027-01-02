@@ -8,13 +8,17 @@ const status = choice('open','ignored','replied');
 const search = {
   q:{ type:'string', minLength:1, maxLength:100 },
   search_mode:choice('keyword','tag'), search_type:choice('top','recent'), limit:page.limit,
+  media_type:choice('text','image','video'),
+  author_username:{ type:'string', minLength:1, maxLength:64 },
+  since:{ type:'string', description:'Unix detik atau tanggal ISO' },
+  until:{ type:'string', description:'Unix detik atau tanggal ISO' },
 };
 const feed = { account_id:id, destination_id:id, ...page };
 const routes = [
   ['get','/v1/accounts/{id}/insights','getAccountInsights','account_insights','Insight akun dari platform'],
   ['get','/v1/accounts/{id}/post-insights','listPostInsights','list_post_insights','Performa delivery terbit per akun',{ ...metricsPage, from:date, to:date }],
   ['get','/v1/posts/{id}/insights','getPostInsights','post_insights','Insight per tujuan post BeresKonten',{ ...metricsPage, account_id:id }],
-  ['get','/v1/accounts/{id}/audience','getAccountAudience','account_audience','Demografi pengikut yang tersedia',{ breakdown:choice('country','city','age','gender') }],
+  ['get','/v1/accounts/{id}/audience','getAccountAudience','account_audience','Audiens/demografi pengikut yang tersedia; LinkedIn Page/Pinterest memberi ringkasan resmi tanpa demografi karangan',{ breakdown:choice('country','city','age','gender') }],
   ['get','/v1/insights/summary','getInsightsSummary','insights_summary','Ringkasan lokal atau insight langsung per account_ids (maksimal 5)',{ account_ids:{ type:'string', description:'ID akun dipisahkan koma' } }],
   ['post','/v1/insights/sync','syncInsights','sync_insights','Sinkronkan metrik akun sekarang, tanpa penerbitan',{ account_id:id },['account_id']],
   ['get','/v1/insights/sync','getInsightSync','get_insight_sync','Status sinkronisasi terakhir akun',{ account_id:id },['account_id']],

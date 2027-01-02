@@ -22,6 +22,10 @@ export function permissionForRoute(method, path) {
     if (!write) return 'accounts:read';
     return m === 'DELETE' || path.includes('disconnect') ? 'accounts:disconnect' : 'accounts:connect';
   }
+  if (/^\/v1\/linkedin\/comments$/.test(path)) return write ? 'inbox:send' : 'inbox:read';
+  if (/^\/v1\/(linkedin|pinterest)(\/|$)/.test(path) && path !== '/v1/pinterest/affiliate-pins') return write ? 'accounts:connect' : 'accounts:read';
+  if (/^\/v1\/(?:x|telegram|discord)\/reply$/.test(path)) return 'inbox:send';
+  if (/^\/v1\/(?:x|telegram|discord)(\/|$)/.test(path)) return write ? 'posts:publish' : 'accounts:read';
   if (/^\/v1\/(inbox|comments)(\/|$)/.test(path)) return write ? 'inbox:send' : 'inbox:read';
   if (/^\/v1\/automations/.test(path) || path === '/dashboard/inbox') {
     return write ? 'automations:manage' : 'workspace:read';

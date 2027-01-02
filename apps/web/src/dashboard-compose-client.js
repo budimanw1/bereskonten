@@ -117,18 +117,21 @@ export const composeClient = String.raw`
   const photoRequired = ['instagram','pinterest','tiktok'];
   const hints = {
     youtube:'Video publik maksimal 512 MB. Baris pertama menjadi judul, maksimal 100 karakter.',
-    pinterest:'Pilih board Pinterest. Baris pertama menjadi judul pin, maksimal 100 karakter.',
+    pinterest:'Pilih board Pinterest. Gambar atau satu video (MP4/MOV) wajib; baris pertama menjadi judul Pin maks 100 karakter, deskripsi maks 800, alt_text maks 500. Link boleh non-Shopee; link Shopee wajib disclosure affiliate.',
     tiktok:'Foto carousel atau video. Privasi dipilih dari creator-info, tanpa bawaan.',
     instagram:'Gunakan foto publik yang bisa diakses Meta.',
-    linkedin:'Teks atau teks dengan satu gambar.',
+    linkedin:'Teks maks 3.000 karakter (lebih ditolak, tidak dipotong), gambar/multi-gambar, satu video, atau article/link. Visibility PUBLIC; CONNECTIONS hanya profil pribadi, Page selalu PUBLIC.',
     facebook:'Teks atau foto untuk Halaman Facebook.',
     threads:'Teks atau satu gambar.',
-    telegram:'Teks atau satu foto dengan caption.'
+    telegram:'Teks 4.096 karakter, atau foto/video/dokumen/album maksimal 10 dengan caption 1.024 karakter.',
+    x:'Teks maksimal 280 karakter, maksimal 4 foto atau 1 video/GIF. Posting berbayar pay-per-use: estimasi USD 0,015/post tanpa URL, USD 0,20/post berisi URL.',
+    discord:'Teks maksimal 2.000 karakter dan maksimal 10 attachment. Mention tidak diparse otomatis.'
   };
   const mediaUrls = () => media.value.split(/[\n,]+/).map(value=>value.trim()).filter(Boolean);
   const isTikTokVideo = () => mediaUrls().length===1 && /\.(mp4|mov|webm)(?:\?|$)/i.test(mediaUrls()[0]);
+  const urlsVideo = () => mediaUrls().length===1 && /\.(mp4|mov|m4v)(?:\?|$)/i.test(mediaUrls()[0]);
   const limit = net => ({threads:500, instagram:2200, tiktok:isTikTokVideo()?2200:4000, pinterest:800, linkedin:3000,
-    youtube:5000, telegram:media.value.trim()?900:3500, facebook:63206})[net];
+    youtube:5000, telegram:media.value.trim()?1024:4096, facebook:63206, x:280, discord:2000})[net];
   const formatted = n => n.toLocaleString('id-ID');
   let busy = false, requestingDraft = false, lastRequest;
   const needsApi = () => selected().length > 1 || mode() === 'queue' ||
@@ -188,9 +191,11 @@ export const composeClient = String.raw`
     const video = nets.includes('youtube');
     const tikTokVideo = nets.includes('tiktok') && isTikTokVideo();
     const mixed = video && nets.some(net=>net!=='youtube');
+    const liPinVideo = urlsVideo() && nets.some(net=>['linkedin','pinterest'].includes(net));
     get('media').textContent = mixed ? 'Buat post terpisah untuk YouTube. Akun lainnya memakai gambar.' :
       video ? 'Wajib berupa URL HTTPS video publik untuk YouTube.' : tikTokVideo ? 'Video TikTok dari URL HTTPS publik; satu file per post.' :
-      nets.some(net=>photoRequired.includes(net)) ? 'Wajib berupa URL HTTPS foto publik yang sama untuk semua tujuan.' :
+      liPinVideo ? 'Satu video HTTPS publik untuk LinkedIn/Pinterest; pisahkan dari tujuan foto.' :
+      nets.some(net=>photoRequired.includes(net)) ? 'Wajib berupa URL HTTPS gambar/video publik yang sama untuk semua tujuan.' :
       'Opsional. Gunakan URL HTTPS gambar publik untuk semua tujuan.';
     get('media').classList.toggle('cp-warning',mixed);
     get('manual').hidden = mode()!=='date';
@@ -258,8 +263,15 @@ export const composeClient = String.raw`
         path = parsed.pathname;
       } catch { return issue('Gunakan URL HTTPS lengkap tanpa kredensial, satu per baris.',media); }
     }
-    if (urls.length > 1 && urls.some(value=>/\.(mp4|webm|mov|avi|mkv|m4v)(?:\?|$)/i.test(value))) {
-      return issue('Carousel hanya untuk foto. Video TikTok memakai satu file.',media);
+    if (urls.length > 1 && urls.some(value=>/\.(mp4|webm|mov|avi|mkv|m4v)(?:\?|$)/i.test(value))
+        && !accounts.every(b=>['telegram','discord'].includes(b.dataset.net))) {
+      return issue('Carousel hanya untuk foto, kecuali album Telegram/Discord. Video memakai satu file untuk platform lain.',media);
+    }
+    const mediaLimit = net => ({x:4, telegram:10, discord:10, tiktok:35}[net] || 10);
+    for (const box of accounts) {
+      if (urls.length > mediaLimit(box.dataset.net)) {
+        return issue(box.dataset.label+' menerima maksimal '+mediaLimit(box.dataset.net)+' media per post.',media);
+      }
     }
     const video = accounts.some(b=>b.dataset.net==='youtube');
     const tikTokVideo = accounts.some(b=>b.dataset.net==='tiktok') && isTikTokVideo();
@@ -282,8 +294,12 @@ export const composeClient = String.raw`
       }
     }
     if (video && /\.(png|jpe?g|gif|webp|avif)$/i.test(path)) return issue('YouTube membutuhkan video, bukan gambar.',media);
-    if (!video && !tikTokVideo && /\.(mp4|webm|mov|avi|mkv|m4v)$/i.test(path)) return issue('Gunakan media foto untuk akun yang dipilih.',media);
+    const liPinVideo = urlsVideo() && accounts.some(b=>['linkedin','pinterest'].includes(b.dataset.net));
+    const videoOk = accounts.every(b=>['youtube','tiktok','linkedin','pinterest','x','telegram','discord'].includes(b.dataset.net));
+    if (!video && !tikTokVideo && !liPinVideo && !videoOk && /\.(mp4|webm|mov|avi|mkv|m4v)$/i.test(path)) return issue('Gunakan media foto untuk akun yang dipilih, atau pisahkan tujuan video.',media);
     if (tikTokVideo && accounts.some(b=>b.dataset.net!=='tiktok' && b.dataset.net!=='youtube')) return issue('Pisahkan video TikTok dari tujuan foto karena satu post hanya memuat satu URL media.',media);
+    if (liPinVideo && accounts.some(b=>!['linkedin','pinterest','tiktok','youtube'].includes(b.dataset.net))) return issue('Pisahkan video LinkedIn/Pinterest dari tujuan foto karena satu post hanya memuat satu URL media.',media);
+    if (accounts.some(b=>b.dataset.net==='pinterest') && urls.length>1) return issue('Pin Pinterest memakai satu media. Gunakan satu gambar atau satu video.',media);
     if (action!=='draft') {
       for (const box of accounts.filter(b=>b.dataset.net==='tiktok')) {
         const state=tikTokState.get(box.dataset.id); const opt=state?.options || {};

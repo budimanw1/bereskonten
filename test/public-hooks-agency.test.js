@@ -143,7 +143,7 @@ test('agency plan, brand, exact state, attempt completion, origin revocation',as
   db.exec("UPDATE users SET plan='agency' WHERE id='u'");
   const made=await make();
   assert.equal(made.brand_name,'Brand fixture');
-  assert.equal(made.errors[0].code,'platform_not_supported');
+  assert.equal(made.errors[0].code,'platform_not_configured'); // Discord didukung, app belum dikonfigurasi di fixture
   const start=new URL(made.start_urls.threads);
   assert.ok(start.pathname.endsWith('/start'));
   const token=start.pathname.split('/')[2];

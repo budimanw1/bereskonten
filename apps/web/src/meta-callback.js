@@ -16,7 +16,8 @@ export function metaCallbackPage({ ok, destinations = [], error, platform = 'Met
   const accounts = Array.isArray(destinations) ? destinations.filter((d) => d && typeof d === 'object') : [];
   const title = success ? `${platform} berhasil tersambung` : `${platform} belum tersambung`;
   const starts = { Meta: URLS.meta, Threads: URLS.threads, YouTube: '/auth/youtube/start',
-    LinkedIn: '/auth/linkedin/start', Pinterest: '/auth/pinterest/start', TikTok: URLS.tiktok };
+    LinkedIn: '/auth/linkedin/start', Pinterest: '/auth/pinterest/start', TikTok: URLS.tiktok,
+    X: '/auth/x/start', Discord: '/auth/discord/start', Telegram: '/auth/telegram/start' };
   const retry = retryUrl || starts[platform] || '/dashboard/accounts';
   const icons = {
     check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l4 4L19 6"/></svg>',

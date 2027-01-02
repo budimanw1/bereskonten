@@ -12,7 +12,7 @@ test('retry dan schedule membersihkan receipt provider lama', () => {
 });
 
 test('receipt TikTok telat disimpan sebagai publishing untuk rekonsiliasi', () => {
-  assert.match(index, /'pinterest','tiktok'\]\.includes\(destination\.platform\)/);
+  assert.match(index, /'pinterest','tiktok','x','discord'\]\.includes\(destination\.platform\)/);
   assert.match(index, /result\.delivery_status \|\| 'published'/);
 });
 

@@ -76,11 +76,15 @@ test('normalize thread parts, media per target, dan opsi aman', () => {
 });
 
 test('validasi platform menolak multi-media/thread/opsi yang tidak didukung', () => {
-  assert.throws(() => validatePostContentForDestinations(
+  // Telegram kini mendukung album; batasnya 10 media.
+  validatePostContentForDestinations(
     { mediaItems: [{ url: 'https://a.example.com/1.jpg' }, { url: 'https://a.example.com/2.jpg' }] },
-    [{ id: 'tg1', platform: 'telegram' }]), /belum mendukung multi-media/);
+    [{ id: 'tg1', platform: 'telegram' }]);
   assert.throws(() => validatePostContentForDestinations(
-    { threadParts: [{ text: 'x', media_items: [] }] }, [{ id: 'ig1', platform: 'instagram' }]), /hanya didukung Threads/);
+    { mediaItems: Array.from({ length: 11 }, (_, i) => ({ url: 'https://a.example.com/' + i + '.jpg' })) },
+    [{ id: 'tg1', platform: 'telegram' }]), /maksimal 10/);
+  assert.throws(() => validatePostContentForDestinations(
+    { threadParts: [{ text: 'x', media_items: [] }] }, [{ id: 'ig1', platform: 'instagram' }]), /hanya didukung Threads, X, dan Discord/);
   assert.throws(() => validatePostContentForDestinations(
     { targetOptions: { ig1: { board_id: 'b1' } } }, [{ id: 'ig1', platform: 'instagram' }]), /belum didukung/);
   const effective = effectivePostContent({

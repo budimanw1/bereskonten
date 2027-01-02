@@ -74,6 +74,12 @@ export async function ensureEngagementSchema(env) {
       ON engagement_syncs(user_id, kind, started_at DESC)`,
   ];
   for (const sql of stmts) await env.DB.prepare(sql).run();
+  const { results: cols } = await env.DB.prepare('PRAGMA table_info(engagement_messages)').all()
+    .catch(() => ({ results: [] }));
+  if (!cols.some((c) => c.name === 'reaction')) {
+    await env.DB.prepare('ALTER TABLE engagement_messages ADD COLUMN reaction TEXT').run()
+      .catch(() => {});
+  }
   schemaReadyDbs.add(env.DB);
 }
 // Cache skema per DB; env tes baru otomatis membuat skema sendiri.
@@ -146,8 +152,10 @@ export function publicMessage(r) {
     text: r.body || null,
     attachments: attachments.map((a, index) => ({
       index, type: a.type || null,
-      download_path: a.url ? `/v1/inbox/messages/${r.id}/attachments/${index}` : null,
+      ...(a.outgoing && a.url ? { url: a.url } : {}),
+      download_path: a.url && !a.outgoing ? `/v1/inbox/messages/${r.id}/attachments/${index}` : null,
     })),
+    reaction: r.reaction || null,
     status: r.status, error: r.error || null,
     platform_created_at: r.platform_created_at || null,
     created_at: r.created_at, updated_at: r.updated_at,
@@ -685,9 +693,28 @@ export async function listMessages(env, { userId, workspaceIds, conversationId, 
 export async function sendDm(env, { userId, workspaceIds, conversationId, body = {}, idempotencyKey, action }) {
   const conv = await getConversationRow(env, { userId, workspaceIds, id: conversationId });
   const message = text(body.text, 1000);
-  if (!message) throw contractError('text wajib diisi (maks 1000 karakter)', 'invalid_text');
+  let attachment = null;
+  if (body.attachment !== undefined && body.attachment !== null) {
+    const type = String(body.attachment?.type || '').toLowerCase();
+    const url = typeof body.attachment?.url === 'string' ? body.attachment.url.trim() : '';
+    let parsed = null;
+    try { parsed = new URL(url); } catch {}
+    if (!['image', 'video', 'audio', 'file'].includes(type) || parsed?.protocol !== 'https:') {
+      throw contractError('attachment DM wajib type image/video/audio/file dan url HTTPS publik',
+        'invalid_attachment', 422);
+    }
+    attachment = { type, url: parsed.toString() };
+  }
+  if (!message && !attachment) {
+    throw contractError('text atau attachment wajib diisi (text maks 1000 karakter)', 'invalid_text');
+  }
+  if (message && attachment) {
+    throw contractError('DM Meta mengirim teks atau satu lampiran per pesan; kirim dua pesan terpisah',
+      'dm_options_not_supported', 422);
+  }
   if (body.media_ids !== undefined || body.buttons !== undefined || body.quick_replies !== undefined) {
-    throw contractError('media_ids/buttons/quick_replies DM belum didukung', 'dm_options_not_supported', 422);
+    throw contractError('media_ids/buttons/quick_replies DM belum didukung; pakai attachment {type,url}',
+      'dm_options_not_supported', 422);
   }
   await ensureEngagementSchema(env);
   const key = text(idempotencyKey, 128) || null;
@@ -696,7 +723,10 @@ export async function sendDm(env, { userId, workspaceIds, conversationId, body =
       'SELECT * FROM engagement_messages WHERE user_id = ? AND idempotency_key = ?'
     ).bind(userId, key).first();
     if (existing) {
-      if (existing.conversation_id !== conv.id || existing.body !== message) {
+      const existingAtt = (() => { try { return JSON.parse(existing.attachments_json || '[]')[0] || null; } catch { return null; } })();
+      if (existing.conversation_id !== conv.id || (existing.body || '') !== message
+          || (existingAtt?.url || null) !== (attachment?.url || null)
+          || (existingAtt?.type || null) !== (attachment?.type || null)) {
         throw contractError('Idempotency-Key sudah dipakai untuk pesan lain', 'idempotency_conflict', 409);
       }
       return { data: [publicMessage(existing)], idempotent_replay: true };
@@ -706,18 +736,19 @@ export async function sendDm(env, { userId, workspaceIds, conversationId, body =
   const id = crypto.randomUUID();
   await env.DB.prepare(`INSERT INTO engagement_messages
     (id,conversation_id,user_id,workspace_id,destination_id,platform,direction,
-     source,body,status,idempotency_key,created_at,updated_at)
-    VALUES (?,?,?,?,?,?,'out','api',?,'pending',?,?,?)`).bind(
+     source,body,attachments_json,status,idempotency_key,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,'out','api',?,?,'pending',?,?,?)`).bind(
     id, conv.id, conv.user_id, conv.workspace_id, conv.destination_id, conv.platform,
-    message, key, stamp, stamp,
+    message || null, attachment ? JSON.stringify([{ ...attachment, outgoing: true }]) : null,
+    key, stamp, stamp,
   ).run();
-  return deliverDm(env, { conv, messageId: id, message, action });
+  return deliverDm(env, { conv, messageId: id, message, attachment, action });
 }
 
-async function deliverDm(env, { conv, messageId, message, action }) {
+async function deliverDm(env, { conv, messageId, message, attachment = null, action }) {
   const stamp = nowIso();
   try {
-    const result = await action(conv, message);
+    const result = await action(conv, message, attachment);
     try {
       await env.DB.prepare(`UPDATE engagement_messages SET status = 'sent',
         platform_message_id = COALESCE(?, platform_message_id), error = NULL,
@@ -733,7 +764,7 @@ async function deliverDm(env, { conv, messageId, message, action }) {
     await env.DB.prepare(`UPDATE engagement_conversations SET
       last_message_at = ?, last_message_preview = ?, read_at = COALESCE(read_at, ?),
       updated_at = ? WHERE id = ?`)
-      .bind(stamp, message.slice(0, 280), stamp, stamp, conv.id).run();
+      .bind(stamp, (message || `[${attachment?.type || 'lampiran'}]`).slice(0, 280), stamp, stamp, conv.id).run();
   } catch (err) {
     const unknown = err?.code === 'unknown' || err?.ambiguous === true;
     await env.DB.prepare(`UPDATE engagement_messages SET status = ?, error = ?,
@@ -774,6 +805,12 @@ export async function retryDm(env, { userId, workspaceIds, messageId, action }) 
   }
   const conv = await getConversationRow(env, { userId, workspaceIds, id: row.conversation_id });
   const stamp = nowIso();
+  const retryAttachment = (() => {
+    try {
+      const att = JSON.parse(row.attachments_json || '[]')[0];
+      return att?.outgoing && att.url ? { type: att.type, url: att.url } : null;
+    } catch { return null; }
+  })();
   const claimed = await env.DB.prepare(
     `UPDATE engagement_messages SET status = 'pending', error = NULL, updated_at = ?
      WHERE id = ? AND status = 'failed'`
@@ -781,7 +818,27 @@ export async function retryDm(env, { userId, workspaceIds, messageId, action }) 
   if (!claimed?.meta?.changes) {
     throw contractError('Pesan sedang diproses percobaan lain', 'dm_not_retryable', 409);
   }
-  return deliverDm(env, { conv, messageId: row.id, message: row.body, action });
+  return deliverDm(env, { conv, messageId: row.id, message: row.body || '', attachment: retryAttachment, action });
+}
+
+export async function getDmMessage(env, { userId, workspaceIds, messageId }) {
+  await ensureEngagementSchema(env);
+  const access = accessClause(userId, workspaceIds);
+  const row = await env.DB.prepare(
+    `SELECT * FROM engagement_messages WHERE id = ? AND ${access.sql}`
+  ).bind(messageId, ...access.binds).first();
+  if (!row) throw contractError('Pesan tidak ditemukan', 'not_found', 404);
+  const conv = await getConversationRow(env, { userId, workspaceIds, id: row.conversation_id });
+  return { message: publicMessage(row), row, conversation: publicConversation(conv), conv };
+}
+
+export async function setDmReaction(env, { userId, workspaceIds, messageId, reaction }) {
+  const { row } = await getDmMessage(env, { userId, workspaceIds, messageId });
+  await env.DB.prepare('UPDATE engagement_messages SET reaction = ?, updated_at = ? WHERE id = ?')
+    .bind(reaction || null, nowIso(), row.id).run();
+  const fresh = await env.DB.prepare('SELECT * FROM engagement_messages WHERE id = ?')
+    .bind(row.id).first();
+  return publicMessage(fresh);
 }
 
 export async function getDmAttachment(env, { userId, workspaceIds, messageId, index }) {
@@ -900,14 +957,14 @@ export async function getQueuedReply(env, { userId, workspaceIds = [], id }) {
 // Kontak Instagram hanya diturunkan dari percakapan DM yang pernah
 // tersinkronisasi untuk destination itu. Ini bukan daftar follower dan
 // preview pesan tidak ikut agar data pihak ketiga tidak bocor berlebihan.
-export async function getInstagramContact(env, { userId, workspaceIds = [], destinationId, contactPlatformId }) {
+export async function getDmContact(env, { userId, workspaceIds = [], destinationId, contactPlatformId, platform = 'instagram' }) {
   await ensureEngagementSchema(env);
   const access = accessClause(userId, workspaceIds);
   const rows = await env.DB.prepare(
     `SELECT * FROM engagement_conversations
-      WHERE destination_id = ? AND platform = 'instagram' AND contact_platform_id = ? AND ${access.sql}
+      WHERE destination_id = ? AND platform = ? AND contact_platform_id = ? AND ${access.sql}
       ORDER BY COALESCE(last_message_at, updated_at) DESC`
-  ).bind(destinationId, String(contactPlatformId), ...access.binds).all();
+  ).bind(destinationId, platform, String(contactPlatformId), ...access.binds).all();
   const conversations = rows.results || [];
   if (!conversations.length) return null;
   const latest = conversations[0];
@@ -919,7 +976,7 @@ export async function getInstagramContact(env, { userId, workspaceIds = [], dest
     platform_id: latest.contact_platform_id,
     account_id: latest.destination_id, destination_id: latest.destination_id,
     profile_id: latest.workspace_id || null, workspace_id: latest.workspace_id || null,
-    platform: 'instagram', name: latest.contact_name || null,
+    platform, name: latest.contact_name || null,
     username: latest.contact_username || null,
     conversation_count: conversations.length,
     latest_conversation_id: latest.id,
@@ -927,6 +984,8 @@ export async function getInstagramContact(env, { userId, workspaceIds = [], dest
     last_seen_at: conversations.map((r) => r.last_seen_at).sort().at(-1),
     last_message_at: latest.last_message_at || null,
     last_sync_at: sync?.finished_at || sync?.started_at || null,
-    source: 'instagram_dm_conversations',
+    source: platform + '_dm_conversations',
   };
 }
+
+export const getInstagramContact = (env, args) => getDmContact(env, { ...args, platform: 'instagram' });

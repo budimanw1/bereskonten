@@ -2,6 +2,45 @@
 
 ## 2 Januari 2027
 
+- Gelombang Instagram/Facebook/Threads/YouTube: Reels/Story/carousel
+  campuran Instagram, video/Reels/link/foto Fanspage, video/carousel
+  campuran/poll/link_attachment/reply_control/topic/quote Threads, dan
+  deskripsi YouTube lewat opsi per target resmi. Exact-path
+  publishing-limit, best-times, history, posts, satu post, media, dan
+  platform-posts digeneralisasi ke empat platform itu; story dan insight
+  story Instagram, audience negara/kota Fanspage dan negara YouTube,
+  metrik Fanspage terkini, pencarian Threads berfilter dan bercursor,
+  DM attachment/reaksi Meta, kontak Facebook, moderasi komentar
+  Threads/YouTube, serta otomasi balasan publik Threads/YouTube tersedia.
+  Sisa kuota yang tidak dibuka platform dilaporkan jujur. OpenAPI gabungan 242 operasi, MCP 213 tools. Izin/review platform tetap residual eksternal.
+- Gelombang LinkedIn/Pinterest: bug `pinterestPins` ReferenceError diperbaiki.
+  Exact `boards` GET/POST (POST hanya bila `PINTEREST_ENABLE_BOARDS_WRITE=1`
+  dan grant `boards:write`), `publishing-limit`, `history/posts/post/media`,
+  `platform-posts`, `best-times`, dan `audience` kini hidup untuk
+  LinkedIn/Pinterest dari API resmi dengan status jujur (kuota null,
+  demografi tidak dikarang). LinkedIn mendukung video, article/link,
+  visibility, penolakan teks >3.000, dan komentar organisasi resmi.
+  Pinterest mendukung video Pin, alt_text, link non-Shopee, dan validasi
+  board tersinkron. OpenAPI gabungan 242 operasi, MCP 213 tools. Residual: app
+  LinkedIn/Community Management, Pinterest Trial→Standard, grant boards:write.
+- Gelombang X/Telegram/Discord: X OAuth2 PKCE terpisah dengan token
+  terenkripsi, post teks/media/reply/thread, history/mention/insight
+  metrik publik, kuota dan estimasi biaya pay-per-use jujur tanpa
+  pembayaran (estimasi USD 0,015/post tanpa URL, USD 0,20/post berisi URL;
+  belum dikonfigurasi bila X_CLIENT_ID kosong). Telegram memakai bot token
+  milik pengguna dari BotFather yang divalidasi getMe/getChat/getChatMember
+  dan disimpan terenkripsi, kirim teks/foto/video/dokumen/album; history/
+  insight hanya metadata chat, jumlah member, dan delivery lokal karena
+  Bot API tidak menyediakan history/view channel umum. Discord OAuth bot
+  invite least-privilege, sinkron channel yang dapat diposting bot, post
+  teks/media/embed/thread tanpa mention bawaan; belum dikonfigurasi bila
+  app/bot kosong. Connect-link (Telegram lewat form bot, bukan headless),
+  compose/account UI, post-content options, engagement X/Discord,
+  otomasi balasan publik X/Discord, OpenAPI gabungan 242 operasi, MCP 213 tools.
+  Residual: kredit dan app X, aplikasi/bot Discord, izin Manage Server,
+  Message Content intent untuk isi pesan Discord, dan bot admin Telegram
+  tetap tanggung jawab pemilik; belum terverifikasi live ke akun nyata.
+
 - Gelombang penyelesaian TikTok: carousel backend dan API kini benar-benar
   menerima 35 foto untuk TikTok (platform lain tetap maksimal 10),
   upload video langsung `FILE_UPLOAD` tersedia tanpa R2 untuk terbit
