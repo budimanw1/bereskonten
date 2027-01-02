@@ -191,7 +191,14 @@ export async function resolveConnectToken(env, token) {
   if (!row) return { error: 'Tautan sambung tidak ditemukan. Minta tautan baru ke pengelola akunmu.' };
   if (row.status === 'revoked') return { error: 'Tautan sambung ini sudah dicabut oleh pengelola akun. Minta tautan baru.' };
   if (row.status === 'used') return { error: 'Tautan sambung ini sudah dipakai. Minta tautan baru ke pengelola akunmu.' };
-  if (row.status === 'completing') return { error: 'Tautan ini sedang menyelesaikan penyambungan akun. Tunggu sebentar.' };
+  if (row.status === 'completing') {
+    const leaseEnd = row.active_attempt_expires_at ? Date.parse(row.active_attempt_expires_at) : NaN;
+    if (!Number.isFinite(leaseEnd) || leaseEnd > Date.now()) return { error: 'Tautan ini sedang menyelesaikan penyambungan akun. Tunggu sebentar.' };
+    const rec = await env.DB.prepare("UPDATE connect_links SET status='pending',active_attempt_id=NULL,active_attempt_expires_at=NULL WHERE id=? AND status='completing' AND active_attempt_expires_at<=?").bind(row.id, nowIso()).run().catch(()=>null);
+    if ((rec?.meta?.changes ?? 0) !== 1) return { error: 'Tautan ini sedang menyelesaikan penyambungan akun. Tunggu sebentar.' };
+    await env.DB.prepare("UPDATE connect_link_attempts SET status='failed',completed_at=? WHERE connect_link_id=? AND status='completing'").bind(nowIso(), row.id).run().catch(()=>{});
+    row.status = 'pending'; row.active_attempt_id = null; row.active_attempt_expires_at = null;
+  }
   if (Date.parse(row.expires_at) <= Date.now()) {
     await env.DB.prepare("UPDATE connect_links SET status = 'expired' WHERE id = ? AND status = 'pending'").bind(row.id).run().catch(() => {});
     return { error: 'Tautan sambung ini sudah kedaluwarsa. Minta tautan baru ke pengelola akunmu.' };
@@ -265,13 +272,13 @@ export async function claimConnectAttempt(env, ctx) {
   await ensureConnectLinkSchema(env);
   const stamp = nowIso();
   const [link, attempt] = await env.DB.batch([
-    env.DB.prepare(`UPDATE connect_links SET status = 'completing'
+    env.DB.prepare(`UPDATE connect_links SET status = 'completing', active_attempt_id = ?, active_attempt_expires_at = (SELECT expires_at FROM connect_link_attempts WHERE id = ?)
       WHERE id = ? AND status = 'pending' AND expires_at > ? AND platform = ?
         AND (single_use = 0 OR active_attempt_id = ?)
         AND EXISTS (SELECT 1 FROM connect_link_attempts
           WHERE id = ? AND connect_link_id = connect_links.id
             AND status = 'started' AND expires_at > ?)`)
-      .bind(ctx.linkId, stamp, ctx.platform, ctx.attemptId, ctx.attemptId, stamp),
+      .bind(ctx.attemptId, ctx.attemptId, ctx.linkId, stamp, ctx.platform, ctx.attemptId, ctx.attemptId, stamp),
     env.DB.prepare(`UPDATE connect_link_attempts SET status = 'completing'
       WHERE id = ? AND status = 'started' AND expires_at > ?
         AND EXISTS (SELECT 1 FROM connect_links
@@ -292,7 +299,7 @@ export async function completeConnectAttempt(env, ctx) {
       ? env.DB.prepare(`UPDATE connect_links SET status = 'used', use_count = use_count + 1, used_at = ?,
            active_attempt_id = NULL, active_attempt_expires_at = NULL
           WHERE id = ? AND status = 'completing' AND active_attempt_id = ?`).bind(stamp, ctx.linkId, ctx.attemptId)
-      : env.DB.prepare(`UPDATE connect_links SET status = 'pending', use_count = use_count + 1, used_at = ?
+      : env.DB.prepare(`UPDATE connect_links SET status = 'pending', use_count = use_count + 1, used_at = ?, active_attempt_id = NULL, active_attempt_expires_at = NULL
           WHERE id = ? AND status = 'completing'`).bind(stamp, ctx.linkId),
   ]).catch(() => [null, null]);
   return attempt?.meta?.changes === 1 && link?.meta?.changes === 1;

@@ -253,7 +253,14 @@ export async function createQrisInvoice(env, userId, input = {}, now) {
     const { results } = await env.DB.prepare(
       `SELECT unique_code FROM qris_invoices WHERE status = 'pending'`
     ).all();
-    const code = randomUnusedCode(new Set((results || []).map((r) => r.unique_code)));
+    const usedCodes = new Set((results || []).map((r) => r.unique_code));
+    // Karantina nominal 24 jam: pembayaran telat tidak boleh mengaktifkan
+    // invoice baru yang nominalnya diterbitkan ulang.
+    const { results: recent } = await env.DB.prepare(
+      `SELECT amount_idr FROM qris_invoices WHERE status != 'pending' AND updated_at >= ?`
+    ).bind(iso(nowMs - 24 * 3600000)).all().catch(() => ({ results: [] }));
+    for (const r of recent || []) { const c = Number(r.amount_idr) - baseAmount; if (c >= 1 && c <= 499) usedCodes.add(c); }
+    const code = randomUnusedCode(usedCodes);
     if (code === null) {
       throw fail(409, 'unique_code_exhausted',
         'Semua kode unik 1-499 sedang dipakai invoice pending. Coba lagi setelah sebagian kedaluwarsa');

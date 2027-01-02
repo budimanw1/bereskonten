@@ -60,7 +60,7 @@ function mockDb() {
           if (sql.includes('AND workspace_id = ?')) workspaceFilter = filterArgs.pop();
           const workspaceIds = filterArgs;
           const matched = rows
-            .filter((r) => r.user_id === userId || workspaceIds.includes(r.workspace_id))
+            .filter((r) => (!r.workspace_id && r.user_id === userId) || workspaceIds.includes(r.workspace_id))
             .filter((r) => !workspaceFilter || r.workspace_id === workspaceFilter)
             .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
           return { results: matched.slice(offset, offset + limit) };
@@ -222,18 +222,19 @@ test('list/get/delete menghormati ownership user dan workspace', async () => {
   });
   await uploadMedia(env, { userId: 'u2', filename: 'b.png', contentType: 'image/png', body: PNG });
 
-  assert.equal((await listMedia(env, { userId: 'u1' })).items.length, 1);
+  assert.equal((await listMedia(env, { userId: 'u1', workspaceIds: ['ws1'] })).items.length, 1);
+  assert.equal((await listMedia(env, { userId: 'u1' })).items.length, 0); // ex-member: user_id kreator bukan bukti akses workspace
   assert.equal((await listMedia(env, { userId: 'u3', workspaceIds: ['ws1'] })).items.length, 1);
   assert.equal((await listMedia(env, { userId: 'u3' })).items.length, 0);
   assert.equal((await listMedia(env, { userId: 'u1', workspaceId: 'ws-lain' })).items.length, 0);
 
-  assert.equal((await getMedia(env, { id: mine.id, userId: 'u1' })).id, mine.id);
+  assert.equal((await getMedia(env, { id: mine.id, userId: 'u1', workspaceIds: ['ws1'] })).id, mine.id);
   assert.equal((await getMedia(env, { id: mine.id, userId: 'u3', workspaceIds: ['ws1'] })).id, mine.id);
   assert.equal(await getMedia(env, { id: mine.id, userId: 'u2' }), null);
 
   assert.equal(await deleteMedia(env, { id: mine.id, userId: 'u2' }), null);
   assert.equal(env.MEDIA.objects.size, 2);
-  assert.deepEqual(await deleteMedia(env, { id: mine.id, userId: 'u1' }), { deleted: true, id: mine.id });
+  assert.deepEqual(await deleteMedia(env, { id: mine.id, userId: 'u1', workspaceIds: ['ws1'] }), { deleted: true, id: mine.id });
   assert.equal(env.MEDIA.objects.size, 1);
   assert.equal(await getMedia(env, { id: mine.id, userId: 'u1' }), null);
 });

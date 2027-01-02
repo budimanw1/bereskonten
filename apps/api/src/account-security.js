@@ -240,7 +240,7 @@ async function handleResetPassword(request, env) {
     )`).bind(user.id, user.id, hash, stamp),
     env.DB.prepare(
     `UPDATE users SET password_hash = ?, reset_token_hash = NULL, reset_token_expires_at = NULL,
-       reset_token_issued_at = NULL, email_verified_at = COALESCE(email_verified_at, ?), updated_at = ?
+       reset_token_issued_at = NULL, verify_token_hash = NULL, verify_token_expires_at = NULL, email_verified_at = COALESCE(email_verified_at, ?), updated_at = ?
      WHERE id = ? AND reset_token_hash = ? AND reset_token_expires_at > ?`
   ).bind(nextHash, stamp, stamp, user.id, hash, stamp)
   ]);

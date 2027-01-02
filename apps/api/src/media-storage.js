@@ -247,8 +247,8 @@ export function serializeMediaAsset(row) {
 // dia akses (pola sama dengan canAccessDestination di accounts.js).
 export function canAccessMedia(row, userId, workspaceIds = []) {
   if (!row || !userId) return false;
-  if (row.user_id && row.user_id === userId) return true;
-  return !!row.workspace_id && workspaceIds.includes(row.workspace_id);
+  if (row.workspace_id) return workspaceIds.includes(row.workspace_id);
+  return !!row.user_id && row.user_id === userId;
 }
 
 export async function mediaUsage(env, { userId, plan, quotas, quotaBytes } = {}) {
@@ -424,9 +424,9 @@ export async function registerMediaFromUrl(env, input = {}) {
 
 function ownershipClause(userId, workspaceIds) {
   const ids = [...new Set((workspaceIds || []).map((v) => String(v)).filter(Boolean))];
-  if (!ids.length) return { sql: 'user_id = ?', args: [userId] };
+  if (!ids.length) return { sql: "(workspace_id IS NULL AND user_id = ?)", args: [userId] };
   return {
-    sql: `(user_id = ? OR workspace_id IN (${ids.map(() => '?').join(', ')}))`,
+    sql: `((workspace_id IS NULL AND user_id = ?) OR workspace_id IN (${ids.map(() => '?').join(', ')}))`,
     args: [userId, ...ids],
   };
 }

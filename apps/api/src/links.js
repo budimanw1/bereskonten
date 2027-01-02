@@ -4,6 +4,7 @@
 // lamanya tetap jalan agar tautan yang sudah tersebar tidak mati.
 import { ensureMainWorkspace } from './workspaces.js';
 import { ensureMemberSchema } from './workspace-members.js';
+import { isPrivateOrLocalHost } from './http-security.js';
 
 const nowIso = () => new Date().toISOString();
 const RESERVED = new Set(['api', 'dashboard', 'login', 'register', 'docs', 'mcp', 'health', 'l', 'invite', 'connect', 'auth', 'welcome', 'terms', 'privacy']);
@@ -72,8 +73,8 @@ function cleanUrl(value) {
   const raw = String(value || '').trim();
   let parsed;
   try { parsed = new URL(raw); } catch { throw fail(400, 'invalid_url', 'url wajib alamat lengkap, mis. https://contoh.id/produk'); }
-  if (!['http:', 'https:'].includes(parsed.protocol)) {
-    throw fail(400, 'invalid_url', 'url wajib diawali http:// atau https://');
+  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || isPrivateOrLocalHost(parsed.hostname)) {
+    throw fail(400, 'invalid_url', 'url wajib alamat publik http/https tanpa kredensial dan bukan host lokal/privat');
   }
   return parsed.toString();
 }
@@ -197,6 +198,9 @@ export async function handleShortLink(env, request, slug) {
   if (!link || !link.url) {
     return new Response('Link tidak ditemukan', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
   }
+  try { cleanUrl(link.url); } catch { return new Response('Link tidak ditemukan', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } }); }
+  const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM link_clicks WHERE link_id=? AND clicked_at>=?").bind(link.id, new Date(Date.now()-60000).toISOString()).first().catch(()=>({n:0}));
+  if (Number(recent?.n||0) >= 120) return new Response(null, { status: 302, headers: { location: link.url, 'cache-control': 'no-store' } });
   const referrer = (request.headers.get('referer') || '').slice(0, 500) || null;
   const userAgent = (request.headers.get('user-agent') || '').slice(0, 200) || null;
   await env.DB.prepare(
