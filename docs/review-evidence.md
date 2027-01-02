@@ -51,7 +51,9 @@ Konfigurasi yang perlu diverifikasi pemilik sebelum review. Gunakan origin
   Periksa retensi dan tindak lanjut pemilik sebelum menandai bukti lengkap.
 - [ ] /webhooks/meta menerima verifikasi challenge dan notifikasi bertanda
   tangan. Itu jalur berbeda dari OAuth dan signed_request. Event tanpa tujuan
-  aktif atau dengan tujuan ambigu tidak menjalankan otomasi. Periksa
+  aktif tidak menjalankan otomasi. Tujuan ambigu menghasilkan HTTP 409.
+  Rekam penolakan koneksi kedua dan pastikan tidak ada pesan yang diteruskan
+  ke workspace lain. Tujuan manual lama perlu disinkronkan lewat OAuth. Periksa
   pendaftaran webhook secara terpisah dari polling dan dari webhook keluar.
 
 ## Facebook Pages

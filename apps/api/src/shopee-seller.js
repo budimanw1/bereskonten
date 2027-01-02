@@ -1,5 +1,6 @@
 // Shopee Seller Open Platform API v2 (Partner App, multi toko).
 // Terpisah dari Shopee Affiliate. Partner key tidak pernah dikirim ke browser.
+import { sellerAllowed, tenantConflict } from './tenant-access.js';
 import { decryptToken, encryptTokenValue, tokenEncryptionKeyValid } from '../../../packages/shared/src/security.js';
 
 const HOSTS = {
@@ -79,20 +80,21 @@ const publicShop = (row) => row && ({
   refresh_expires_at: row.refresh_expires_at, auth_expires_at: row.auth_expires_at,
   connected_at: row.created_at, updated_at: row.updated_at,
 });
-export async function listShopeeSellerShops(env, userId, workspaceIds = []) {
+export async function listShopeeSellerShops(env,userId,spaces=[]) {
   await ensureShopeeSellerSchema(env);
-  const { results } = await env.DB.prepare(
-    'SELECT * FROM shopee_seller_shops ORDER BY created_at').all().catch(() => ({ results: [] }));
-  return (results || [])
-    .filter((row) => row.user_id === userId || (row.workspace_id && workspaceIds.includes(row.workspace_id)))
-    .map(publicShop);
+  const ids=spaces.filter(w=>['admin','owner'].includes(w.role)).map(w=>w.id);
+  const {results}=await env.DB.prepare(`SELECT id,user_id,workspace_id,shop_id,shop_name,region,status,
+    expires_at,refresh_expires_at,auth_expires_at,created_at,updated_at FROM shopee_seller_shops
+    WHERE (workspace_id IS NULL AND user_id=?) OR workspace_id IN (SELECT value FROM json_each(?))
+    ORDER BY created_at`).bind(userId,JSON.stringify(ids)).all();
+  return results.filter(row=>sellerAllowed(userId,spaces,row,'accounts:read')).map(publicShop);
 }
-export async function getShopeeSellerShop(env, userId, id, workspaceIds = []) {
+export async function getShopeeSellerShop(env,userId,id,spaces=[],permission='accounts:read') {
   await ensureShopeeSellerSchema(env);
-  const row = await env.DB.prepare('SELECT * FROM shopee_seller_shops WHERE id=? OR shop_id=?')
-    .bind(String(id || ''), String(id || '')).first().catch(() => null);
-  if (!row) return null;
-  return row.user_id === userId || (row.workspace_id && workspaceIds.includes(row.workspace_id)) ? row : null;
+  const {results}=await env.DB.prepare('SELECT * FROM shopee_seller_shops WHERE id=? OR shop_id=? LIMIT 2')
+    .bind(String(id),String(id)).all();
+  if (results.length!==1 || !sellerAllowed(userId,spaces,results[0],permission)) return null;
+  return results[0];
 }
 
 async function shopeeFetch(env, path, { method = 'GET', query = {}, body, accessToken, shopId } = {}) {
@@ -109,6 +111,7 @@ async function shopeeFetch(env, path, { method = 'GET', query = {}, body, access
   if (accessToken) url.searchParams.set('access_token', accessToken);
   if (shopId) url.searchParams.set('shop_id', String(shopId));
   for (const [key, value] of Object.entries(query || {})) {
+    if (url.searchParams.has(key)) throw fail(400,'invalid_input','Parameter koneksi Shopee tidak dapat ditimpa.');
     if (value === undefined || value === null || value === '') continue;
     if (Array.isArray(value)) for (const item of value.slice(0, 100)) url.searchParams.append(key, String(item));
     else url.searchParams.set(key, String(value));
@@ -153,6 +156,8 @@ export async function exchangeShopeeSellerCode(env, code, shopId) {
   const { partnerId } = requireConfig(env);
   const data = await shopeeFetch(env, '/api/v2/auth/token/get', { method: 'POST',
     body: { code, shop_id: Number(shopId), partner_id: partnerId } });
+  if (data.shop_id!=null && String(data.shop_id)!==String(shopId))
+    throw fail(409,'shop_mismatch','Toko tidak sesuai dengan otorisasi.');
   if (!data.access_token) throw fail(502, 'shopee_seller_failed', 'Shopee tidak mengembalikan access token toko.');
   return data;
 }
@@ -167,9 +172,11 @@ export async function saveShopeeSellerShop(env, owner, shopId, data, info = {}) 
   const existing = await env.DB.prepare('SELECT * FROM shopee_seller_shops WHERE user_id=? AND shop_id=?')
     .bind(owner.user_id, String(shopId)).first().catch(() => null);
   const id = existing?.id || crypto.randomUUID();
-  await env.DB.prepare(`INSERT INTO shopee_seller_shops
+  const saved=await env.DB.prepare(`INSERT INTO shopee_seller_shops
     (id,user_id,workspace_id,shop_id,shop_name,region,status,access_token,refresh_token,expires_at,refresh_expires_at,auth_expires_at,created_at,updated_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?
+    WHERE NOT EXISTS(SELECT 1 FROM shopee_seller_shops WHERE shop_id=?
+      AND (user_id<>? OR workspace_id IS NOT ?))
     ON CONFLICT(user_id,shop_id) DO UPDATE SET
       workspace_id=excluded.workspace_id, shop_name=COALESCE(excluded.shop_name,shop_name),
       region=COALESCE(excluded.region,region), status=COALESCE(excluded.status,status),
@@ -180,7 +187,8 @@ export async function saveShopeeSellerShop(env, owner, shopId, data, info = {}) 
       clean(info.shop_name, 200) || null, clean(info.region, 20) || null,
       clean(info.status, 50) || null, access, refresh, expires, refreshExpires,
       info.expire_time ? new Date(Number(info.expire_time) * 1000).toISOString() : null,
-      existing?.created_at || stamp, stamp).run();
+      existing?.created_at || stamp, stamp,String(shopId),owner.user_id,owner.workspace_id || null).run();
+  if (saved.meta?.changes!==1) throw tenantConflict();
   return publicShop(await env.DB.prepare('SELECT * FROM shopee_seller_shops WHERE id=?').bind(id).first());
 }
 
@@ -584,6 +592,13 @@ export async function verifyShopeeSellerWebhook(env, callbackUrl, rawBody, autho
 export async function processShopeeSellerWebhook(env, payload = {}, rawBody = '') {
   await ensureShopeeSellerChatSchema(env);
   const code = Number(payload.code);
+  const data = payload.data && typeof payload.data === 'object' ? payload.data : {};
+  const shopId = String(payload.shop_id ?? data.shop_id ?? '');
+  if (code===10 && (!/^[1-9][0-9]*$/.test(shopId) || !Number.isSafeInteger(Number(shopId)) ||
+      (data.shop_id!=null && String(data.shop_id)!==shopId))) throw tenantConflict();
+  const rows=code===10 ? (await env.DB.prepare('SELECT id,shop_id FROM shopee_seller_shops WHERE shop_id=? LIMIT 2')
+    .bind(shopId).all()).results : [];
+  if (rows.length>1) throw tenantConflict();
   const hashBytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(rawBody || JSON.stringify(payload)));
   const hash = [...new Uint8Array(hashBytes)].map((b) => b.toString(16).padStart(2, '0')).join('');
   const inserted = await env.DB.prepare(`INSERT OR IGNORE INTO shopee_chat_events
@@ -593,10 +608,7 @@ export async function processShopeeSellerWebhook(env, payload = {}, rawBody = ''
       JSON.stringify(payload).slice(0, 50000), nowIso()).run();
   if ((inserted?.meta?.changes ?? 0) !== 1) return { ok: true, duplicate: true, code };
   if (code !== 10) return { ok: true, ignored: true, code };
-  const data = payload.data && typeof payload.data === 'object' ? payload.data : {};
-  const shopId = String(payload.shop_id || data.shop_id || '');
-  const row = await env.DB.prepare('SELECT * FROM shopee_seller_shops WHERE shop_id=? LIMIT 1')
-    .bind(shopId).first().catch(() => null);
+  const [row]=rows;
   if (!row) return { ok: true, code, stored: true, matched_shop: false };
   const conversation = await upsertShopeeConversation(env, row, {
     ...data, unread_count: data.unread_count ?? 1,

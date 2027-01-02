@@ -59,11 +59,12 @@ test('token toko terenkripsi, isolasi user/workspace, refresh berotasi', async (
   const saved = await saveShopeeSellerShop(env, { user_id: 'u1', workspace_id: 'w1' }, 999,
     { access_token: 'access-1', refresh_token: 'refresh-1', expire_in: 14400 },
     { shop_name: 'Toko Uji', region: 'ID' });
-  const row = await getShopeeSellerShop(env, 'u1', saved.id, []);
+  const row = await getShopeeSellerShop(env, 'u1', saved.id, [{id:'w1',role:'owner'}]);
   assert.notEqual(row.access_token, 'access-1');
   assert.notEqual(row.refresh_token, 'refresh-1');
   assert.equal((await listShopeeSellerShops(env, 'u2', [])).length, 0);
-  assert.equal((await listShopeeSellerShops(env, 'u2', ['w1'])).length, 1);
+  assert.equal((await listShopeeSellerShops(env, 'u2', ['w1'])).length, 0);
+  assert.equal((await listShopeeSellerShops(env,'u2',[{id:'w1',role:'admin'}])).length,1);
   assert.equal(await getShopeeSellerShop(env, 'u2', saved.id, []), null);
 
   const original = globalThis.fetch;
@@ -76,7 +77,7 @@ test('token toko terenkripsi, isolasi user/workspace, refresh berotasi', async (
   try {
     assert.equal(await refreshShopeeSellerToken(env, row), 'access-2');
   } finally { globalThis.fetch = original; }
-  const fresh = await getShopeeSellerShop(env, 'u1', saved.id, []);
+  const fresh = await getShopeeSellerShop(env, 'u1', saved.id, [{id:'w1',role:'owner'}]);
   assert.notEqual(fresh.access_token, row.access_token);
   assert.notEqual(fresh.refresh_token, 'refresh-2');
 });
@@ -85,7 +86,7 @@ test('kategori resmi memakai path v2 dan tanda tangan shop', async () => {
   const env = configured();
   const saved = await saveShopeeSellerShop(env, { user_id: 'u1', workspace_id: 'w1' }, 999,
     { access_token: 'access-1', refresh_token: 'refresh-1', expire_in: 14400 });
-  const row = await getShopeeSellerShop(env, 'u1', saved.id, []);
+  const row = await getShopeeSellerShop(env, 'u1', saved.id, [{id:'w1',role:'owner'}]);
   const calls = [];
   const original = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
@@ -127,7 +128,7 @@ test('chat tanpa env atau izin menjawab status jujur dan 503', async () => {
   assert.equal(shopeeSellerChatStatus(env).status, 'permission_pending');
   const saved = await saveShopeeSellerShop(env, { user_id: 'u1' }, 999,
     { access_token: 'access-1', refresh_token: 'refresh-1', expire_in: 14400 });
-  const row = await getShopeeSellerShop(env, 'u1', saved.id, []);
+  const row = await getShopeeSellerShop(env, 'u1', saved.id, [{id:'w1',role:'owner'}]);
   await assert.rejects(() => listShopeeSellerChatConversations(env, row),
     (e) => e.status === 503 && e.code === 'shopee_seller_chat_permission_pending');
   const local = await listShopeeSellerChatConversations(env, row, {}, { sync: false });
@@ -149,7 +150,7 @@ test('inbox sync, draf otomasi, persetujuan manusia, dan webhook terverifikasi',
     SHOPEE_SELLER_ENV: 'sandbox', SHOPEE_SELLER_CHAT_ENABLED: '1' });
   const saved = await saveShopeeSellerShop(env, { user_id: 'u1', workspace_id: 'w1' }, 999,
     { access_token: 'access-1', refresh_token: 'refresh-1', expire_in: 14400 });
-  const row = await getShopeeSellerShop(env, 'u1', saved.id, []);
+  const row = await getShopeeSellerShop(env, 'u1', saved.id, [{id:'w1',role:'owner'}]);
   const calls = [];
   const original = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
@@ -288,4 +289,40 @@ test('dashboard seller: no direct send, wrong buyer, unapproved or repeated deli
   assert.equal((await post({action:'approve',draft,confirm:'human'})).status,303);
   assert.equal((await post({action:'approve',draft,confirm:'human'})).status,400);
   assert.equal(sent,1);
+});
+
+import { beginSellerState, consumeSellerState } from '../apps/api/src/tenant-access.js';
+import { permissionForRoute } from '../apps/api/src/route-permissions.js';
+
+test('Seller OAuth redirect bound to actor, cookie and workspace, single-use and expiring',async()=>{
+  const env=configured();
+  const state=await beginSellerState(env.DB,'u1','w1');
+  const redirect=origin+'/auth/shopee-seller/callback?state='+state;
+  assert.equal(new URL(await shopeeAuthUrl(env,redirect)).searchParams.get('redirect'),redirect);
+  const req=(url=redirect,cookie=state)=>new Request(url,{headers:{cookie:'bk_shopee_state='+cookie}});
+  for(const r of [req(redirect+'&state='+state),req(redirect+'&workspace_id=w2'),req(origin),req(redirect,'bad'),req(redirect+'x')])
+    assert.equal(await consumeSellerState(env.DB,r,'u1'),null);
+  assert.equal(await consumeSellerState(env.DB,req(),'u2'),null);
+  const attempts=await Promise.all([1,2].map(()=>consumeSellerState(env.DB,req(),'u1')));
+  assert.deepEqual(attempts.filter(Boolean),['w1']);
+  const expired=await beginSellerState(env.DB,'u1','w1');
+  env._db.exec('UPDATE shopee_oauth_states SET expires=0');
+  assert.equal(await consumeSellerState(env.DB,req(origin+'?state='+expired,expired),'u1'),null);
+});
+
+test('Shopee resource guards, conflicting grant and legacy ambiguous notification',async()=>{
+  const env=configured(), grant={access_token:'fixture',expire_in:3600};
+  const row=await saveShopeeSellerShop(env,{user_id:'u1',workspace_id:'w1'},999,grant);
+  const roles=[{id:'w1',role:'member'},{id:'w2',role:'owner'}];
+  assert.deepEqual(await listShopeeSellerShops(env,'u2',roles),[]);
+  for(const id of [row.id,'999']){
+    for(const [method,path] of [['GET','/orders/list'],['POST','/refresh'],['DELETE',''],['GET','/chat/conversations'],['POST','/chat/send']]){
+      const permission=permissionForRoute(method,'/v1/shopee-seller/shops/'+id+path);
+      assert.equal(await getShopeeSellerShop(env,'u2',id,roles,permission),null);
+    }
+  }
+  await assert.rejects(saveShopeeSellerShop(env,{user_id:'u2',workspace_id:'w2'},999,grant),{status:409});
+  env._db.exec("INSERT INTO shopee_seller_shops(id,user_id,workspace_id,shop_id,access_token,created_at,updated_at) VALUES('s2','u2','w2','999','fixture','t','t')");
+  const event={code:10,shop_id:999,data:{conversation_id:'c',message_id:'m'}};
+  await assert.rejects(processShopeeSellerWebhook(env,event,JSON.stringify(event)),{status:409});
 });
