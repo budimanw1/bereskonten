@@ -830,6 +830,9 @@ export async function runDueDeliveries(env) {
   // Delivery milik akun nonaktif dilewati cron (ditahan), termasuk post
   // lama tanpa user_id yang pemilik workspace-nya nonaktif.
   // Retry lama tanpa bukti penolakan eksplisit harus diperiksa manual.
+  // Klaim kedaluwarsa = hasil belum pasti: karantina unknown, jangan replay.
+  await env.DB.prepare(`UPDATE deliveries SET status='unknown',error='Hasil belum pasti. Periksa platform sebelum tindakan lain.',claim_token=NULL,claim_expires_at=NULL,updated_at=? WHERE status='sending' AND claim_expires_at IS NOT NULL AND claim_expires_at<=?`).bind(ts,ts).run().catch(()=>{});
+  await env.DB.prepare(`UPDATE automation_runs SET status='unknown',error='Hasil belum pasti. Periksa DM sebelum tindakan lain.' WHERE status='processing' AND created_at<=?`).bind(new Date(Date.now()-30*60000).toISOString()).run().catch(()=>{});
   const legacy="status='retry_wait' AND coalesce(error,'')!='HTTP 429' AND (next_attempt_at IS NULL OR next_attempt_at<=?)";
   // Both statements see the same bounded set before the delivery transition.
   const legacyBatch=`SELECT id FROM deliveries WHERE ${legacy} ORDER BY next_attempt_at,id LIMIT 50`;
@@ -873,12 +876,12 @@ export async function schedulePost(env, post, scheduledAt) {
     // hanya bila belum ada delivery aktif untuk pasangan ini. Dua
     // schedule bersamaan tidak membuat duplikat.
     const revived = await env.DB.prepare(
-      `UPDATE deliveries SET status = 'scheduled', scheduled_at = ?, attempts = 0,
+      `UPDATE deliveries SET status = 'scheduled', scheduled_at = ?,
          error = NULL, next_attempt_at = NULL, claim_token = NULL,
          claim_expires_at = NULL, updated_at = ?
         WHERE post_id = ? AND destination_id = ?
-          AND (status IN ('action_required', 'failed', 'needs_reauth', 'scheduled') OR (status='retry_wait' AND error='HTTP 429'))`
-    ).bind(scheduledAt, now(), post.id, destinationId).run();
+          AND (status IN ('action_required', 'failed', 'needs_reauth', 'scheduled') OR (status='retry_wait' AND error='HTTP 429' AND next_attempt_at<=?))`
+    ).bind(scheduledAt, now(), post.id, destinationId, now()).run();
     if ((revived?.meta?.changes ?? 0) >= 1) continue;
     await env.DB.prepare(
       `INSERT INTO deliveries (id, post_id, destination_id, status, scheduled_at, created_at, updated_at)
@@ -3123,7 +3126,7 @@ async function handleRequestInner(request, env) {
         const postId = url.searchParams.get('post_id');
         const status = url.searchParams.get('status');
         const ws = await accessibleWsIds(env, apiUserId); const ph = ws.map(() => '?').join(',') || "''";
-        let query = `SELECT deliveries.* FROM deliveries JOIN posts ON posts.id = deliveries.post_id WHERE (posts.user_id = ? OR posts.workspace_id IN (${ph}))`;
+        let query = `SELECT deliveries.* FROM deliveries JOIN posts ON posts.id = deliveries.post_id WHERE ((posts.workspace_id IS NULL AND posts.user_id = ?) OR posts.workspace_id IN (${ph}))`;
         const binds = [apiUserId, ...ws];
         if (postId) { query += ' AND deliveries.post_id = ?'; binds.push(postId); }
         if (status) { query += ' AND deliveries.status = ?'; binds.push(status); }
@@ -3146,8 +3149,8 @@ async function handleRequestInner(request, env) {
         if (!['failed', 'needs_reauth', 'action_required'].includes(delivery.status)) {
           return fail(409, 'not_retryable', 'Hanya delivery gagal yang aman dicoba lagi; status unknown harus dicek manual dulu agar tidak dobel');
         }
-        const retried = await env.DB.prepare("UPDATE deliveries SET status = 'scheduled', scheduled_at = ?, attempts = 0, error = NULL, next_attempt_at = NULL, claim_token = NULL, claim_expires_at = NULL, updated_at = ? WHERE id = ? AND status IN ('failed', 'needs_reauth', 'action_required')")
-          .bind(now(), now(), delivery.id).run();
+        const retried = await env.DB.prepare("UPDATE deliveries SET status = 'scheduled', scheduled_at = ?, attempts = CASE WHEN COALESCE(attempts,0)>=? THEN ?-1 ELSE COALESCE(attempts,0) END, error = NULL, next_attempt_at = NULL, claim_token = NULL, claim_expires_at = NULL, updated_at = ? WHERE id = ? AND status IN ('failed', 'needs_reauth', 'action_required')")
+          .bind(now(), MAX_RETRIES, MAX_RETRIES, now(), delivery.id).run();
         if ((retried?.meta?.changes ?? 0) !== 1) return fail(409, 'not_retryable', 'Status delivery sudah berubah');
         await runDueDeliveries(env);
         const fresh = await env.DB.prepare('SELECT * FROM deliveries WHERE id = ?').bind(delivery.id).first();

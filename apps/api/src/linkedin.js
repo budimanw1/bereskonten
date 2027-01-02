@@ -200,8 +200,19 @@ async function uploadLinkedinImage(env, token, ownerUrn, mediaUrl) {
   if (!media.ok) throw err('Gambar media_url tidak bisa diambil: HTTP ' + media.status, 'invalid', 400);
   const declared = Number(media.headers.get('content-length')) || 0;
   if (declared > 20 * 1024 * 1024) throw err('Gambar media_url melebihi 20 MB', 'invalid', 400);
-  const bytes = await media.arrayBuffer();
-  if (bytes.byteLength > 20 * 1024 * 1024) throw err('Gambar media_url melebihi 20 MB', 'invalid', 400);
+  const ctype = (media.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  if (ctype && !ctype.startsWith('image/')) throw err('media_url bukan gambar', 'invalid', 400);
+  const chunks = []; let total = 0;
+  if (media.body?.getReader) {
+    const reader = media.body.getReader();
+    for (;;) { const { done, value } = await reader.read(); if (done) break;
+      total += value.byteLength;
+      if (total > 20 * 1024 * 1024) { await reader.cancel().catch(()=>{}); throw err('Gambar media_url melebihi 20 MB', 'invalid', 400); }
+      chunks.push(value); }
+  } else { const buf = new Uint8Array(await media.arrayBuffer()); total = buf.byteLength; chunks.push(buf); }
+  if (total > 20 * 1024 * 1024) throw err('Gambar media_url melebihi 20 MB', 'invalid', 400);
+  const bytes = new Uint8Array(total); let off = 0;
+  for (const c of chunks) { bytes.set(c, off); off += c.byteLength; }
   const { data } = await linkedinFetch(env, token, 'rest/images?action=initializeUpload', {
     method: 'POST',
     body: JSON.stringify({ initializeUploadRequest: { owner: ownerUrn } }),

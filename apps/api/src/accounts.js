@@ -52,8 +52,8 @@ export async function legacyOwnerId(env) {
 // connection, dan post (sama-sama punya user_id/workspace_id).
 export function canAccessDestination(row, userId, workspaceIds = [], legacyOwner = null) {
   if (!row || !userId) return false;
+  if (row.workspace_id) return workspaceIds.includes(row.workspace_id);
   if (row.user_id && row.user_id === userId) return true;
-  if (row.workspace_id && workspaceIds.includes(row.workspace_id)) return true;
   return isLegacyRow(row) && !!legacyOwner && userId === legacyOwner;
 }
 

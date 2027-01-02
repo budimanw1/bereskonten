@@ -2,6 +2,19 @@
 
 ## 2 Januari 2027
 
+- Audit backend tahap berikutnya (PR #51): akses resource workspace kini
+  wajib lewat keanggotaan workspace itu, user_id kreator bukan lagi bukti
+  akses sehingga ex-member tidak bisa publish/media/list lewat resource
+  lama; klaim delivery dan otomasi DM yang kedaluwarsa otomatis masuk
+  karantina unknown tanpa replay; attempts tidak direset schedule/retry
+  dan retry_wait 429 tidak dihidupkan sebelum jatuh tempo; short link
+  menolak URL lokal/privat/berkredensial termasuk redirect lama dan
+  pencatatan klik dibatasi per menit; gambar LinkedIn dibaca streaming
+  dengan cap 20 MB dan wajib content-type gambar; connect-link yang
+  macet di completing pulih setelah lease attempt lewat; nominal QRIS
+  bekas dikarantina 24 jam agar pembayaran telat tidak mengaktifkan
+  invoice baru; reset kata sandi membatalkan token verifikasi lama.
+  Harga tidak berubah, review tidak diajukan, tidak ada pembayaran.
 - Audit backend lanjutan (PR #50): verifikasi email kini menetapkan kata
   sandi baru oleh pemilik mailbox sehingga kata sandi pendaftar pertama
   tidak pernah aktif, kirim ulang verifikasi tidak merotasi token yang
