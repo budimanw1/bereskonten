@@ -73,6 +73,7 @@ import { buildOpenApi } from './openapi.js';
 import { tiktokCreatorInfo, tiktokPublishingLimit, tiktokMusicCapability, tiktokVideos, tiktokVideo, tiktokPublishStatus, tiktokAudience, tiktokCommentsUnavailable, uploadTikTokVideoFile } from './tiktok.js';
 import { normalizeTikTokPlatformPost, tikTokBestTimes, tikTokCreatorLookupUnavailable, ensureTikTokInsightSchema, saveTikTokInsightSnapshot, tikTokInsightHistory, rotateTikTokInsightSnapshots } from './tiktok-superior.js';
 import { TIKTOK_BUSINESS_SCOPES, tiktokBusinessConfig, tiktokBusinessStatus, getTikTokBusinessConnection, exchangeTikTokBusinessCode, saveTikTokBusinessConnection, listTikTokBusinessComments, mutateTikTokBusinessComment, tiktokBusinessAccountInsights, tiktokBusinessVideoInsights, tiktokBusinessDemographics, subscribeTikTokBusinessWebhook, verifyTikTokBusinessWebhook, processTikTokBusinessWebhook, disconnectTikTokBusiness, normalizeTikTokBusinessComments } from './tiktok-business.js';
+import { shopeeSellerConfig, shopeeSellerStatus, shopeeAuthUrl, exchangeShopeeSellerCode, saveShopeeSellerShop, listShopeeSellerShops, getShopeeSellerShop, refreshShopeeSellerToken, callShopeeSeller, disconnectShopeeSellerShop, SHOPEE_SELLER_OPERATIONS } from './shopee-seller.js';
 import { normalizeMediaItems, normalizeTargetMedia, normalizeThreadParts, normalizeTargetOptions, validatePostContentForDestinations, storedPostContent, effectivePostContent } from './post-content.js';
 import { normalizePostInput, mapPostStatusFilter, scheduledPostCounts, cancelScheduledForAccount, REMOVABLE_POST_STATUSES } from './posts-api.js';
 import { WAVE_PLATFORMS, instagramPlan, facebookPlan, threadsPlan, normalizeWavePost, mergeWavePosts, bestTimesFromPosts, youtubeQuotaInfo, publishingLimitShape, dmMessagePayload, dmReactionPayload } from './meta-youtube-wave.js';
@@ -2237,6 +2238,46 @@ async function handleRequestInner(request, env) {
             String(err.code || '').startsWith('token_encryption_key_') ? 'token_storage_unavailable' : 'connection_save_failed'));
         }
       }
+
+      if (path === '/auth/shopee-seller/start') {
+        const user = await currentUser(env, request).catch(() => null);
+        if (!user) return new Response(null, { status: 302, headers: { location: '/login' } });
+        if (!shopeeSellerConfig(env).configured) return page('Shopee Seller belum dikonfigurasi', '<p>Partner App Shopee belum dipasang. Isi Partner ID dan Partner Key di Worker setelah app disetujui.</p><a class="primary" href="/dashboard/accounts">Kembali ke akun sosial</a>');
+        if (!tokenEncryptionKeyValid(env)) return callbackFailure(503, 'token_storage_unavailable');
+        const requestedWs = url.searchParams.get('workspace_id') || '';
+        const wsIds = await accessibleWsIds(env, user.id);
+        const workspaceId = requestedWs && wsIds.includes(requestedWs) ? requestedWs : (wsIds[0] || '');
+        const state = crypto.randomUUID();
+        const headers = new Headers({ location: await shopeeAuthUrl(env, `${trustedOrigin(request, url)}/auth/shopee-seller/callback`) });
+        headers.append('set-cookie', oauthStateCookie('bk_shopee_state', state));
+        headers.append('set-cookie', oauthStateCookie('bk_shopee_ws', workspaceId));
+        return new Response(null, { status: 302, headers });
+      }
+      if (path === '/auth/shopee-seller/callback') {
+        const clear = ['bk_shopee_state','bk_shopee_ws'].map((name) => oauthStateCookie(name, '', 0));
+        const done = (response) => { for (const cookie of clear) response.headers.append('set-cookie', cookie); return response; };
+        const user = await currentUser(env, request).catch(() => null);
+        if (!user) return done(new Response(null, { status: 302, headers: { location: '/login' } }));
+        if (!/(?:^|;\s*)bk_shopee_state=/.test(request.headers.get('cookie') || '')) return done(callbackFailure(400, 'state_missing'));
+        const code = url.searchParams.get('code');
+        const shopId = url.searchParams.get('shop_id');
+        if (!code || !shopId) return done(callbackFailure(400, 'provider_no_code'));
+        const cookieWs = (request.headers.get('cookie') || '').match(/(?:^|;\s*)bk_shopee_ws=([^;]+)/)?.[1] || '';
+        const wsIds = await accessibleWsIds(env, user.id);
+        const workspaceId = cookieWs && wsIds.includes(decodeURIComponent(cookieWs)) ? decodeURIComponent(cookieWs) : null;
+        try {
+          const data = await exchangeShopeeSellerCode(env, code, shopId);
+          const saved = await saveShopeeSellerShop(env, { user_id: user.id, workspace_id: workspaceId }, shopId, data);
+          const row = await getShopeeSellerShop(env, user.id, saved.id, wsIds);
+          if (row) await callShopeeSeller(env, row, 'shop/info', {}).catch(() => null);
+          return done(new Response(null, { status: 302, headers: { location: '/dashboard/accounts?ok=Shopee+Seller+tersambung' } }));
+        } catch (err) {
+          await recordError(env, { message: 'Callback Shopee Seller gagal', code: err.code || 'shopee_seller_failed',
+            route: '/auth/shopee-seller/callback', method: 'GET', status: err.status || 502 }).catch(() => {});
+          return done(callbackFailure(err.status || 502,
+            String(err.code || '').startsWith('token_encryption_key_') ? 'token_storage_unavailable' : 'connection_save_failed'));
+        }
+      }
       if (path === '/auth/tiktok/start') {
         if (!(env.TIKTOK_SANDBOX_CLIENT_KEY || env.TIKTOK_CLIENT_KEY)) return page('TikTok belum siap', '<p>Koneksi TikTok belum tersedia. Coba lagi nanti atau pilih akun lain di dasbor.</p>');
         const connectState = await connectAttemptState(env, request, url, 'tiktok');
@@ -2643,6 +2684,15 @@ async function handleRequestInner(request, env) {
           { name:'tiktok_business_account_insights',description:'Insight akun TikTok Business',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},start_date:{type:'string'},end_date:{type:'string'} },required:['account_id'] } },
           { name:'tiktok_business_video_insights',description:'Insight video TikTok Business',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},video_id:{type:'string'},cursor:{type:'string'},limit:{type:'integer'} },required:['account_id'] } },
           { name:'tiktok_business_audience',description:'Demografi follower TikTok Business',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},start_date:{type:'string'},end_date:{type:'string'} },required:['account_id'] } },
+          { name:'shopee_seller_status',description:'Status konfigurasi dan toko Shopee Seller',inputSchema:{ type:'object',properties:{} } },
+          { name:'shopee_seller_shops',description:'Daftar toko Shopee Seller tersambung',inputSchema:{ type:'object',properties:{} } },
+          { name:'shopee_seller_shop_info',description:'Info toko Shopee Seller',inputSchema:{ type:'object',properties:{ shop_id:{type:'string'} },required:['shop_id'] } },
+          { name:'shopee_seller_products',description:'Produk Shopee Seller',inputSchema:{ type:'object',properties:{ shop_id:{type:'string'},operation:{type:'string'},params:{type:'object'} },required:['shop_id'] } },
+          { name:'shopee_seller_orders',description:'Order Shopee Seller',inputSchema:{ type:'object',properties:{ shop_id:{type:'string'},operation:{type:'string'},params:{type:'object'} },required:['shop_id'] } },
+          { name:'shopee_seller_logistics',description:'Logistik Shopee Seller',inputSchema:{ type:'object',properties:{ shop_id:{type:'string'},operation:{type:'string'},params:{type:'object'} },required:['shop_id'] } },
+          { name:'shopee_seller_payment',description:'Escrow payout dan dompet Shopee Seller',inputSchema:{ type:'object',properties:{ shop_id:{type:'string'},operation:{type:'string'},params:{type:'object'} },required:['shop_id'] } },
+          { name:'shopee_seller_discounts',description:'Diskon Shopee Seller',inputSchema:{ type:'object',properties:{ shop_id:{type:'string'},operation:{type:'string'},params:{type:'object'} },required:['shop_id'] } },
+          { name:'shopee_seller_returns',description:'Retur Shopee Seller',inputSchema:{ type:'object',properties:{ shop_id:{type:'string'},operation:{type:'string'},params:{type:'object'} },required:['shop_id'] } },
           { name:'tiktok_audience',description:'Statistik akun TikTok resmi, demografi bila tersedia',inputSchema:{ type:'object',properties:{ account_id:{type:'string'} },required:['account_id'] } },
           { name:'tiktok_insight_history',description:'Snapshot harian statistik TikTok resmi dan delta',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},from:{type:'string'},to:{type:'string'},limit:{type:'integer'} },required:['account_id'] } },
           { name:'tiktok_best_times',description:'Jam terbaik TikTok dari riwayat resmi dengan skor dan confidence',inputSchema:{ type:'object',properties:{ account_id:{type:'string'},timezone:{type:'string'},days:{type:'integer'} },required:['account_id'] } },
@@ -2801,6 +2851,25 @@ async function handleRequestInner(request, env) {
             else if (name==='tiktok_business_account_insights') route = ['GET',base+'/insights/account'+suffix];
             else if (name==='tiktok_business_video_insights') route = ['GET',base+'/insights/videos'+suffix];
             else if (name==='tiktok_business_audience') route = ['GET',base+'/audience'+suffix];
+          } else if (name.startsWith('shopee_seller_')) {
+            if (name==='shopee_seller_status') route = ['GET','/v1/shopee-seller/status'];
+            else if (name==='shopee_seller_shops') route = ['GET','/v1/shopee-seller/shops'];
+            else {
+              const category = { shopee_seller_shop_info:'shop', shopee_seller_products:'products', shopee_seller_orders:'orders', shopee_seller_logistics:'logistics', shopee_seller_payment:'payment', shopee_seller_discounts:'discounts', shopee_seller_returns:'returns' }[name];
+              const fallback = { shop:'info', products:'list', orders:'list', logistics:'channels', payment:'escrow-list', discounts:'list', returns:'list' }[category];
+              const action = String(args.operation || fallback).replace(/[^a-z-]/g,'');
+              const operation = SHOPEE_SELLER_OPERATIONS[category+'/'+action];
+              if (operation) {
+                const params = args.params && typeof args.params==='object' ? args.params : {};
+                const q = new URLSearchParams();
+                if (operation.method==='GET') for (const [k,v] of Object.entries(params)) {
+                  if (Array.isArray(v)) for (const item of v) q.append(k,String(item));
+                  else if (v!==undefined && v!==null) q.set(k,String(v));
+                }
+                route = [operation.method,'/v1/shopee-seller/shops/'+encodeURIComponent(String(args.shop_id || ''))+'/'+category+'/'+action+(q.toString()?'?'+q:'')];
+                if (operation.method!=='GET') args = params;
+              }
+            }
           } else if (name.startsWith('tiktok_')) {
             const suffix = { tiktok_creator_info:'creator-info', tiktok_publishing_limit:'publishing-limit', tiktok_music:'music', tiktok_audience:'audience' }[name];
             if (suffix) route = ['GET','/v1/accounts/'+encodeURIComponent(String(args.account_id || ''))+'/tiktok/'+suffix];
@@ -3026,6 +3095,7 @@ async function handleRequestInner(request, env) {
             created_url: created.connect_url,
             links: await listConnectLinks(env, request.__bkUser.id).catch(() => []),
             workspaces: await listWorkspaces(env, request.__bkUser.id).catch(() => []),
+            shopee_seller: await listShopeeSellerShops(env, request.__bkUser.id, await accessibleWsIds(env, request.__bkUser.id)).then((shops) => ({ ...shopeeSellerStatus(env, shops), shops })).catch(() => shopeeSellerStatus(env, [])),
           };
           return new Response(shellPage({ title: 'Akun sosial', active: 'accounts', user: request.__bkUser, body: accountsView(data, 'Tautan sambung berhasil dibuat. Salin sekarang, tautan hanya ditampilkan sekali.', connect) }), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
         } catch (err) {
@@ -3054,6 +3124,7 @@ async function handleRequestInner(request, env) {
         const connect = {
           links: await listConnectLinks(env, request.__bkUser.id).catch(() => []),
           workspaces: await listWorkspaces(env, request.__bkUser.id).catch(() => []),
+          shopee_seller: await listShopeeSellerShops(env, request.__bkUser.id, await accessibleWsIds(env, request.__bkUser.id)).then((shops) => ({ ...shopeeSellerStatus(env, shops), shops })).catch(() => shopeeSellerStatus(env, [])),
         };
         return new Response(shellPage({ title: 'Akun sosial', active: 'accounts', user: request.__bkUser, body: accountsView(data, notice, connect) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
       }
@@ -3516,7 +3587,7 @@ async function handleRequestInner(request, env) {
       if (path === '/robots.txt') return new Response('User-agent: *\nAllow: /\nDisallow: /dashboard\nDisallow: /dashboard/\nDisallow: /v1/\nDisallow: /auth/\nSitemap: https://bereskonten.pages.dev/sitemap.xml\n',{headers:{'content-type':'text/plain; charset=utf-8'}});
       if (path === '/health/cron') return cronProbe(request,env);
       if (path === '/health') return json({ ok: true, service: 'bereskonten', version: '0.1.0' });
-      if (path === '/health/ready') { let db=false; try{db=Boolean(await env.DB.prepare('SELECT 1 AS ok').first());}catch{} const email=emailProviderStatus(env); const media=mediaStorageStatus(env); return json({ok:db,service:'bereskonten',version:'0.1.0',checks:{database:db,token_encryption_configured:tokenEncryptionKeyValid(env),email_configured:email.configured,email_provider:email.provider,media_storage_configured:media.configured,meta_webhook_configured:Boolean(env.META_WEBHOOK_VERIFY_TOKEN),qris_listener_configured:qrisListenerConfigured(env),pinterest_configured:Boolean(env.PINTEREST_CLIENT_ID&&env.PINTEREST_CLIENT_SECRET),tiktok_business_configured:tiktokBusinessConfig(env).configured,observability:observabilityReadiness(env)}},db?200:503); }
+      if (path === '/health/ready') { let db=false; try{db=Boolean(await env.DB.prepare('SELECT 1 AS ok').first());}catch{} const email=emailProviderStatus(env); const media=mediaStorageStatus(env); return json({ok:db,service:'bereskonten',version:'0.1.0',checks:{database:db,token_encryption_configured:tokenEncryptionKeyValid(env),email_configured:email.configured,email_provider:email.provider,media_storage_configured:media.configured,meta_webhook_configured:Boolean(env.META_WEBHOOK_VERIFY_TOKEN),qris_listener_configured:qrisListenerConfigured(env),pinterest_configured:Boolean(env.PINTEREST_CLIENT_ID&&env.PINTEREST_CLIENT_SECRET),tiktok_business_configured:tiktokBusinessConfig(env).configured,shopee_seller_configured:shopeeSellerConfig(env).configured,observability:observabilityReadiness(env)}},db?200:503); }
       const publicMedia=path.match(/^\/media\/([^/]+?)(?:\.(?:jpg|jpeg|png|webp|gif|avif))?$/); if(publicMedia&&(method==='GET'||method==='HEAD')) return serveMedia(env,decodeURIComponent(publicMedia[1]),{request});
       const accountSecurity = await handleAccountSecurity(request, env, url, path).catch((e) => fail(500, 'account_security_failed', 'Perubahan akun belum terkonfirmasi. Periksa kembali sebelum mencoba lagi.'));
       if (accountSecurity) return accountSecurity;
@@ -4755,6 +4826,41 @@ async function handleRequestInner(request, env) {
           destinationId: destination.id, platform: destination.platform,
           contactPlatformId: decodeURIComponent(contactMatch[2]) });
         return contact ? json({ data: contact }) : fail(404, 'not_found', 'Kontak belum pernah tersinkronisasi dari percakapan DM akun ini');
+      }
+
+      if (path === '/v1/shopee-seller/status' && method === 'GET') {
+        const wsIds = await accessibleWsIds(env, apiUserId);
+        const shops = await listShopeeSellerShops(env, apiUserId, wsIds).catch(() => []);
+        return json({ data: { ...shopeeSellerStatus(env, shops), shops } });
+      }
+      if (path === '/v1/shopee-seller/shops' && method === 'GET') {
+        const wsIds = await accessibleWsIds(env, apiUserId);
+        return json({ data: await listShopeeSellerShops(env, apiUserId, wsIds) });
+      }
+      const shopeeSellerMatch = path.match(/^\/v1\/shopee-seller\/shops\/([^/]+)(?:\/(refresh|shop\/info|shop\/profile|products\/[a-z-]+|orders\/[a-z-]+|logistics\/[a-z-]+|payment\/[a-z-]+|discounts\/[a-z-]+|returns\/[a-z-]+))?$/);
+      if (shopeeSellerMatch) {
+        const wsIds = await accessibleWsIds(env, apiUserId);
+        const row = await getShopeeSellerShop(env, apiUserId, decodeURIComponent(shopeeSellerMatch[1]), wsIds);
+        if (!row) return fail(404, 'not_found', 'Toko Shopee Seller tidak ditemukan');
+        const kind = shopeeSellerMatch[2] || '';
+        try {
+          if (!kind && method === 'DELETE') return json({ data: await disconnectShopeeSellerShop(env, row) });
+          if (kind === 'refresh' && method === 'POST') {
+            await refreshShopeeSellerToken(env, row);
+            const fresh = await getShopeeSellerShop(env, apiUserId, row.id, wsIds);
+            return json({ data: { ok: true, shop_id: row.shop_id, expires_at: fresh?.expires_at || null } });
+          }
+          const operation = SHOPEE_SELLER_OPERATIONS[kind];
+          if (!operation) return fail(404, 'shopee_seller_operation_not_found', 'Operasi Shopee Seller tidak dikenal');
+          if (method !== operation.method) return fail(405, 'method_not_allowed', 'Method tidak didukung untuk operasi Shopee Seller ini');
+          const input = method === 'GET'
+            ? Object.fromEntries([...url.searchParams.keys()].map((key) => {
+                const values = url.searchParams.getAll(key);
+                return [key, values.length > 1 ? values : values[0]];
+              }))
+            : body;
+          return json({ data: await callShopeeSeller(env, row, kind, input) });
+        } catch (err) { return fail(err.status || 502, err.code || 'shopee_seller_failed', err.message); }
       }
       const tiktokBusinessMatch = path.match(/^\/v1\/accounts\/([^/]+)\/tiktok-business\/(status|comments|comments\/reply|comments\/like|comments\/hide|comments\/delete|insights\/account|insights\/videos|audience|webhook\/subscribe)$/);
       if (tiktokBusinessMatch) {

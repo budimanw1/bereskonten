@@ -578,6 +578,20 @@ draf/direct, dan `music_usage_confirmed: true` wajib untuk jadwal atau
 terbit. Judul foto maksimal 90, deskripsi foto 4000, dan caption video
 2200 karakter. Sandbox tetap dibatasi TikTok sampai audit lolos.
 
+Shopee Seller memakai Open Platform API v2 terpisah dari Shopee Affiliate.
+Status dan daftar toko ada di `GET /v1/shopee-seller/status` dan
+`GET /v1/shopee-seller/shops`. Otorisasi toko dimulai dari
+`/auth/shopee-seller/start` dengan callback
+`/auth/shopee-seller/callback`. Operasi toko memakai
+`/v1/shopee-seller/shops/{id}/{kategori}/{aksi}` untuk shop, products,
+orders, logistics, payment, discounts, dan returns sesuai registry resmi.
+Setiap panggilan ditandatangani HMAC SHA256 dengan Partner Key di server.
+Access token berlaku 4 jam dan refresh token disimpan terenkripsi.
+Tanpa `SHOPEE_SELLER_PARTNER_ID` dan `SHOPEE_SELLER_PARTNER_KEY`, status
+menjawab `not_configured` dan operasi menjawab 503
+`shopee_seller_not_configured`. `SHOPEE_SELLER_ENV=sandbox` memakai host
+sandbox resmi. Kategori Partner App menentukan izin API yang tersedia.
+
 Exact-path TikTok tambahan: `GET /v1/platform-posts`,
 `GET /v1/accounts/{id}/history`, `GET /v1/accounts/{id}/posts`,
 `GET /v1/accounts/{id}/posts/{postId}`,

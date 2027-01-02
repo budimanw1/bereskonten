@@ -2,6 +2,15 @@
 
 ## 2 Januari 2027
 
+- Shopee Seller Open Platform API v2 disiapkan sebelum Partner ID dan Key
+  tersedia. Partner App multi toko memakai otorisasi shop resmi, tanda
+  tangan HMAC SHA256, access token 4 jam, refresh token terenkripsi,
+  serta operasi shop, produk, stok/harga, order, logistik, pembayaran/
+  payout, diskon, dan retur dari registry kategori resmi. Tanpa
+  `SHOPEE_SELLER_PARTNER_ID` dan `SHOPEE_SELLER_PARTNER_KEY`, status
+  menjawab belum dikonfigurasi dan tidak ada data toko karangan.
+  OpenAPI gabungan 293 operasi, MCP 222 tools. Kategori Partner App dan
+  review Shopee menentukan izin yang benar-benar aktif.
 - Gelombang Instagram/Facebook/Threads/YouTube: Reels/Story/carousel
   campuran Instagram, video/Reels/link/foto Fanspage, video/carousel
   campuran/poll/link_attachment/reply_control/topic/quote Threads, dan

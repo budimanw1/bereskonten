@@ -37,6 +37,7 @@ export function permissionForRoute(method, path) {
     return write ? 'links:manage' : 'workspace:read';
   }
   if (/^\/v1\/media/.test(path)) return write ? 'media:manage' : 'workspace:read';
+  if (/^\/v1\/shopee-seller\//.test(path)) return write ? 'workspace:update' : 'accounts:read';
   if (/^\/v1\/shopee\//.test(path)) return write ? 'links:manage' : 'workspace:read';
   if (/^\/v1\/posts/.test(path) || /^\/v1\/deliveries/.test(path) || path === '/v1/pinterest/affiliate-pins') {
     if (!write) return 'posts:read';
@@ -66,6 +67,7 @@ export const RESOURCE_TABLES = [
   // Segmen reserved media (usage/bulk-delete/uploads/upload/from-url)
   // bukan id aset; id hanya untuk /v1/media/{id} dan subpath-nya.
   [/^\/v1\/media\/(?!usage$|bulk-delete$|uploads$|upload$|from-url$)([^/]+)/, 'media_assets'],
+  [/^\/v1\/shopee-seller\/shops\/([^/]+)/, 'shopee_seller_shops'],
   [/^\/v1\/shopee\/products\/([^/]+)/, 'affiliate_products'],
   [/^\/v1\/comments\/(?!counts$|sync$|resolve$|resolve-all$|reply$)([^/]+)/, 'engagement_comments'],
   [/^\/v1\/inbox\/conversations\/(?!resolve$)([^/]+)/, 'engagement_conversations'],

@@ -181,6 +181,15 @@ Gunakan `tools/list` di `POST /mcp` untuk daftar tool BeresKonten terkini.
 - `tiktok_videos` — Riwayat video TikTok resmi
 - `tiktok_video` — Satu video dan insight TikTok resmi
 - `tiktok_publish_status` — Status publish dan keamanan retry TikTok
+- `shopee_seller_status` — Status konfigurasi dan toko Shopee Seller
+- `shopee_seller_shops` — Daftar toko Shopee Seller tersambung
+- `shopee_seller_shop_info` — Info toko Shopee Seller
+- `shopee_seller_products` — Produk, stok, dan harga Shopee Seller
+- `shopee_seller_orders` — Order Shopee Seller
+- `shopee_seller_logistics` — Logistik Shopee Seller
+- `shopee_seller_payment` — Escrow, payout, dan dompet Shopee Seller
+- `shopee_seller_discounts` — Diskon Shopee Seller
+- `shopee_seller_returns` — Retur Shopee Seller
 - `tiktok_audience` — Statistik akun TikTok resmi
 - `tiktok_business_status` — Status TikTok Business
 - `tiktok_business_comments` — Komentar TikTok Business

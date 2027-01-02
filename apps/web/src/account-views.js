@@ -174,6 +174,13 @@ export function accountsView(data = {}, notice = '', connect = {}) {
       !rows ? `<div class="surface empty"><p>Hubungkan akun sosial pertama untuk mulai menjadwalkan konten.</p>${connectButton}</div>` :
       `<div class="social-columns" aria-hidden="true"><span>Akun</span><span>Platform</span><span>Tersambung</span><span>Status</span><span>Aksi</span></div><ul class="social-list" aria-labelledby="linked">${rows}</ul>`}
     ${pagination}</section>
+    ${connect.shopee_seller ? `<section class="bk-card social-panel" aria-labelledby="shopee-seller-title">
+      <h2 id="shopee-seller-title" class="bk-heading">Shopee Seller</h2>
+      <p>${esc(connect.shopee_seller.status_label)}</p>
+      ${connect.shopee_seller.note ? `<p class="bk-help">${esc(connect.shopee_seller.note)}</p>` : ''}
+      ${connect.shopee_seller.shops?.length ? `<ul class="account-list">${connect.shopee_seller.shops.map(shop => `<li><strong>${esc(shop.shop_name || ('Toko ' + shop.shop_id))}</strong><span>${esc(shop.region || '')} · tersambung ${dateLabel(shop.connected_at)}</span></li>`).join('')}</ul>` : ''}
+      ${connect.shopee_seller.connect_path ? `<p><a class="bk-button" href="${esc(connect.shopee_seller.connect_path)}">Sambungkan toko Shopee</a></p>` : ''}
+    </section>` : ''}
     <dialog class="bk-modal" id="connect-dialog" aria-labelledby="connect-title" aria-describedby="connect-note">
       <div class="connect-inner">
         <div class="connect-heading"><h2 id="connect-title">Hubungkan akun</h2>
