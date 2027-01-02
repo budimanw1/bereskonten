@@ -1,3 +1,4 @@
+import { analyticsOperations, describeAnalytics } from './analytics-contract.js';
 // OpenAPI 3.1 BeresKonten, dihasilkan dari registry operasi yang benar-benar
 // diimplementasikan router. Jangan menambahkan operasi ke registry sebelum
 // route-nya hidup; tes kontrak memeriksa keunikan operationId dan bentuknya.
@@ -42,7 +43,6 @@ export const API_OPERATIONS = [
   op('get', '/v1/accounts', 'listAccounts', 'Accounts', 'Daftar akun sosial terhubung'),
   op('get', '/v1/accounts/{id}', 'getAccount', 'Accounts', 'Ambil satu akun terhubung'),
   op('delete', '/v1/accounts/{id}', 'disconnectAccount', 'Accounts', 'Putuskan akun terhubung'),
-  op('get', '/v1/accounts/{id}/insights', 'getAccountInsights', 'Accounts', 'Insight akun dari platform'),
   op('get', '/v1/accounts/{id}/quota', 'getAccountQuota', 'Accounts', 'Kuota/batas platform akun'),
   op('post', '/v1/accounts/sync-meta', 'syncMetaAccounts', 'Accounts', 'Sinkronkan akun Meta yang sudah terhubung'),
   op('post', '/v1/accounts/sync-threads', 'syncThreadsAccount', 'Accounts', 'Sinkronkan akun Threads yang sudah terhubung'),
@@ -121,10 +121,8 @@ export const API_OPERATIONS = [
   op('put', '/v1/inbox/saved-replies/{id}', 'updateSavedReply', 'Inbox', 'Ubah saved reply'),
   op('delete', '/v1/inbox/saved-replies/{id}', 'deleteSavedReply', 'Inbox', 'Hapus saved reply'),
 
-  op('get', '/v1/insights/summary', 'getInsightsSummary', 'Insights', 'Ringkasan delivery dan destination'),
+  ...analyticsOperations,
   op('get', '/v1/insights/best-times', 'getBestTimes', 'Insights', 'Jam tayang workspace'),
-  op('get', '/v1/feed', 'getFeed', 'Feed', 'Linimasa Threads akun terhubung'),
-  op('get', '/v1/mentions', 'listMentions', 'Feed', 'Mention Threads akun terhubung'),
 
   op('get', '/v1/ideas', 'listIdeas', 'Ideas', 'Daftar ide'),
   op('post', '/v1/ideas', 'createIdea', 'Ideas', 'Buat ide', { status: 201 }),
@@ -270,6 +268,7 @@ export function buildOpenApi(origin = 'https://bereskonten.pages.dev') {
         };
       }
     }
+    describeAnalytics(operation,entry);
     paths[operation.path][operation.method] = entry;
   }
   return {

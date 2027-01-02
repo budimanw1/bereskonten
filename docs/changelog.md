@@ -2,6 +2,11 @@
 
 ## 2 Januari 2027
 
+- Insight akun, post, audiens serta sinkronisasi manual per akun dan status.
+  Feed Threads mendukung cursor, pencarian sesuai izin dan penandaan mention
+  lokal. REST, OpenAPI dan MCP memakai registry yang sama. Metrik yang tidak
+  tersedia dilaporkan per sumber. Lihat docs/api.md untuk batas dan izin.
+
 - Dasbor Integrasi mendukung nama brand halaman sambung, origin HTTPS
   terdaftar dan tautan satu profil serta satu platform, sekali pakai selama
   30 menit. URL tujuan dan state bersifat opsional.

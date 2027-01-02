@@ -3,6 +3,8 @@
 export function permissionForRoute(method, path) {
   const m = String(method || 'GET').toUpperCase();
   const write = m !== 'GET' && m !== 'HEAD' && m !== 'OPTIONS';
+  if (/^\/v1\/mentions(?:\/|$)/.test(path)) return write ? 'inbox:send' : 'accounts:read';
+  if (/^\/v1\/(?:insights|feed)(?:\/|$)/.test(path)) return write ? 'workspace:update' : 'accounts:read';
   if (/^\/v1\/billing\//.test(path) || path === '/dashboard/billing') return 'billing:manage';
   if (/^\/v1\/api-keys/.test(path) || path.startsWith('/dashboard/api-key')) return write ? 'api_keys:manage' : 'workspace:read';
   if (/\/members|\/invites/.test(path) || path === '/dashboard/members') {
