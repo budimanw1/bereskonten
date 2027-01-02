@@ -2,6 +2,12 @@
 
 ## 2 Januari 2027
 
+- Perbaikan audit TikTok: refresh token berotasi, caption foto memakai
+  title maksimal 90 dan description maksimal 4000, draf video memakai
+  endpoint inbox resmi, creator-info menjadi gerbang Direct Post,
+  privasi per post divalidasi terhadap opsi akun, disclosure komersial
+  tidak boleh SELF_ONLY, dan label is_aigc tersedia.
+
 - TikTok diprioritaskan: video PULL_FROM_URL dan carousel foto, opsi
   draf/direct, disclosure komersial, creator-info, publishing limit,
   kemampuan musik, riwayat/media video, publish status/retry aman, dan

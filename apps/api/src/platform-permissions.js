@@ -21,7 +21,7 @@ export function publishingAccess(destination,conn,now=Date.now()) {
   if (['x','discord','telegram'].includes(destination.platform)) return 'manual';
   if (!conn) return destination.connection_id?'reconnect':'unknown';
   const expiry=expiryMs(conn.expires_at);
-  const refreshable=!!conn.refresh_token && ['youtube','linkedin','pinterest'].includes(destination.platform);
+  const refreshable=!!conn.refresh_token && ['youtube','linkedin','pinterest','tiktok'].includes(destination.platform);
   if (expiry!==null && expiry<=now && !refreshable) return 'reconnect';
   if (conn.has_token===0 && !refreshable) return 'reconnect';
   const scopes=grantList(conn.scope);

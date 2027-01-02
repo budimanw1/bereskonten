@@ -58,3 +58,11 @@ test('opsi video TikTok aman dan OpenAPI terdaftar', () => {
     'get /v1/accounts/{id}/tiktok/comments',
   ]) assert.ok(paths.has(path), path);
 });
+
+test('opsi privasi dan AI TikTok divalidasi', () => {
+  const out = normalizePostInput({ content: 'x', targets: [{ account_id: 'tt1',
+    options: { privacy_level: 'SELF_ONLY', is_aigc: true, description: 'caption panjang' } }] });
+  assert.equal(out.target_options.tt1.privacy_level, 'SELF_ONLY');
+  assert.equal(out.target_options.tt1.is_aigc, true);
+  assert.throws(() => normalizePostInput({ targets: [{ account_id: 'tt1', options: { privacy_level: 'PUBLIC' } }] }));
+});
