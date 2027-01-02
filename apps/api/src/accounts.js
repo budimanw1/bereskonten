@@ -1,3 +1,4 @@
+import { resourceAllowed } from './tenant-access.js';
 import { publishingAccess, expiryMs } from './platform-permissions.js';
 // Backend akun sosial terhubung: daftar asli dari destinations+connections,
 // status token, batas akun per paket, dan putuskan akun. UI di account-views.
@@ -325,7 +326,7 @@ export async function listAccounts(env, user, { platform, page, limit, search, s
       ...(suspendedIds.has(d.id)
         ? { status: 'plan_suspended', status_label: 'Nonaktif karena batas paket', token_expires_at: accountStatus(d, conn).token_expires_at, token_expired: accountStatus(d, conn).token_expired }
         : accountStatus(d, conn)),
-      tiktok_business: d.platform === 'tiktok'
+      tiktok_business: d.platform === 'tiktok' && resourceAllowed(userId,workspaces,d,'accounts:connect')
         ? { ...tiktokBusinessStatus(env, businessByDestination.get(d.id) || null),
             connect_path: tiktokBusinessStatus(env).configured
               ? `/auth/tiktok-business/start?destination_id=${encodeURIComponent(d.id)}` : null }

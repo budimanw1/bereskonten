@@ -3,6 +3,15 @@
 export function permissionForRoute(method, path) {
   const m = String(method || 'GET').toUpperCase();
   const write = m !== 'GET' && m !== 'HEAD' && m !== 'OPTIONS';
+  if (/^\/v1\/(?:facebook|instagram|threads)\/(?:comments?|replies|reply)(?:\/|$)/.test(path))
+    return write ? 'inbox:send' : 'inbox:read';
+  if (/^\/v1\/shopee-seller\/shops\/[^/]+(?:\/|$)/.test(path)) {
+    if (/\/chat\//.test(path)) return write ? 'inbox:send' : 'inbox:read';
+    if (/\/payment\//.test(path)) return 'billing:manage';
+    if (m==='DELETE' && /^\/v1\/shopee-seller\/shops\/[^/]+$/.test(path)) return 'accounts:disconnect';
+    if (path.endsWith('/refresh')) return 'accounts:connect';
+    return 'workspace:update';
+  }
   if (/^\/v1\/mentions(?:\/|$)/.test(path)) return write ? 'inbox:send' : 'accounts:read';
   if (/^\/v1\/(?:insights|feed)(?:\/|$)/.test(path)) return write ? 'workspace:update' : 'accounts:read';
   if (/^\/v1\/(?:platform-posts|tiktok\/creators\/lookup)$/.test(path)) return 'accounts:read';
@@ -17,7 +26,9 @@ export function permissionForRoute(method, path) {
     return write ? 'accounts:connect' : 'accounts:read';
   }
   if (/^\/v1\/replies\//.test(path) || /^\/v1\/accounts\/[^/]+\/contacts\//.test(path)) return 'inbox:read';
-  if (/^\/v1\/accounts\/[^/]+\/tiktok-business\/comments(?:\/|$)/.test(path)) return write ? 'inbox:send' : 'inbox:read';
+  if (/^\/v1\/accounts\/[^/]+\/tiktok(?:-business)?\/comments(?:\/|$)/.test(path)) return write ? 'inbox:send' : 'inbox:read';
+  if (/^\/v1\/accounts\/[^/]+\/tiktok-business(?:\/|$)/.test(path))
+    return m==='DELETE' ? 'accounts:disconnect' : 'accounts:connect';
   if (/^\/v1\/accounts/.test(path) || /^\/v1\/destinations/.test(path) || path === '/dashboard/accounts' || path === '/dashboard/accounts/disconnect') {
     if (!write) return 'accounts:read';
     return m === 'DELETE' || path.includes('disconnect') ? 'accounts:disconnect' : 'accounts:connect';

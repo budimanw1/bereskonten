@@ -1,5 +1,6 @@
 // TikTok Business Accounts API v1.3, terpisah dari Content Posting.
 // Token Business tidak pernah dicampur ke connections Content Posting.
+import { tenantConflict } from './tenant-access.js';
 import { decryptToken, encryptTokenValue, tokenEncryptionKeyValid } from '../../../packages/shared/src/security.js';
 import { ensureEngagementSchema, upsertComments } from './engagement.js';
 import { processComment } from './automations.js';
@@ -130,9 +131,11 @@ export async function saveTikTokBusinessConnection(env, destination, data) {
   const refresh = data.refresh_token ? await encryptTokenValue(env, data.refresh_token) : null;
   const existing = await getTikTokBusinessConnection(env, destination.id);
   const id = existing?.id || crypto.randomUUID();
-  await env.DB.prepare(`INSERT INTO tiktok_business_connections
+  const saved=await env.DB.prepare(`INSERT INTO tiktok_business_connections
     (id,destination_id,user_id,workspace_id,business_id,access_token,refresh_token,scope,expires_at,refresh_expires_at,created_at,updated_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+    SELECT ?,?,?,?,?,?,?,?,?,?,?,?
+    WHERE NOT EXISTS(SELECT 1 FROM tiktok_business_connections WHERE business_id=? AND destination_id<>?)
+      AND EXISTS(SELECT 1 FROM destinations WHERE id=? AND user_id=? AND workspace_id IS ? AND platform='tiktok')
     ON CONFLICT(destination_id) DO UPDATE SET
       user_id=excluded.user_id, workspace_id=excluded.workspace_id,
       business_id=excluded.business_id, access_token=excluded.access_token,
@@ -141,7 +144,9 @@ export async function saveTikTokBusinessConnection(env, destination, data) {
       updated_at=excluded.updated_at`)
     .bind(id, destination.id, destination.user_id, destination.workspace_id || null,
       String(data.open_id), access, refresh, clean(data.scope, 2000) || null,
-      expires, refreshExpires, existing?.created_at || stamp, stamp).run();
+      expires, refreshExpires, existing?.created_at || stamp, stamp,String(data.open_id),destination.id,
+      destination.id,destination.user_id,destination.workspace_id || null).run();
+  if (saved.meta?.changes!==1) throw tenantConflict();
   return getTikTokBusinessConnection(env, destination.id);
 }
 
@@ -374,9 +379,15 @@ export async function processTikTokBusinessWebhook(env, payload) {
   if (String(payload?.client_key || '') !== appId) throw fail(403, 'webhook_app_mismatch', 'Webhook bukan untuk app TikTok Business ini.');
   const event = clean(payload?.event, 100);
   const businessId = clean(payload?.user_openid, 256);
+  if (businessId && businessId!==payload.user_openid)
+    throw fail(400,'invalid_identity','Identitas webhook tidak valid.');
   let content = {};
   try { content = typeof payload?.content === 'string' ? JSON.parse(payload.content) : (payload?.content || {}); } catch { content = {}; }
   const commentId = clean(content.comment_id || content.commentId || content.id, 128);
+  const matches=businessId ? (await env.DB.prepare(
+    'SELECT destination_id,user_id,workspace_id FROM tiktok_business_connections WHERE business_id=? LIMIT 2')
+    .bind(businessId).all()).results : [];
+  if (matches.length>1) throw tenantConflict();
   const eventKey = [event, businessId, commentId, payload?.create_time || '',
     content.action || content.status || content.event_type || ''].join(':');
   const inserted = await env.DB.prepare(`INSERT OR IGNORE INTO tiktok_business_webhook_events
@@ -394,13 +405,12 @@ export async function processTikTokBusinessWebhook(env, payload) {
       .bind(status, error, nowIso(), eventKey).run().catch(() => null);
   };
   try {
-  const row = businessId ? await env.DB.prepare(
-    'SELECT * FROM tiktok_business_connections WHERE business_id=? ORDER BY updated_at DESC LIMIT 1')
-    .bind(businessId).first().catch(() => null) : null;
+  const [row]=matches;
   if (!row || event !== 'comment.update' || !commentId) { await finishWebhook('ignored'); return { ok: true, matched: Boolean(row) }; }
   const destination = await env.DB.prepare('SELECT * FROM destinations WHERE id=?')
     .bind(row.destination_id).first().catch(() => null);
-  if (!destination) { await finishWebhook('ignored'); return { ok: true, matched: false }; }
+  if (!destination || destination.platform!=='tiktok' || destination.user_id!==row.user_id ||
+      destination.workspace_id!==row.workspace_id) { await finishWebhook('ignored'); return { ok: true, matched: false }; }
   await env.DB.prepare('UPDATE tiktok_business_webhook_events SET destination_id=? WHERE event_key=?')
     .bind(destination.id, eventKey).run().catch(() => null);
   const action = String(content.action || content.event_type || content.status || '').toLowerCase();

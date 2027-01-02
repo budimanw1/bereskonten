@@ -137,3 +137,18 @@ test('OpenAPI TikTok Business terdaftar lengkap', () => {
     'get /v1/accounts/{id}/tiktok-business/audience',
   ]) assert.ok(paths.has(path), path);
 });
+
+test('TikTok Business refuses duplicate tenant and ambiguous legacy delivery',async()=>{
+  const env=makeEnv({TIKTOK_BUSINESS_APP_ID:'app-id',TIKTOK_BUSINESS_APP_SECRET:'app-secret'});
+  const grant={access_token:'fixture',open_id:'business-1',expires_in:3600};
+  const other={...destination,id:'tt2',user_id:'u2',workspace_id:'w2'};
+  for(const d of [destination,other])
+    env._db.prepare('INSERT INTO destinations VALUES (?,?,?,?,?,?,?,?)')
+      .run(d.id,'tiktok','TikTok',d.user_id,d.workspace_id,'conn','t','t');
+  await saveTikTokBusinessConnection(env,destination,grant);
+  await assert.rejects(saveTikTokBusinessConnection(env,other,grant),{status:409});
+  env._db.exec("INSERT INTO tiktok_business_connections(id,destination_id,user_id,workspace_id,business_id,access_token,created_at,updated_at) VALUES('b','tt2','u2','w2','business-1','fixture','t','t')");
+  await assert.rejects(processTikTokBusinessWebhook(env,{client_key:'app-id',event:'comment.update',
+    user_openid:'business-1',content:{comment_id:'c1'}}),{status:409});
+  assert.equal(env._db.prepare('SELECT COUNT(*) n FROM tiktok_business_webhook_events').get().n,0);
+});

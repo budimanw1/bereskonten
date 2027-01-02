@@ -217,7 +217,7 @@ const worker = (await import('../apps/api/src/index.js')).default;
 const sha256 = async (t) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))]
   .map((b) => b.toString(16).padStart(2, '0')).join('');
 
-test('exact-path history/publishing-limit/stories/platform-posts empat platform', async () => {
+async function routeFixture(){
   const env = engagementEnv();
   const db = env._db;
   const now = new Date().toISOString();
@@ -257,6 +257,11 @@ test('exact-path history/publishing-limit/stories/platform-posts empat platform'
     db.prepare('INSERT INTO destinations (id,platform,name,chat_id,username,user_id,connection_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)')
       .run(id, platform, id, chat, username, 'u1', conn, now, now);
   }
+  return env;
+}
+
+test('exact-path history/publishing-limit/stories/platform-posts empat platform', async () => {
+  const env=await routeFixture(),db=env._db,now=new Date().toISOString();
   const originalFetch = globalThis.fetch;
   const jsonRes = (body, headers = {}) => new Response(JSON.stringify(body),
     { status: 200, headers: { 'content-type': 'application/json', ...headers } });
@@ -313,4 +318,63 @@ test('exact-path history/publishing-limit/stories/platform-posts empat platform'
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+import { createHmac } from 'node:crypto';
+import { permissionForRoute } from '../apps/api/src/route-permissions.js';
+import { sessionStorageId } from '../apps/api/src/google-auth.js';
+
+test('Meta comments and TikTok Business enforce actual destination role even with misleading workspace',async t=>{
+  const env=await routeFixture(), db=env._db;
+  db.exec(`ALTER TABLE users ADD COLUMN picture TEXT;
+    CREATE TABLE sessions(id TEXT PRIMARY KEY,user_id TEXT,expires_at TEXT,created_at TEXT);
+    INSERT INTO workspaces VALUES ('shared','owner','Shared','', 'UTC',0,'t'),('own','u1','Own','','UTC',1,'t');
+    INSERT INTO workspace_members VALUES('m','shared','u1','a@b.c','member','t');
+    INSERT INTO destinations(id,platform,name,chat_id) VALUES('tt','tiktok','TikTok','tt-remote');
+    UPDATE destinations SET user_id='owner',workspace_id='shared';`);
+  const session='a'.repeat(64);
+  db.prepare("INSERT INTO sessions VALUES(?,'u1','2099-01-01','t')").run(await sessionStorageId(session));
+  let calls=0;
+  t.mock.method(globalThis,'fetch',async()=>{calls++;throw Error('unexpected provider request')});
+  const call=(path,method='GET',cookie='')=>worker.fetch(new Request('https://x.test'+path,{
+    method,headers:{authorization:'Bearer bk_test_key',cookie,'content-type':'application/json'},
+    body:method==='POST'?'{}':undefined}),env);
+  for(const [platform,id] of [['facebook','page1'],['instagram','ig1'],['threads','th1']]){
+    for(const method of ['GET','POST']){
+      const route='/v1/'+platform+'/'+(method==='POST'?'reply':platform==='threads'?'replies':'comments');
+      assert.equal(permissionForRoute(method,route),method==='GET'?'inbox:read':'inbox:send');
+      const res=await call(route+'?workspace_id=own&destination_id='+id,method);
+      assert.equal(res.status,403,route+' '+await res.text());
+    }
+  }
+  const {ensureShopeeSellerSchema}=await import('../apps/api/src/shopee-seller.js');
+  await ensureShopeeSellerSchema(env);
+  const shop=crypto.randomUUID();
+  db.prepare("INSERT INTO shopee_seller_shops(id,user_id,workspace_id,shop_id,access_token,created_at,updated_at) VALUES(?,'owner','shared','555','fixture','t','t')").run(shop);
+  for(const id of [shop,'555']){
+    for(const [verb,op] of [['GET','/payment/escrow-list'],['POST','/refresh'],['DELETE',''],['POST','/chat/send']]){
+      const result=await call('/v1/shopee-seller/shops/'+id+op+'?workspace_id=own',verb);
+      assert.equal(result.status,403,verb+op+' '+await result.text());
+    }
+  }
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM shopee_seller_shops').get().n,1);
+  const cookie='bk_session='+session;
+  const state=crypto.randomUUID();
+  for(const path of ['/auth/tiktok-business/start?destination_id=tt',
+      '/auth/tiktok-business/callback?code=test&state='+state]){
+    const res=await call(path,'GET',cookie+'; bk_ttb_dest=tt; bk_ttb_state='+state);
+    assert.equal(res.status,403,path+' '+(await res.text()).slice(0,120));
+  }
+  assert.equal(calls,0);
+});
+
+test('signed Meta webhook refuses ambiguous legacy destination before routing',async()=>{
+  const env=await routeFixture();
+  env.META_APP_SECRET='fixture';
+  env._db.exec("INSERT INTO destinations(id,platform,chat_id,user_id,workspace_id) VALUES('fb2','facebook','page1','other','other')");
+  const body=JSON.stringify({object:'page',entry:[{id:'page1',messaging:[{message:{text:'fixture'}}]}]});
+  const signature=createHmac('sha256',env.META_APP_SECRET).update(body).digest('hex');
+  const res=await worker.fetch(new Request('https://x.test/webhooks/meta',{method:'POST',body,
+    headers:{'x-hub-signature-256':'sha256='+signature}}),env);
+  assert.equal(res.status,409,await res.text());
 });

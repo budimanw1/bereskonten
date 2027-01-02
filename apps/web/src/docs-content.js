@@ -209,6 +209,7 @@ export const guide = {
     ['Baca lewat API','GET /v1/referrals/events memakai kunci API terikat pengguna dengan izin baca. Respons berisi maksimal 20 catatan berstatus unpriced dan nilai next untuk parameter before. Email dan ID penerima tidak dikirim. Tidak ada tool MCP untuk catatan ini; gunakan REST atau halaman Afiliasi di dasbor.',
       'GET /v1/referrals/events']],
   changelog:['Catatan perubahan','Ringkasan perubahan BeresKonten per tanggal. Batas yang belum selesai ditulis apa adanya.',
+    ['3 Januari 2027 — Keamanan workspace','Akses toko, komentar dan TikTok Business mengikuti peran di workspace tujuan. Tautan otorisasi Shopee hanya berlaku sekali. Jika ada konflik koneksi, periksa workspace lama sebelum menyambungkan ulang.'],
     ['3 Januari 2027 — Privasi Meta','Callback pencabutan dan penghapusan memverifikasi tanda tangan platform. Putuskan melepas tujuan lokal. Lihat /privacy#meta untuk langkah pencabutan, retensi dan kontak pengelola.'],
     ['2 Januari 2027 — Shopee Seller','Buka Peralatan → Shopee Seller untuk melihat status Partner App dan toko milikmu. Setelah terhubung, lihat produk aktif dan pesanan tujuh hari terakhir. Chat memerlukan izin tambahan. Balasan tersimpan sebagai draf hingga kamu meninjau dan menyetujui pengiriman.'],
     ['2 Januari 2027 — Identitas pengelola','Footer publik kini menyebut BeresKonten dikelola oleh NAIKIN IMPERA DIGITAL, menyambungkan nama produk dengan nama usaha pada NIB untuk review partner platform.'],

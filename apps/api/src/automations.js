@@ -309,7 +309,7 @@ export async function processComment(env, comment, sendDm, replyComment = null) 
   for (const rule of rules) {
     if (rule.destination_id && rule.destination_id !== comment.destination_id) continue;
     if (rule.post_id && rule.post_id !== comment.post_id) continue;
-    if (!rule.destination_id && rule.workspace_id !== comment.workspace_id) continue;
+    if (rule.workspace_id !== comment.workspace_id) continue;
     if (!keywordMatches(comment.text, rule.keyword, rule.match_type)) continue;
     if (await automationAccountDisabled(env, rule)) {
       outcomes.push({ automation_id: rule.id, status: 'skipped_account_disabled' });

@@ -1,3 +1,4 @@
+import { beginSellerState, consumeSellerState, resourceAllowed, tenantConflict } from './tenant-access.js';
 import { metaPrivacy, providerId } from './meta-privacy.js';
 import { dashboardSeller } from './dashboard-seller.js';
 import { dashboardAssets } from './dashboard-assets.js';
@@ -611,19 +612,25 @@ async function upsertDestinationLocked(env, item, opts = {}) {
     existing = (rows.results || []).find((r) => !r.user_id || r.user_id === opts.ownerUserId) || null;
     if (existing && opts.workspaceId && existing.workspace_id && existing.workspace_id !== opts.workspaceId) existing = null;
   }
+  const meta = ['facebook','instagram'].includes(item.platform);
   const metadata = JSON.stringify(item.metadata || {});
   if (existing) {
-    await env.DB.prepare(`UPDATE destinations SET name = ?, username = ?, metadata = ?, updated_at = ?,
+    if (meta && (existing.user_id !== opts.ownerUserId ||
+        (existing.workspace_id || null) !== (opts.workspaceId || null))) throw tenantConflict();
+    const updated = await env.DB.prepare(`UPDATE destinations SET name = ?, username = ?, metadata = ?, updated_at = ?,
         user_id = COALESCE(?, user_id), workspace_id = COALESCE(?, workspace_id), connection_id = COALESCE(?, connection_id)
-      WHERE id = ?`)
-      .bind(item.name, item.username || null, metadata, now(), opts.ownerUserId || null, opts.workspaceId || null, opts.connectionId || null, existing.id).run();
+      WHERE id = ? AND user_id IS ? AND workspace_id IS ?`)
+      .bind(item.name, item.username || null, metadata, now(), opts.ownerUserId || null, opts.workspaceId || null, opts.connectionId || null, existing.id, existing.user_id ?? null, existing.workspace_id ?? null).run();
+    if (updated.meta?.changes !== 1) throw tenantConflict();
     return { id: existing.id, ...item, user_id: opts.ownerUserId || existing.user_id || null, workspace_id: opts.workspaceId || existing.workspace_id || null };
   }
   if (opts.ownerUserId) await assertAccountLimit(env, opts.ownerUserId);
   const id = crypto.randomUUID();
-  await env.DB.prepare(`INSERT INTO destinations (id, platform, name, chat_id, username, metadata, user_id, workspace_id, connection_id, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .bind(id, item.platform, item.name, item.chat_id, item.username || null, metadata, opts.ownerUserId || null, opts.workspaceId || null, opts.connectionId || null, now(), now()).run();
+  const inserted = await env.DB.prepare(`INSERT INTO destinations (id, platform, name, chat_id, username, metadata, user_id, workspace_id, connection_id, created_at, updated_at)
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    WHERE ?=0 OR NOT EXISTS(SELECT 1 FROM destinations WHERE platform=? AND chat_id=?)`)
+    .bind(id, item.platform, item.name, item.chat_id, item.username || null, metadata, opts.ownerUserId || null, opts.workspaceId || null, opts.connectionId || null, now(), now(), Number(meta), item.platform, item.chat_id ?? null).run();
+  if (inserted.meta?.changes!==1) throw tenantConflict();
   return { id, ...item, user_id: opts.ownerUserId || null, workspace_id: opts.workspaceId || null };
 }
 async function facebookPageToken(env, pageId, connectionId, ownerUserId = null, destination = null) {
@@ -647,8 +654,8 @@ async function assertDestinationOwned(env, destination, ownerUserId) {
   if (destination.workspace_id && ws.includes(destination.workspace_id)) return;
   const err = new Error('Akun tujuan bukan milik user ini'); err.code = 'forbidden'; err.status = 403; throw err;
 }
-async function facebookContext(env, destinationId, ownerUserId = null) {
-  const destination = await destinationByPlatform(env, 'facebook', destinationId, ownerUserId);
+async function facebookContext(env, destinationId, ownerUserId = null, permission = null) {
+  const destination = await destinationByPlatform(env, 'facebook', destinationId, ownerUserId, permission);
   return { destination, pageId: destination.chat_id,
     token: await facebookPageToken(env, destination.chat_id, destination.connection_id, ownerUserId, destination),
     metaToken: await metaConnectionToken(env, destination.connection_id, ownerUserId, destination) };
@@ -795,7 +802,7 @@ async function connectDoneResponse(env, ctx, platform, destinations, extraCookie
   }
   return new Response(connectPage({ link: { platform }, done: true, destinations }), { headers });
 }
-async function destinationByPlatform(env, platform, destinationId, ownerUserId = null) {
+async function destinationByPlatform(env, platform, destinationId, ownerUserId = null, permission = null) {
   let d = null;
   if (destinationId) {
     d = await env.DB.prepare('SELECT * FROM destinations WHERE id = ? OR chat_id = ?')
@@ -813,12 +820,14 @@ async function destinationByPlatform(env, platform, destinationId, ownerUserId =
     throw needsReauth(platform + ' belum terhubung/sinkron untuk akun ini. Hubungkan akun lalu sinkronkan dulu.');
   }
   await assertDestinationOwned(env, d, ownerUserId);
+  if (permission && !resourceAllowed(ownerUserId,await accessibleWorkspaces(env,{id:ownerUserId}),d,permission))
+    throw Object.assign(new Error('Izin workspace tidak cukup.'),{status:403,code:'forbidden'});
   return d;
 }
-async function threadsContext(env, destinationId, ownerUserId = null) {
+async function threadsContext(env, destinationId, ownerUserId = null, permission = null) {
   let destination = null;
-  try { destination = await destinationByPlatform(env, 'threads', destinationId, ownerUserId); }
-  catch (e) { if (destinationId || e.code === 'forbidden') throw e; }
+  try { destination = await destinationByPlatform(env, 'threads', destinationId, ownerUserId, permission); }
+  catch (e) { if (permission || destinationId || e.code === 'forbidden') throw e; }
   let conn = null;
   try { conn = await threadsConnection(env, destination?.connection_id, ownerUserId, destination); }
   catch (e) {
@@ -828,8 +837,8 @@ async function threadsContext(env, destinationId, ownerUserId = null) {
   }
   return { destination, userId: destination?.chat_id || conn.open_id || 'me', token: conn.access_token };
 }
-async function instagramContext(env, destinationId, ownerUserId = null) {
-  const destination = await destinationByPlatform(env, 'instagram', destinationId, ownerUserId);
+async function instagramContext(env, destinationId, ownerUserId = null, permission = null) {
+  const destination = await destinationByPlatform(env, 'instagram', destinationId, ownerUserId, permission);
   let token = await metaConnectionToken(env, destination.connection_id, ownerUserId, destination);
   if (!token && env.INSTAGRAM_ACCESS_TOKEN
       && await envTokenAllowed(env, ownerUserId, destination)) token = env.INSTAGRAM_ACCESS_TOKEN;
@@ -1144,13 +1153,21 @@ async function syncMetaDestinations(env, opts = {}) {
       .bind(String(me.id),source.id,source.user_id,source.access_token).run();
   }
   const accounts = await graphGet('https://graph.facebook.com/v21.0/me/accounts?fields=id,name,username,about,category,link,website,followers_count,fan_count,picture{url},instagram_business_account{id,username,name,profile_picture_url,followers_count,media_count}&limit=100', token);
-  const synced = [];
+  const synced = [], batch=[];
   for (const page of accounts.data || []) {
     const items = [{ platform: 'facebook', name: page.name || 'Fanspage', chat_id: String(page.id), username: page.username || null, metadata: { about: page.about || null, category: page.category || null, link: page.link || null, website: page.website || null, followers_count: page.followers_count ?? null, fan_count: page.fan_count ?? null, picture_url: page.picture?.data?.url || null } }];
     const ig = page.instagram_business_account;
     if (ig?.id) items.push({ platform: 'instagram', name: ig.username ? '@' + ig.username : (page.name || 'Instagram'), chat_id: String(ig.id), username: ig.username || null, metadata: { name: ig.name || null, profile_picture_url: ig.profile_picture_url || null, followers_count: ig.followers_count ?? null, media_count: ig.media_count ?? null } });
-    for (const item of items) synced.push(await upsertDestination(env, item, opts));
+    batch.push(...items);
   }
+  // Check the whole grant before linking its first Page. INSERT also guards concurrent grants.
+  const ids=batch.map(({platform,chat_id})=>({platform,chat_id}));
+  const conflict=await env.DB.prepare(`SELECT 1 FROM destinations
+    WHERE (platform,chat_id) IN (SELECT json_extract(value,'$.platform'),json_extract(value,'$.chat_id') FROM json_each(?))
+    AND (user_id IS NOT ? OR workspace_id IS NOT ?) LIMIT 1`)
+    .bind(JSON.stringify(ids),opts.ownerUserId || null,opts.workspaceId || null).first();
+  if (conflict) throw tenantConflict();
+  for (const item of batch) synced.push(await upsertDestination(env,item,opts));
   return synced;
 }
 function requireToken(env, names, label) {
@@ -1837,7 +1854,7 @@ async function pollAutomations(env, { ownerUserId = null, platform = null, desti
 }
 
 async function routeActorId(env, request) {
-  const sessionUser = await currentUser(env, request).catch(() => null);
+  const sessionUser = new URL(request.url).pathname.startsWith('/v1/') ? null : await currentUser(env, request).catch(() => null);
   if (sessionUser?.id) return sessionUser.id;
   const auth = request.headers.get('authorization') || '';
   const key = auth.replace(/^Bearer\s+/i, '').trim();
@@ -1893,8 +1910,9 @@ async function enforceWorkspaceRoute(env, request, url, path) {
     if (!match) continue;
     const resourceId = match[1] ? decodeURIComponent(match[1]) : (payload.id || payload.destination_id || null);
     if (!resourceId) break;
-    const row = await env.DB.prepare(`SELECT workspace_id, user_id FROM ${table} WHERE id = ?`)
-      .bind(resourceId).first().catch(() => null);
+    const shop=table==='shopee_seller_shops';
+    const row = await env.DB.prepare(`SELECT workspace_id, user_id FROM ${table} WHERE id = ?${shop?' OR shop_id = ?':''}`)
+      .bind(...(shop?[resourceId,resourceId]:[resourceId])).first().catch(() => null);
     if (row?.workspace_id) workspaceId = row.workspace_id;
     break;
   }
@@ -2221,10 +2239,11 @@ async function handleRequestInner(request, env) {
       if (path === '/auth/tiktok-business/start') {
         const user = await currentUser(env, request).catch(() => null);
         if (!user) return new Response(null, { status: 302, headers: { location: '/login' } });
-        if (!tiktokBusinessConfig(env).configured) return page('TikTok Business belum dikonfigurasi', '<p>Akses Accounts API belum dipasang. Content Posting TikTok tetap dapat dipakai terpisah.</p><a class="primary" href="/dashboard/accounts">Kembali ke akun sosial</a>');
-        if (!tokenEncryptionKeyValid(env)) return callbackFailure(503, 'token_storage_unavailable');
         const destination = await ownedDestination(env, user.id, url.searchParams.get('destination_id') || '');
         if (!destination || destination.platform !== 'tiktok') return page('Pilih akun TikTok', '<p>Sambungkan TikTok Business dari akun TikTok yang sudah ada di BeresKonten.</p><a class="primary" href="/dashboard/accounts">Kembali ke akun sosial</a>');
+        if (!resourceAllowed(user.id,await accessibleWorkspaces(env,user),destination,'accounts:connect')) return fail(403,'forbidden','Hanya pemilik atau admin workspace yang dapat menyambungkan akun.');
+        if (!tiktokBusinessConfig(env).configured) return page('TikTok Business belum dikonfigurasi', '<p>Akses Accounts API belum dipasang. Content Posting TikTok tetap dapat dipakai terpisah.</p><a class="primary" href="/dashboard/accounts">Kembali ke akun sosial</a>');
+        if (!tokenEncryptionKeyValid(env)) return callbackFailure(503, 'token_storage_unavailable');
         const state = crypto.randomUUID();
         const authUrl = 'https://www.tiktok.com/v2/auth/authorize/?' + new URLSearchParams({
           client_key: tiktokBusinessConfig(env).appId,
@@ -2250,11 +2269,15 @@ async function handleRequestInner(request, env) {
         const destination = await ownedDestination(env, user.id, decodeURIComponent(destinationId));
         if (!destination || destination.platform !== 'tiktok') return done(callbackFailure(409, 'sync_incomplete'));
         try {
+          if (!resourceAllowed(user.id,await accessibleWorkspaces(env,user),destination,'accounts:connect')) return done(fail(403,'forbidden','Hanya pemilik atau admin workspace yang dapat menyambungkan akun.'));
           const data = await exchangeTikTokBusinessCode(env, code,
             `${trustedOrigin(request, url)}/auth/tiktok-business/callback`);
+          if (!resourceAllowed(user.id,await accessibleWorkspaces(env,user),destination,'accounts:connect'))
+            return done(fail(403,'forbidden','Izin workspace sudah berubah.'));
           await saveTikTokBusinessConnection(env, destination, data);
           return done(new Response(null, { status: 302, headers: { location: '/dashboard/accounts?ok=TikTok+Business+tersambung' } }));
         } catch (err) {
+          if (err.code==='tenant_conflict') return done(fail(409,err.code,err.message));
           await recordError(env, { message: 'Callback TikTok Business gagal', code: err.code || 'tiktok_business_failed',
             route: '/auth/tiktok-business/callback', method: 'GET', status: err.status || 502 }).catch(() => {});
           return done(callbackFailure(err.status || 502,
@@ -2263,17 +2286,21 @@ async function handleRequestInner(request, env) {
       }
 
       if (path === '/auth/shopee-seller/start') {
+        if (method!=='GET') return fail(405,'method_not_allowed','Gunakan GET.');
         const user = await currentUser(env, request).catch(() => null);
         if (!user) return new Response(null, { status: 302, headers: { location: '/login' } });
         if (!shopeeSellerConfig(env).configured) return page('Shopee Seller belum dikonfigurasi', '<p>Partner App Shopee belum dipasang. Isi Partner ID dan Partner Key di Worker setelah app disetujui.</p><a class="primary" href="/dashboard/accounts">Kembali ke akun sosial</a>');
         if (!tokenEncryptionKeyValid(env)) return callbackFailure(503, 'token_storage_unavailable');
-        const requestedWs = url.searchParams.get('workspace_id') || '';
-        const wsIds = await accessibleWsIds(env, user.id);
-        const workspaceId = requestedWs && wsIds.includes(requestedWs) ? requestedWs : (wsIds[0] || '');
-        const state = crypto.randomUUID();
-        const headers = new Headers({ location: await shopeeAuthUrl(env, `${trustedOrigin(request, url)}/auth/shopee-seller/callback`) });
+        const spaces=await accessibleWorkspaces(env,user);
+        const requested=url.searchParams.get('workspace_id') || 'main';
+        const workspace=spaces.find(w=>requested==='main'?w.is_default && w.role==='owner':w.id===requested);
+        if (!workspace || !canWorkspaceRole(workspace.role,'accounts:connect'))
+          return fail(403,'forbidden','Hanya pemilik atau admin workspace yang dapat menyambungkan toko.');
+        const state=await beginSellerState(env.DB,user.id,workspace.id);
+        const redirect=new URL('/auth/shopee-seller/callback',trustedOrigin(request,url));
+        redirect.searchParams.set('state',state);
+        const headers = new Headers({ location: await shopeeAuthUrl(env,redirect.href),'referrer-policy':'no-referrer' });
         headers.append('set-cookie', oauthStateCookie('bk_shopee_state', state));
-        headers.append('set-cookie', oauthStateCookie('bk_shopee_ws', workspaceId));
         return new Response(null, { status: 302, headers });
       }
       if (path === '/auth/shopee-seller/callback') {
@@ -2281,20 +2308,25 @@ async function handleRequestInner(request, env) {
         const done = (response) => { for (const cookie of clear) response.headers.append('set-cookie', cookie); return response; };
         const user = await currentUser(env, request).catch(() => null);
         if (!user) return done(new Response(null, { status: 302, headers: { location: '/login' } }));
-        if (!/(?:^|;\s*)bk_shopee_state=/.test(request.headers.get('cookie') || '')) return done(callbackFailure(400, 'state_missing'));
-        const code = url.searchParams.get('code');
-        const shopId = url.searchParams.get('shop_id');
-        if (!code || !shopId) return done(callbackFailure(400, 'provider_no_code'));
-        const cookieWs = (request.headers.get('cookie') || '').match(/(?:^|;\s*)bk_shopee_ws=([^;]+)/)?.[1] || '';
-        const wsIds = await accessibleWsIds(env, user.id);
-        const workspaceId = cookieWs && wsIds.includes(decodeURIComponent(cookieWs)) ? decodeURIComponent(cookieWs) : null;
+        const workspaceId=await consumeSellerState(env.DB,request,user.id).catch(()=>null);
+        if (!workspaceId) return done(callbackFailure(400,'state_mismatch'));
+        const code=url.searchParams.get('code'), shopId=url.searchParams.get('shop_id');
+        if (!code || url.searchParams.getAll('code').length!==1 || url.searchParams.getAll('shop_id').length!==1 ||
+            !/^[1-9][0-9]*$/.test(shopId || '') || !Number.isSafeInteger(Number(shopId)))
+          return done(callbackFailure(400,'provider_no_code'));
+        const spaces=await accessibleWorkspaces(env,user);
+        if (!canWorkspaceRole(spaces.find(w=>w.id===workspaceId)?.role,'accounts:connect'))
+          return done(fail(403,'forbidden','Akses workspace tidak tersedia.'));
         try {
           const data = await exchangeShopeeSellerCode(env, code, shopId);
+          if (!resourceAllowed(user.id,await accessibleWorkspaces(env,user),{workspace_id:workspaceId},'accounts:connect'))
+            return done(fail(403,'forbidden','Izin workspace sudah berubah.'));
           const saved = await saveShopeeSellerShop(env, { user_id: user.id, workspace_id: workspaceId }, shopId, data);
-          const row = await getShopeeSellerShop(env, user.id, saved.id, wsIds);
+          const row = await getShopeeSellerShop(env, user.id, saved.id, spaces);
           if (row) await callShopeeSeller(env, row, 'shop/info', {}).catch(() => null);
           return done(new Response(null, { status: 302, headers: { location: '/dashboard/shopee-seller?' + new URLSearchParams({ shop:saved.id, ...(workspaceId ? { workspace_id:workspaceId } : {}) }) } }));
         } catch (err) {
+          if (err.code==='tenant_conflict') return done(fail(409,err.code,err.message));
           await recordError(env, { message: 'Callback Shopee Seller gagal', code: err.code || 'shopee_seller_failed',
             route: '/auth/shopee-seller/callback', method: 'GET', status: err.status || 502 }).catch(() => {});
           return done(callbackFailure(err.status || 502,
@@ -3126,7 +3158,7 @@ async function handleRequestInner(request, env) {
             created_url: created.connect_url,
             links: await listConnectLinks(env, request.__bkUser.id).catch(() => []),
             workspaces: await listWorkspaces(env, request.__bkUser.id).catch(() => []),
-            shopee_seller: await listShopeeSellerShops(env, request.__bkUser.id, await accessibleWsIds(env, request.__bkUser.id)).then((shops) => ({ ...shopeeSellerStatus(env, shops), shops })).catch(() => shopeeSellerStatus(env, [])),
+            shopee_seller: await listShopeeSellerShops(env, request.__bkUser.id, await accessibleWorkspaces(env,request.__bkUser)).then((shops) => ({ ...shopeeSellerStatus(env, shops), shops })).catch(() => shopeeSellerStatus(env, [])),
           };
           return new Response(shellPage({ title: 'Akun sosial', active: 'accounts', user: request.__bkUser, body: accountsView(data, 'Tautan sambung berhasil dibuat. Salin sekarang, tautan hanya ditampilkan sekali.', connect) }), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
         } catch (err) {
@@ -3157,7 +3189,7 @@ async function handleRequestInner(request, env) {
         const connect = {
           links: await listConnectLinks(env, request.__bkUser.id).catch(() => []),
           workspaces: await listWorkspaces(env, request.__bkUser.id).catch(() => []),
-          shopee_seller: await listShopeeSellerShops(env, request.__bkUser.id, await accessibleWsIds(env, request.__bkUser.id)).then((shops) => ({ ...shopeeSellerStatus(env, shops), shops })).catch(() => shopeeSellerStatus(env, [])),
+          shopee_seller: await listShopeeSellerShops(env, request.__bkUser.id, await accessibleWorkspaces(env,request.__bkUser)).then((shops) => ({ ...shopeeSellerStatus(env, shops), shops })).catch(() => shopeeSellerStatus(env, [])),
         };
         return new Response(shellPage({ title: 'Akun sosial', active: 'accounts', user: request.__bkUser, body: accountsView(data, notice, connect) }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
       }
@@ -3264,7 +3296,12 @@ async function handleRequestInner(request, env) {
       await saveCallbackConnection(env, connectCtx, metaUser, metaConnId, 'meta',
         data.access_token, null, subject, data.scope, Date.now() + 5184000000);
       let synced = [];
-      try { synced = await syncMetaDestinations(env, { accessToken: data.access_token, connectionId: metaConnId, ownerUserId: connectCtx?.ownerUserId || metaUser?.id || null, workspaceId: connectCtx?.workspaceId || null }); } catch (e) {}
+      try { synced = await syncMetaDestinations(env, { accessToken: data.access_token, connectionId: metaConnId, ownerUserId: connectCtx?.ownerUserId || metaUser?.id || null, workspaceId: connectCtx?.workspaceId || null }); } catch (e) {
+        if (e.code==='tenant_conflict') {
+          await incompleteSync(env,connectCtx,metaConnId);
+          return fail(409,e.code,e.message);
+        }
+      }
       if (!synced?.length) return incompleteSync(env, connectCtx, metaConnId);
       if (connectCtx) {
         if (!(await completeConnectAttempt(env, connectCtx))) return incompleteSync(env, connectCtx, metaConnId);
@@ -3682,6 +3719,7 @@ async function handleRequestInner(request, env) {
           let payload = {};
           try { payload = JSON.parse(raw); } catch { return fail(400, 'invalid_json', 'Body webhook bukan JSON'); }
           const outcomes = [];
+          if (!['instagram','page'].includes(payload.object)) return json({ok:true,outcomes});
           for (const entry of payload.entry || []) {
             const accountId = String(entry.id || '');
             const destPlatform = payload.object === 'instagram' ? 'instagram' : 'facebook';
@@ -3690,8 +3728,13 @@ async function handleRequestInner(request, env) {
             const {results:matches}=await env.DB.prepare(
               'SELECT * FROM destinations WHERE chat_id=? AND platform=? LIMIT 2'
             ).bind(accountId,destPlatform).all();
-            if (matches.length!==1) continue;
+            if (matches.length>1) return fail(409,'tenant_conflict','Tujuan webhook tidak unik.');
             const [dest]=matches;
+            // Legacy manual destinations have no provider-synced metadata.
+            if (!dest?.connection_id || !dest.metadata || !dest.user_id) continue;
+            const connection=await env.DB.prepare("SELECT 1 FROM connections WHERE id=? AND user_id=? AND platform='meta'")
+              .bind(dest.connection_id,dest.user_id).first();
+            if (!connection) continue;
             for (const change of entry.changes || []) {
               const v = change.value || {};
               const isComment = change.field === 'comments' || v.item === 'comment';
@@ -4259,7 +4302,7 @@ async function handleRequestInner(request, env) {
       const socialErr = (err) => fail(err.status || (err.code === 'needs_reauth' ? 401 : 502), err.code || 'failed', err.message);
       if (path.startsWith('/v1/threads/')) {
         try {
-          const { destination, userId, token } = await threadsContext(env, url.searchParams.get('destination_id') || body.destination_id, apiUserId);
+          const { destination, userId, token } = await threadsContext(env, url.searchParams.get('destination_id') || body.destination_id, apiUserId, permissionForRoute(method,path));
           const limit = Math.min(Number(url.searchParams.get('limit')) || 25, 100);
           if (path === '/v1/threads/profile' && method === 'GET') return json({ destination_id: destination?.id || null, platform: 'threads', profile: await thGet('me?fields=id,username,name,threads_profile_picture_url,threads_biography', token) });
           if (path === '/v1/threads/posts' && method === 'GET') {
@@ -4327,7 +4370,7 @@ async function handleRequestInner(request, env) {
       }
       if (path.startsWith('/v1/instagram/')) {
         try {
-          const { destination, igId, token } = await instagramContext(env, url.searchParams.get('destination_id') || body.destination_id, apiUserId);
+          const { destination, igId, token } = await instagramContext(env, url.searchParams.get('destination_id') || body.destination_id, apiUserId, permissionForRoute(method,path));
           const limit = Math.min(Number(url.searchParams.get('limit')) || 25, 100);
           if (path === '/v1/instagram/profile' && method === 'GET') return json({ destination_id: destination.id, platform: 'instagram', profile: await igGet(`${graphId(igId)}?fields=id,username,name,profile_picture_url,biography,website,followers_count,follows_count,media_count`, token) });
           if (path === '/v1/instagram/media' && method === 'GET') {
@@ -4380,7 +4423,7 @@ async function handleRequestInner(request, env) {
       }
       if (path.startsWith('/v1/facebook/')) {
         try {
-          const { destination, pageId, token, metaToken } = await facebookContext(env, url.searchParams.get('destination_id') || body.destination_id, apiUserId);
+          const { destination, pageId, token, metaToken } = await facebookContext(env, url.searchParams.get('destination_id') || body.destination_id, apiUserId, permissionForRoute(method,path));
           const limit = Math.min(Number(url.searchParams.get('limit')) || 25, 100);
           const fb = (suffix) => graphGetFallback(`https://graph.facebook.com/v21.0/${graphId(pageId)}${suffix}`, token, metaToken);
           if (path === '/v1/facebook/profile' && method === 'GET') return json({ destination_id: destination.id, platform: 'facebook', profile: await fb('?fields=id,name,username,about,description,category,link,website,followers_count,fan_count,picture{url},cover{source},is_published,verification_status') });
@@ -4430,7 +4473,8 @@ async function handleRequestInner(request, env) {
       // --- Komentar & inbox terpadu (state lokal engagement) ---
       if (path === '/v1/comments' || path.startsWith('/v1/comments/')
           || path.startsWith('/v1/inbox/')) {
-        const wsIds = await accessibleWsIds(env, apiUserId);
+        const wsIds = (await accessibleWorkspaces(env,{id:apiUserId}))
+          .filter(w=>canWorkspaceRole(w.role,permissionForRoute(method,path))).map(w=>w.id);
         const engArgs = { userId: apiUserId, workspaceIds: wsIds };
         const engFail = (err) => fail(err.status || 400, err.code || 'engagement_failed', err.message);
         try {
@@ -4893,21 +4937,21 @@ async function handleRequestInner(request, env) {
       }
 
       if (path === '/v1/shopee-seller/status' && method === 'GET') {
-        const wsIds = await accessibleWsIds(env, apiUserId);
-        const shops = await listShopeeSellerShops(env, apiUserId, wsIds).catch(() => []);
+        const spaces = await accessibleWorkspaces(env,{id:apiUserId});
+        const shops = await listShopeeSellerShops(env, apiUserId, spaces).catch(() => []);
         return json({ data: { ...shopeeSellerStatus(env, shops), shops } });
       }
       if (path === '/v1/shopee-seller/shops' && method === 'GET') {
-        const wsIds = await accessibleWsIds(env, apiUserId);
-        return json({ data: await listShopeeSellerShops(env, apiUserId, wsIds) });
+        const spaces = await accessibleWorkspaces(env,{id:apiUserId});
+        return json({ data: await listShopeeSellerShops(env, apiUserId, spaces) });
       }
       if (path === '/v1/shopee-seller/chat/status' && method === 'GET') {
         return json({ data: shopeeSellerChatStatus(env) });
       }
       const shopeeChatMatch = path.match(/^\/v1\/shopee-seller\/shops\/([^/]+)\/chat\/(conversations|conversations\/([^/]+)\/messages|send|drafts|drafts\/([^/]+)\/(approve|reject))$/);
       if (shopeeChatMatch) {
-        const wsIds = await accessibleWsIds(env, apiUserId);
-        const row = await getShopeeSellerShop(env, apiUserId, decodeURIComponent(shopeeChatMatch[1]), wsIds);
+        const spaces = await accessibleWorkspaces(env,{id:apiUserId});
+        const row = await getShopeeSellerShop(env, apiUserId, decodeURIComponent(shopeeChatMatch[1]), spaces, permissionForRoute(method,path));
         if (!row) return fail(404, 'not_found', 'Toko Shopee Seller tidak ditemukan');
         const kind = shopeeChatMatch[2];
         try {
@@ -4926,15 +4970,15 @@ async function handleRequestInner(request, env) {
       }
       const shopeeSellerMatch = path.match(/^\/v1\/shopee-seller\/shops\/([^/]+)(?:\/(refresh|shop\/info|shop\/profile|products\/[a-z-]+|orders\/[a-z-]+|logistics\/[a-z-]+|payment\/[a-z-]+|discounts\/[a-z-]+|returns\/[a-z-]+))?$/);
       if (shopeeSellerMatch) {
-        const wsIds = await accessibleWsIds(env, apiUserId);
-        const row = await getShopeeSellerShop(env, apiUserId, decodeURIComponent(shopeeSellerMatch[1]), wsIds);
+        const spaces = await accessibleWorkspaces(env,{id:apiUserId});
+        const row = await getShopeeSellerShop(env, apiUserId, decodeURIComponent(shopeeSellerMatch[1]), spaces, permissionForRoute(method,path));
         if (!row) return fail(404, 'not_found', 'Toko Shopee Seller tidak ditemukan');
         const kind = shopeeSellerMatch[2] || '';
         try {
           if (!kind && method === 'DELETE') return json({ data: await disconnectShopeeSellerShop(env, row) });
           if (kind === 'refresh' && method === 'POST') {
             await refreshShopeeSellerToken(env, row);
-            const fresh = await getShopeeSellerShop(env, apiUserId, row.id, wsIds);
+            const fresh = await getShopeeSellerShop(env, apiUserId, row.id, spaces);
             return json({ data: { ok: true, shop_id: row.shop_id, expires_at: fresh?.expires_at || null } });
           }
           const operation = SHOPEE_SELLER_OPERATIONS[kind];
@@ -4954,6 +4998,7 @@ async function handleRequestInner(request, env) {
         const destination = await ownedDestination(env, apiUserId, decodeURIComponent(tiktokBusinessMatch[1]));
         if (!destination || destination.platform !== 'tiktok') return fail(404, 'not_found', 'Akun TikTok tidak ditemukan');
         const kind = tiktokBusinessMatch[2];
+        if (!resourceAllowed(apiUserId,await accessibleWorkspaces(env,{id:apiUserId}),destination,permissionForRoute(method,path))) return fail(403,'forbidden','Izin workspace tidak cukup.');
         try {
           if (kind === 'status' && method === 'GET') {
             const row = await getTikTokBusinessConnection(env, destination.id).catch(() => null);
@@ -4995,6 +5040,7 @@ async function handleRequestInner(request, env) {
         try {
           if (tiktokMatch?.[2] === 'music') return json({ data: tiktokMusicCapability() });
           if (tiktokMatch?.[2] === 'comments') {
+            if (!resourceAllowed(apiUserId,await accessibleWorkspaces(env,{id:apiUserId}),destination,permissionForRoute(method,path))) return fail(403,'forbidden','Izin workspace tidak cukup.');
             if (!url.searchParams.get('video_id')) {
               const row = await getTikTokBusinessConnection(env, destination.id).catch(() => null);
               const status = tiktokBusinessStatus(env, row);
@@ -5386,7 +5432,7 @@ async function handleRequestInner(request, env) {
         // Subscribe Fanspage ke webhook app; field Instagram comments/messages
         // diatur di Meta app webhook object instagram.
         try {
-          const { destination, pageId, token } = await facebookContext(env, body.destination_id, apiUserId);
+          const { destination, pageId, token } = await facebookContext(env, body.destination_id, apiUserId, 'inbox:send');
           const result = await graphCall(`https://graph.facebook.com/v21.0/${graphId(pageId)}/subscribed_apps`, token,
             { subscribed_fields: ['feed', 'messages', 'messaging_postbacks'] });
           return json({ ok: true, destination_id: destination.id, page_id: pageId, result });
@@ -5442,7 +5488,7 @@ async function handleRequestInner(request, env) {
         const commentId = body.id || body.comment_id;
         if (!commentId || !body.text) return fail(400, 'invalid', 'id komentar dan text wajib diisi');
         try {
-          const { token } = await facebookContext(env, body.destination_id, apiUserId);
+          const { token } = await facebookContext(env, body.destination_id, apiUserId, 'inbox:send');
           const result = await graphCall(`https://graph.facebook.com/v21.0/${graphId(commentId)}/comments`, token, { message: body.text });
           return json({ ok: true, id: result.id });
         } catch (err) { return fail(err.status || (err.code === 'needs_reauth' ? 401 : 502), err.code || 'failed', err.message + ' (balas komentar butuh izin pages_manage_engagement)'); }
@@ -5453,11 +5499,11 @@ async function handleRequestInner(request, env) {
         const platform = (body.platform || 'facebook').toLowerCase();
         try {
           if (platform === 'instagram') {
-            const { igId, token } = await instagramContext(env, body.destination_id, apiUserId);
+            const { igId, token } = await instagramContext(env, body.destination_id, apiUserId, 'inbox:send');
             const result = await graphCall(`https://graph.facebook.com/v21.0/${graphId(igId)}/messages`, token, { recipient: { id: recipientId }, message: { text: body.text } });
             return json({ ok: true, platform, message_id: result.message_id || null, recipient_id: result.recipient_id || recipientId });
           }
-          const { pageId, token } = await facebookContext(env, body.destination_id, apiUserId);
+          const { pageId, token } = await facebookContext(env, body.destination_id, apiUserId, 'inbox:send');
           const result = await graphCall(`https://graph.facebook.com/v21.0/${graphId(pageId)}/messages`, token, { recipient: { id: recipientId }, message: { text: body.text }, messaging_type: 'RESPONSE' });
           return json({ ok: true, platform, message_id: result.message_id || null, recipient_id: result.recipient_id || recipientId });
         } catch (err) { return fail(err.status || (err.code === 'needs_reauth' ? 401 : 502), err.code || 'failed', err.message + (platform === 'instagram' ? ' (kirim DM Instagram butuh izin instagram_manage_messages dan jendela 24 jam)' : ' (kirim DM butuh izin pages_messaging dan jendela 24 jam)')); }
@@ -5514,6 +5560,8 @@ async function handleRequestInner(request, env) {
         return json({ data: results.map(publicDestination) });
       }
       if (path === '/v1/destinations' && method === 'POST') {
+        if (['facebook','instagram'].includes(body.platform))
+          return fail(422,'connect_required','Gunakan OAuth dan sinkronisasi Meta untuk memverifikasi akun.');
         if (!PLATFORMS.includes(body.platform)) return fail(400, 'invalid_platform', `platform harus salah satu: ${PLATFORMS.join(', ')}`);
         if (!body.name) return fail(400, 'invalid_name', 'name wajib diisi');
         if (body.platform === 'telegram' && !body.chat_id) return fail(400, 'invalid_chat_id', 'chat_id wajib untuk Telegram, mis. @namachannel');

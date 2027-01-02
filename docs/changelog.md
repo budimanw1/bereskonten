@@ -2,6 +2,15 @@
 
 ## 3 Januari 2027
 
+- Shopee Seller memeriksa peran di workspace toko untuk UUID dan shop_id.
+  State OAuth sekali pakai terikat ke pengguna dan workspace selama 10 menit.
+- Komentar dan balasan Meta memerlukan izin inbox pada tujuan sebenarnya.
+  TikTok Business hanya dapat disambungkan pemilik atau admin tujuan.
+- Koneksi kedua lintas tenant untuk Page Facebook, Instagram, TikTok Business
+  dan toko Shopee ditolak. Webhook ambigu mengembalikan 409 tanpa memilih
+  penerima. Gunakan sinkronisasi OAuth untuk tujuan Meta, bukan input ID manual.
+- Skrip penyiapan OpenSSH lokal dikeluarkan dari repositori.
+
 - Callback deauthorize dan penghapusan data Meta serta Threads memeriksa
   signed_request, membatasi penghapusan menurut koneksi, dan menangani
   pengiriman ulang secara transaksional. Status privat berlaku 30 hari.

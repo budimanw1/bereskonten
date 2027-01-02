@@ -113,7 +113,7 @@ export async function dashboardSeller(env,request,user,spaces) {
     if (post) check(m.tab==='chat' && m.ready && m.status.chat.ready,'Aksi chat tidak tersedia.');
     if (q.has('shop') || post) check(m.shop,'Toko tidak ditemukan di workspace ini.');
     if (m.ready && m.shop && m.tab!=='shops') {
-      const row=await getShopeeSellerShop(env,user.id,m.shop.id);
+      const row=await getShopeeSellerShop(env,user.id,m.shop.id,owned,post?'inbox:send':'accounts:read');
       check(row && row.id===m.shop.id && row.user_id===user.id && row.workspace_id===m.shop.workspace_id,
         'Koneksi toko berubah. Pilih kembali toko.');
       if (m.tab==='chat') {
