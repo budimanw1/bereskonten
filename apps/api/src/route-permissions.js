@@ -53,7 +53,9 @@ export const RESOURCE_TABLES = [
   [/^\/v1\/ideas\/([^/]+)/, 'ideas'],
   [/^\/v1\/links\/([^/]+)/, 'links'],
   [/^\/v1\/automations\/([^/]+)/, 'automations'],
-  [/^\/v1\/media\/([^/]+)/, 'media_assets'],
+  // Segmen reserved media (usage/bulk-delete/uploads/upload/from-url)
+  // bukan id aset; id hanya untuk /v1/media/{id} dan subpath-nya.
+  [/^\/v1\/media\/(?!usage$|bulk-delete$|uploads$|upload$|from-url$)([^/]+)/, 'media_assets'],
   [/^\/v1\/shopee\/products\/([^/]+)/, 'affiliate_products'],
   [/^\/v1\/(?:inbox|comments|automations)(?:\/|$)/, 'destinations'],
 ];

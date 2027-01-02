@@ -8,7 +8,10 @@ import { validatePublicHttpsUrl } from './http-security.js';
 // diam-diam ke tempat lain dan tidak ada baris metadata yatim. Registrasi
 // from-url hanya menyimpan metadata (tanpa fetch ke URL asal), jadi tetap
 // jalan tanpa R2; byte-nya tidak disalin dan ketersediaannya bergantung
-// server asal.
+// server asal. Usage, PATCH metadata, dan bulk-delete (dengan cek post
+// aktif) juga jalan tanpa R2 untuk aset external; aset upload tetap tidak
+// dihapus barisnya saja bila binding hilang. Presigned/chunked belum aktif
+// dan menolak 503 jujur, tidak mengarang URL/sesi.
 
 const err = (message, code, status, details) =>
   Object.assign(new Error(message), { code, status, ...(details ? { details } : {}) });
@@ -251,22 +254,56 @@ export function canAccessMedia(row, userId, workspaceIds = []) {
   return !!row.user_id && row.user_id === userId;
 }
 
-export async function mediaUsage(env, { userId, plan, quotas, quotaBytes } = {}) {
+// Pemakaian kuota media. Kuota ditegakkan per pemilik (user_id pengunggah),
+// sama seperti reservasi saat upload; aset external tidak memakan R2 dan
+// tidak dihitung ke used_bytes. Bila workspaceId diberikan (wajib workspace
+// yang bisa diakses pemanggil), used_bytes/asset_count adalah angka di
+// workspace itu saja, sedangkan remaining_bytes/percent_used tetap dihitung
+// dari total pemilik (total_used_bytes) supaya tidak menyesatkan.
+export async function mediaUsage(env, input = {}) {
+  const { plan, quotas, quotaBytes } = input;
   const db = requireDb(env);
-  const owner = requireUserId(userId);
+  const owner = requireUserId(input.userId ?? input.user_id);
+  const workspaceId = String(input.workspaceId ?? input.workspace_id ?? '').trim() || null;
+  if (workspaceId) assertWorkspaceAccess(input, workspaceId);
   await ensureMediaSchema(env);
   const row = await db.prepare(
-    `SELECT COALESCE(SUM(size_bytes), 0) AS used_bytes, COUNT(*) AS asset_count
-       FROM media_assets WHERE user_id = ? AND source = 'upload'`,
-  ).bind(owner).first();
-  const used = Number(row?.used_bytes || 0);
+    `SELECT
+       (SELECT COALESCE(SUM(size_bytes), 0) FROM media_assets
+         WHERE user_id = ? AND source = 'upload') AS used_bytes,
+       (SELECT COUNT(*) FROM media_assets
+         WHERE user_id = ? AND source = 'upload') AS asset_count,
+       (SELECT COUNT(*) FROM media_assets
+         WHERE user_id = ? AND source = 'external') AS external_asset_count,
+       (SELECT COALESCE(SUM(size_bytes), 0) FROM media_assets
+         WHERE workspace_id = ? AND source = 'upload') AS workspace_used_bytes,
+       (SELECT COUNT(*) FROM media_assets
+         WHERE workspace_id = ? AND source = 'upload') AS workspace_asset_count,
+       (SELECT COUNT(*) FROM media_assets
+         WHERE workspace_id = ? AND source = 'external') AS workspace_external_asset_count`,
+  ).bind(owner, owner, owner, workspaceId, workspaceId, workspaceId).first();
+  const totalUsed = Number(row?.used_bytes || 0);
   const quota = quotaBytes != null ? Number(quotaBytes) : quotaForPlan(plan, quotas);
+  if (!Number.isFinite(quota) || quota < 0) throw err('quota_bytes tidak valid', 'invalid_media_quota', 400);
+  const uploadCount = workspaceId ? Number(row?.workspace_asset_count || 0) : Number(row?.asset_count || 0);
+  const externalCount = workspaceId
+    ? Number(row?.workspace_external_asset_count || 0)
+    : Number(row?.external_asset_count || 0);
   return {
     user_id: owner,
-    used_bytes: used,
-    asset_count: Number(row?.asset_count || 0),
+    workspace_id: workspaceId,
+    plan: String(plan || 'free').toLowerCase(),
+    used_bytes: workspaceId ? Number(row?.workspace_used_bytes || 0) : totalUsed,
+    total_used_bytes: totalUsed,
+    asset_count: uploadCount,
+    upload_asset_count: uploadCount,
+    external_asset_count: externalCount,
+    total_asset_count: uploadCount + externalCount,
     quota_bytes: quota,
-    remaining_bytes: Math.max(0, quota - used),
+    remaining_bytes: Math.max(0, quota - totalUsed),
+    percent_used: quota > 0 ? Math.round((totalUsed / quota) * 10000) / 100 : null,
+    storage_configured: mediaStorageConfigured(env),
+    storage_binding: 'MEDIA',
   };
 }
 
@@ -466,13 +503,162 @@ export async function getMedia(env, input = {}) {
   return serializeMediaAsset(row);
 }
 
-// Hapus aset + objek R2-nya. null bila tidak ada/bukan miliknya. Aset
-// upload tanpa binding MEDIA -> 503 dan baris dipertahankan (menghapus
-// baris saja akan meninggalkan objek yatim yang tak terlacak).
+// Ubah metadata aset yang sudah ready: alt_text, filename, width, height.
+// Field lain (content_type, size_bytes, source, source_url, workspace_id,
+// status, storage_key, ...) sengaja ditolak, bukan diabaikan diam-diam,
+// supaya klien tidak mengira perubahan yang tidak terjadi sudah tersimpan.
+// null bila tidak ada/bukan milik user/workspace-nya.
+const MEDIA_PATCH_FIELDS = new Set(['alt_text', 'altText', 'filename', 'width', 'height']);
+export async function updateMedia(env, input = {}) {
+  const userId = requireUserId(input.userId ?? input.user_id);
+  const patch = input.patch ?? input;
+  if (input.patch && 'id' in patch && String(patch.id) !== String(input.id)) {
+    throw err('id di body tidak cocok dengan id di path', 'invalid_media_id', 400);
+  }
+  // Bila patch datang sebagai body terpisah, field reserved (user_id,
+  // workspace_ids, ...) adalah field terlarang, bukan metadata internal
+  // pemanggil; hanya id yang cocok dengan path yang boleh ikut (MCP).
+  const internalKeys = input.patch
+    ? ['id']
+    : ['id', 'userId', 'user_id', 'workspaceIds', 'workspace_ids', 'patch'];
+  const keys = Object.keys(patch).filter((k) => !internalKeys.includes(k));
+  const unknown = keys.filter((k) => !MEDIA_PATCH_FIELDS.has(k));
+  if (unknown.length) {
+    throw err(
+      `Field media tidak bisa diubah lewat PATCH: ${unknown.join(', ')}. `
+      + 'Yang bisa diubah: alt_text, filename, width, height.',
+      'media_field_not_updatable', 400, { fields: unknown },
+    );
+  }
+  if (!keys.length) {
+    throw err('Tidak ada field yang diubah; kirim alt_text, filename, width, atau height',
+      'media_patch_empty', 400);
+  }
+  const row = await fetchRow(env, input.id);
+  if (!canAccessMedia(row, userId, input.workspaceIds ?? input.workspace_ids)) return null;
+  if (row.status && row.status !== 'ready') {
+    throw err('Media belum ready; metadata belum bisa diubah', 'media_not_ready', 409);
+  }
+  const sets = [];
+  const args = [];
+  if ('alt_text' in patch || 'altText' in patch) {
+    const value = 'alt_text' in patch ? patch.alt_text : patch.altText;
+    if (value != null && typeof value !== 'string') {
+      throw err('alt_text wajib teks atau null', 'invalid_alt_text', 400);
+    }
+    const alt = String(value || '').trim();
+    if (alt.length > 500) throw err('alt_text maksimal 500 karakter', 'invalid_alt_text', 400);
+    sets.push('alt_text = ?'); args.push(alt || null);
+  }
+  if ('filename' in patch) {
+    if (typeof patch.filename !== 'string' || !patch.filename.trim()) {
+      throw err('filename wajib teks tidak kosong', 'invalid_filename', 400);
+    }
+    const ext = MEDIA_MIME_TYPES[normalizeContentType(row.content_type)]?.ext || 'bin';
+    sets.push('filename = ?'); args.push(sanitizeMediaFilename(patch.filename, ext));
+  }
+  for (const field of ['width', 'height']) {
+    if (!(field in patch)) continue;
+    if (patch[field] == null) { sets.push(`${field} = ?`); args.push(null); continue; }
+    const value = cleanDimension(patch[field]);
+    if (value == null) throw err(`${field} wajib bilangan bulat 1-100000 atau null`, 'invalid_media_dimension', 400);
+    sets.push(`${field} = ?`); args.push(value);
+  }
+  const updatedAt = nowIso();
+  const result = await requireDb(env).prepare(
+    `UPDATE media_assets SET ${sets.join(', ')}, updated_at = ? WHERE id = ? AND status = 'ready'`,
+  ).bind(...args, updatedAt, row.id).run();
+  if ((result?.meta?.changes ?? 0) !== 1) {
+    throw err('Media berubah status saat diubah; coba lagi', 'media_not_ready', 409);
+  }
+  return serializeMediaAsset(await fetchRow(env, row.id));
+}
+
+// Post yang masih bisa membutuhkan berkas ini. Status terminal
+// (published/cancelled/expired) tidak memblokir hapus karena platform sudah
+// punya salinannya / post tidak akan tayang; status lain, termasuk failed
+// dan status tak dikenal, dianggap aktif (gagal aman). Referensi dicari di
+// media_url dan caption_variants, baik path publik /media/{id} maupun
+// source_url aset external, dan hanya pada post milik pemilik aset atau
+// workspace aset supaya id post tenant lain tidak bocor.
+const TERMINAL_POST_STATUSES = ['published', 'cancelled', 'expired'];
+const escapeLike = (value) => String(value).replace(/[\\%_]/g, (c) => `\\${c}`);
+
+async function postUsageForRow(env, row) {
+  const empty = { in_use: false, active_post_count: 0, active_post_ids: [], historical_post_count: 0 };
+  const db = requireDb(env);
+  const { results: columns } = await db.prepare('PRAGMA table_info(posts)').all()
+    .catch(() => ({ results: [] }));
+  const cols = new Set((columns || []).map((c) => c.name));
+  if (!cols.has('media_url')) return empty;
+  const reference = [`media_url LIKE ? ESCAPE '\\'`];
+  const args = [`%/media/${escapeLike(row.id)}%`];
+  if (row.source_url) { reference.push('media_url = ?'); args.push(row.source_url); }
+  if (cols.has('caption_variants')) {
+    reference.push(`caption_variants LIKE ? ESCAPE '\\'`);
+    args.push(`%/media/${escapeLike(row.id)}%`);
+    if (row.source_url) {
+      reference.push(`caption_variants LIKE ? ESCAPE '\\'`);
+      args.push(`%${escapeLike(row.source_url)}%`);
+    }
+  }
+  const scope = [];
+  if (cols.has('workspace_id') && row.workspace_id) { scope.push('workspace_id = ?'); args.push(row.workspace_id); }
+  if (cols.has('user_id')) { scope.push('user_id = ?'); args.push(row.user_id); }
+  const where = `(${reference.join(' OR ')})${scope.length ? ` AND (${scope.join(' OR ')})` : ''}`;
+  const activeClause = cols.has('status')
+    ? `(status IS NULL OR status NOT IN (${TERMINAL_POST_STATUSES.map(() => '?').join(', ')}))`
+    : '1 = 1';
+  const statusArgs = cols.has('status') ? TERMINAL_POST_STATUSES : [];
+  let counts;
+  let ids;
+  try {
+    counts = await db.prepare(
+      `SELECT COUNT(*) AS total,
+              COALESCE(SUM(CASE WHEN ${activeClause} THEN 1 ELSE 0 END), 0) AS active
+         FROM posts WHERE ${where}`,
+    ).bind(...statusArgs, ...args).first();
+    const { results } = await db.prepare(
+      `SELECT id FROM posts WHERE ${where} AND ${activeClause} ORDER BY id LIMIT 20`,
+    ).bind(...args, ...statusArgs).all();
+    ids = (results || []).map((r) => r.id);
+  } catch (e) {
+    if (/no such table/i.test(String(e?.message || ''))) return empty;
+    throw e; // gagal tertutup: jangan hapus buta bila cek pemakaian error
+  }
+  const active = Number(counts?.active || 0);
+  const total = Number(counts?.total || 0);
+  return {
+    in_use: active > 0,
+    active_post_count: active,
+    active_post_ids: ids,
+    historical_post_count: Math.max(0, total - active),
+  };
+}
+
+export async function mediaPostUsage(env, input = {}) {
+  const userId = requireUserId(input.userId ?? input.user_id);
+  const row = await fetchRow(env, input.id);
+  if (!canAccessMedia(row, userId, input.workspaceIds ?? input.workspace_ids)) return null;
+  return { media_id: row.id, ...(await postUsageForRow(env, row)) };
+}
+
+// Hapus aset + objek R2-nya. null bila tidak ada/bukan miliknya. Aset yang
+// masih dipakai post aktif ditolak 409 media_in_use. Aset upload tanpa
+// binding MEDIA -> 503 dan baris dipertahankan (menghapus baris saja akan
+// meninggalkan objek yatim yang tak terlacak).
 export async function deleteMedia(env, input = {}) {
   const userId = requireUserId(input.userId ?? input.user_id);
   const row = await fetchRow(env, input.id);
   if (!canAccessMedia(row, userId, input.workspaceIds ?? input.workspace_ids)) return null;
+  const usage = await postUsageForRow(env, row);
+  if (usage.in_use) {
+    throw err(
+      `Media masih dipakai ${usage.active_post_count} post aktif; ubah atau hapus post itu dulu`,
+      'media_in_use', 409,
+      { post_count: usage.active_post_count, post_ids: usage.active_post_ids },
+    );
+  }
   if (row.source === 'upload' && row.storage_key) {
     const bucket = requireMediaBinding(env);
     try {
@@ -483,6 +669,93 @@ export async function deleteMedia(env, input = {}) {
   }
   await requireDb(env).prepare('DELETE FROM media_assets WHERE id = ?').bind(row.id).run();
   return { deleted: true, id: row.id };
+}
+
+// Hapus banyak aset sekaligus, satu per satu supaya hasil per aset jujur:
+// aset yang masih dipakai post aktif, bukan milik pemanggil, atau gagal di
+// penyimpanan dilaporkan di results dan tidak menghentikan aset lain.
+// Id duplikat dihitung sekali. Maksimal 100 id per permintaan.
+export const MAX_BULK_DELETE_MEDIA = 100;
+export async function bulkDeleteMedia(env, input = {}) {
+  const userId = requireUserId(input.userId ?? input.user_id);
+  const raw = input.ids ?? input.media_ids ?? input.mediaIds;
+  if (!Array.isArray(raw) || !raw.length) {
+    throw err('ids wajib array berisi minimal satu id media', 'media_ids_required', 400);
+  }
+  if (raw.length > MAX_BULK_DELETE_MEDIA) {
+    throw err(`ids maksimal ${MAX_BULK_DELETE_MEDIA} per permintaan`, 'media_ids_too_many', 400);
+  }
+  const ids = [];
+  for (const value of raw) {
+    const id = typeof value === 'string' ? value.trim() : '';
+    if (!id || id.length > 128) throw err('Setiap id media wajib teks 1-128 karakter', 'invalid_media_id', 400);
+    if (!ids.includes(id)) ids.push(id);
+  }
+  const results = [];
+  for (const id of ids) {
+    try {
+      const deleted = await deleteMedia(env, {
+        id, userId, workspaceIds: input.workspaceIds ?? input.workspace_ids,
+      });
+      if (!deleted) {
+        results.push({ id, deleted: false, code: 'not_found', message: 'Media tidak ditemukan' });
+      } else {
+        results.push({ id, deleted: true });
+      }
+    } catch (e) {
+      results.push({
+        id,
+        deleted: false,
+        code: e.code || 'media_delete_failed',
+        message: e.message,
+        ...(e.details?.post_count != null
+          ? { post_count: e.details.post_count, post_ids: e.details.post_ids }
+          : {}),
+      });
+    }
+  }
+  const deletedCount = results.filter((r) => r.deleted).length;
+  return { deleted_count: deletedCount, failed_count: results.length - deletedCount, results };
+}
+
+// Kontrak upload presigned/chunked (POST /v1/media/uploads,
+// PUT /v1/media/{id}/parts/{part}, POST /v1/media/{id}/complete) belum
+// aktif: binding R2 saja tidak memberi URL presigned (itu butuh kredensial
+// S3 R2 terpisah) dan sesi multipart belum disimpan. Fungsi ini memvalidasi
+// deklarasi klien lalu menolak 503 jujur tanpa membuat baris metadata,
+// sesi, atau URL karangan. Upload yang berfungsi tetap multipart
+// POST /v1/media (butuh R2) dan POST /v1/media/from-url (tanpa R2).
+export function assertChunkedUploadAvailable(env, input = {}) {
+  const kind = input.kind || 'uploads';
+  if (kind === 'uploads') {
+    const contentType = input.contentType ?? input.content_type;
+    const size = input.sizeBytes ?? input.size_bytes;
+    if (contentType || size != null) {
+      validateMediaUpload({ contentType, sizeBytes: size == null ? 1 : size, limits: input.limits });
+    }
+  }
+  if (kind === 'part') {
+    const part = Number(input.part);
+    if (!Number.isInteger(part) || part < 1 || part > 10000) {
+      throw err('Nomor part wajib bilangan bulat 1-10000', 'invalid_media_part', 400);
+    }
+  }
+  if (kind === 'part' || kind === 'complete') {
+    const id = String(input.id || '').trim();
+    if (!id || id.length > 128) throw err('id sesi upload wajib teks 1-128 karakter', 'invalid_media_id', 400);
+  }
+  if (!mediaStorageConfigured(env)) {
+    throw err(
+      'Upload presigned/chunked belum aktif: penyimpanan media (R2 binding MEDIA) belum terpasang. '
+      + 'Pakai POST /v1/media/from-url, atau pasang R2 lalu upload multipart POST /v1/media.',
+      'media_storage_unavailable', 503,
+    );
+  }
+  throw err(
+    'Upload presigned/chunked belum aktif: binding R2 terpasang tetapi kredensial S3 untuk URL '
+    + 'presigned dan sesi multipart belum dikonfigurasi. Pakai upload multipart POST /v1/media.',
+    'chunked_upload_not_available', 503,
+  );
 }
 
 function jsonError(status, code, message) {

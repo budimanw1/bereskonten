@@ -1,6 +1,6 @@
 # Tool MCP BeresKonten
 
-Server MCP BeresKonten menyediakan **124 tools** pada `POST /mcp`.
+Server MCP BeresKonten menyediakan **127 tools** pada `POST /mcp`.
 
 `tools/list` dapat dibaca untuk discovery. `tools/call` wajib memakai API key BeresKonten milik pengguna dengan scope yang sesuai; secret tidak pernah ditampilkan oleh tool status.
 
@@ -26,7 +26,10 @@ Server MCP BeresKonten menyediakan **124 tools** pada `POST /mcp`.
 - `link_stats` — Statistik klik link pendek per hari
 - `calendar_posts` — Postingan rentang kalender bulan/minggu
 - `import_posts_csv` — Impor postingan terjadwal dari CSV (header text,scheduled_at,destination_ids,media_url opsional; destination_ids dipisah titik koma)
-- `list_media` — Daftar media
+- `list_media` — Daftar media pustaka milik user/workspace (filter workspace_id, limit, offset)
+- `media_usage` — Pemakaian dan kuota media pemilik API key; aset external tidak memakan kuota R2
+- `update_media` — Ubah metadata media: alt_text, filename, width, height
+- `bulk_delete_media` — Hapus banyak media sekaligus; yang masih dipakai post aktif dilewati dan dilaporkan per id
 - `list_inbox` — Daftar percakapan inbox DM Facebook/Instagram
 - `list_automations` — Daftar otomatisasi kata kunci komentar workspace
 - `create_automation` — Buat otomatisasi: komentar berisi kata kunci dibalas DM berisi tautan
@@ -62,7 +65,7 @@ Server MCP BeresKonten menyediakan **124 tools** pada `POST /mcp`.
 - `add_posting_time` — Tambah satu jam posting workspace
 - `delete_posting_time` — Hapus jam posting workspace (id atau HH:MM)
 - `next_queue_slot` — Slot antrean berikutnya menurut jam posting dan timezone workspace
-- `upload_media_url` — Tambah media dari URL
+- `upload_media_url` — Tambah media dari URL publik HTTPS tanpa menyalin byte (berfungsi tanpa R2)
 - `reply_comment` — Balas komentar; platform facebook/instagram/threads
 - `send_dm` — Kirim DM Facebook/Instagram ke penerima
 - `disconnect_account` — Putuskan akun
@@ -118,7 +121,7 @@ Server MCP BeresKonten menyediakan **124 tools** pada `POST /mcp`.
 - `shopee_generate_short_link` — Buat link affiliate resmi lewat Shopee Affiliate OpenAPI generateShortLink, opsional langsung disimpan ke produk (product_id)
 - `shopee_import_offer` — Impor offer productOfferV2 jadi produk affiliate tersimpan (isi shop_id+item_id, atau offer langsung)
 - `shopee_conversion_report` — Laporan konversi Shopee Affiliate OpenAPI conversionReport untuk rentang waktu
-- `delete_media` — Hapus media milik user/workspace
+- `delete_media` — Hapus media milik user/workspace; ditolak bila masih dipakai post aktif
 - `list_api_keys` — Daftar API key sendiri scope expiry last used revoked tanpa secret
 - `revoke_api_key` — Cabut API key sendiri
 - `insights_summary` — Ringkasan statistik

@@ -36,7 +36,7 @@ import { listLinks, createLink, updateLink, deleteLink, linkStats, handleShortLi
 import { listAutomations, createAutomation, updateAutomation, deleteAutomation, processComment, recordInboxEvent, verifyMetaSignature, listAutomationRuns, testAutomation, ensureAutomationSchema, automationAccountDisabled } from './automations.js';
 import { listAccounts, getAccount, disconnectAccount, assertAccountLimit, withAccountQuotaLock, ensureAccountSchema, canAccessDestination, legacyOwnerId, planForUser } from './accounts.js';
 import { ensureBackendHardeningSchema, checkApiKeyRecord, touchApiKeyLastUsed, validateScopes, serializeScopes, effectiveScopes, revokeApiKey, recordError, listErrorLogs, claimIdempotency, completeIdempotency, releaseIdempotency, pruneExpiredIdempotency, effectivePlan, assertQuota, reservePostQuota, releasePostQuota, quotaBackoff } from '../../../packages/shared/src/backend-hardening.js';
-import { listMedia, getMedia, deleteMedia, registerMediaFromUrl, uploadMedia, serveMedia, mediaStorageStatus } from './media-storage.js';
+import { listMedia, getMedia, deleteMedia, updateMedia, bulkDeleteMedia, mediaUsage, assertChunkedUploadAvailable, registerMediaFromUrl, uploadMedia, serveMedia, mediaStorageStatus } from './media-storage.js';
 import { emailProviderStatus } from './email-provider.js';
 import { hasTokenEncryptionKey } from '../../../packages/shared/src/security.js';
 import { enforceRateLimit, encryptTokenValue, decryptToken, isEncryptedToken, verifyCsrf } from '../../../packages/shared/src/security.js';
@@ -66,7 +66,7 @@ const MAX_RETRIES = deliveryLimit;
 const RETRY_DELAYS_MS = [30_000, 120_000, 600_000];
 const ENDPOINTS = [
   'GET /v1/referrals/events', 'GET /v1/webhooks', 'POST /v1/webhooks', 'DELETE /v1/webhooks/{id}',
-  'GET /health', 'GET /health/ready', 'GET /v1/api-keys', 'POST /v1/api-keys', 'DELETE /v1/api-keys/{id}', 'GET /v1/errors', 'GET /v1/errors/summary', 'GET /v1/admin/summary', 'GET /v1/admin/users', 'GET /v1/admin/users/{id}', 'POST /v1/admin/users/{id}/extend-trial', 'PATCH /v1/admin/users/{id}/plan', 'POST /v1/admin/users/{id}/disable', 'POST /v1/admin/users/{id}/enable', 'PATCH /v1/admin/users/{id}/status', 'GET /v1/admin/audit-logs', 'GET /v1/media', 'POST /v1/media', 'GET /v1/media/{id}', 'DELETE /v1/media/{id}', 'POST /v1/media/from-url', 'GET /v1/openapi.json', 'GET /v1/me', 'GET /v1/accounts',
+  'GET /health', 'GET /health/ready', 'GET /v1/api-keys', 'POST /v1/api-keys', 'DELETE /v1/api-keys/{id}', 'GET /v1/errors', 'GET /v1/errors/summary', 'GET /v1/admin/summary', 'GET /v1/admin/users', 'GET /v1/admin/users/{id}', 'POST /v1/admin/users/{id}/extend-trial', 'PATCH /v1/admin/users/{id}/plan', 'POST /v1/admin/users/{id}/disable', 'POST /v1/admin/users/{id}/enable', 'PATCH /v1/admin/users/{id}/status', 'GET /v1/admin/audit-logs', 'GET /v1/media', 'POST /v1/media', 'POST /v1/media/upload', 'POST /v1/media/from-url', 'GET /v1/media/usage', 'POST /v1/media/bulk-delete', 'POST /v1/media/uploads', 'PUT /v1/media/{id}/parts/{part}', 'POST /v1/media/{id}/complete', 'GET /v1/media/{id}', 'PATCH /v1/media/{id}', 'DELETE /v1/media/{id}', 'GET /v1/openapi.json', 'GET /v1/me', 'GET /v1/accounts',
   'GET /v1/destinations', 'POST /v1/destinations', 'GET /v1/destinations/{id}', 'DELETE /v1/destinations/{id}', 'POST /v1/destinations/{id}/test',
   'GET /v1/posts', 'POST /v1/posts', 'GET /v1/posts/{id}', 'PATCH /v1/posts/{id}', 'DELETE /v1/posts/{id}',
   'POST /v1/posts/{id}/schedule', 'POST /v1/posts/{id}/publish-now', 'POST /v1/posts/{id}/cancel',
@@ -145,6 +145,9 @@ const docsPage = (slug) => {
 const now = () => new Date().toISOString();
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
 const fail = (status, code, message) => json({ error: { code, message } }, status);
+// Error domain dengan rincian aman untuk klien (mis. post_ids media_in_use);
+// bentuk dasar {error:{code,message}} tetap, details hanya tambahan.
+const failErr = (err, fallbackCode) => json({ error: { code: err.code || fallbackCode, message: err.message, ...(err.details ? { details: err.details } : {}) } }, err.status || 400);
 
 // --- Isolasi pemilik (soft-launch blocker #1) ---
 // Klaim baris legacy (pra-pengikatan user) ke user paling awal, sekali jalan
@@ -1548,7 +1551,10 @@ async function handleRequestInner(request, env) {
           { name: 'link_stats', description: 'Statistik klik link pendek per hari', inputSchema: { type: 'object', properties: { id: { type: 'string' }, days: { type: 'number' }, workspace_id: { type: 'string' } }, required: ['id'] } },
           { name: 'calendar_posts', description: 'Postingan rentang kalender bulan/minggu', inputSchema: { type: 'object', properties: { view: { type: 'string' }, date: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, timezone: { type: 'string' } } } },
           { name: 'import_posts_csv', description: 'Impor postingan terjadwal dari CSV (header text,scheduled_at,destination_ids,media_url opsional; destination_ids dipisah titik koma)', inputSchema: { type: 'object', properties: { csv: { type: 'string' }, workspace_id: { type: 'string' } }, required: ['csv'] } },
-          { name: 'list_media', description: 'Daftar media', inputSchema: { type: 'object', properties: {} } },
+          { name: 'list_media', description: 'Daftar media pustaka milik user/workspace', inputSchema: { type: 'object', properties: { workspace_id: { type: 'string' }, limit: { type: 'number' }, offset: { type: 'number' } } } },
+          { name: 'media_usage', description: 'Pemakaian dan kuota media pemilik API key (aset external tidak memakan kuota R2)', inputSchema: { type: 'object', properties: { workspace_id: { type: 'string' } } } },
+          { name: 'update_media', description: 'Ubah metadata media: alt_text, filename, width, height', inputSchema: { type: 'object', properties: { id: { type: 'string' }, alt_text: { type: 'string' }, filename: { type: 'string' }, width: { type: 'number' }, height: { type: 'number' } }, required: ['id'] } },
+          { name: 'bulk_delete_media', description: 'Hapus banyak media sekaligus; yang masih dipakai post aktif dilewati dan dilaporkan per id', inputSchema: { type: 'object', properties: { ids: { type: 'array', items: { type: 'string' } } }, required: ['ids'] } },
           { name: 'list_inbox', description: 'Daftar percakapan inbox DM Facebook/Instagram', inputSchema: { type: 'object', properties: { platform: { type: 'string' }, destination_id: { type: 'string' }, limit: { type: 'number' } } } },
           { name: 'list_automations', description: 'Daftar otomatisasi kata kunci komentar workspace', inputSchema: { type: 'object', properties: { workspace_id: { type: 'string' } } } },
           { name: 'create_automation', description: 'Buat otomatisasi: komentar berisi kata kunci dibalas DM berisi tautan', inputSchema: { type: 'object', properties: { keyword: { type: 'string' }, dm_text: { type: 'string' }, reply: { type: 'string' }, link_url: { type: 'string' }, platform: { type: 'string' }, destination_id: { type: 'string' }, post_id: { type: 'string' }, match_type: { type: 'string' }, name: { type: 'string' }, public_reply_text: { type: 'string' }, workspace_id: { type: 'string' } }, required: ['keyword','dm_text'] } },
@@ -1584,7 +1590,7 @@ async function handleRequestInner(request, env) {
           { name: 'add_posting_time', description: 'Tambah satu jam posting workspace', inputSchema: { type: 'object', properties: { workspace_id: { type: 'string' }, label: { type: 'string' }, time: { type: 'string' } }, required: ['time'] } },
           { name: 'delete_posting_time', description: 'Hapus jam posting workspace (id atau HH:MM)', inputSchema: { type: 'object', properties: { workspace_id: { type: 'string' }, id: { type: 'string' } }, required: ['id'] } },
           { name: 'next_queue_slot', description: 'Slot antrean berikutnya menurut jam posting dan timezone workspace', inputSchema: { type: 'object', properties: { workspace_id: { type: 'string' } } } },
-          { name: 'upload_media_url', description: 'Tambah media dari URL', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
+          { name: 'upload_media_url', description: 'Tambah media dari URL publik HTTPS tanpa menyalin byte (berfungsi tanpa R2)', inputSchema: { type: 'object', properties: { url: { type: 'string' }, workspace_id: { type: 'string' }, filename: { type: 'string' }, content_type: { type: 'string' }, size_bytes: { type: 'number' }, alt_text: { type: 'string' }, width: { type: 'number' }, height: { type: 'number' } }, required: ['url'] } },
           { name: 'reply_comment', description: 'Balas komentar; platform facebook/instagram/threads', inputSchema: { type: 'object', properties: { platform: { type: 'string' }, id: { type: 'string' }, comment_id: { type: 'string' }, post_id: { type: 'string' }, text: { type: 'string' }, destination_id: { type: 'string' } }, required: ['text'] } },
           { name: 'send_dm', description: 'Kirim DM Facebook/Instagram ke penerima', inputSchema: { type: 'object', properties: { platform: { type: 'string' }, recipient_id: { type: 'string' }, conversation_id: { type: 'string' }, destination_id: { type: 'string' }, text: { type: 'string' } }, required: ['text'] } },
           { name: 'disconnect_account', description: 'Putuskan akun', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
@@ -1671,6 +1677,9 @@ async function handleRequestInner(request, env) {
           if (name === 'revoke_connect_link') route = ['DELETE', `/v1/connect-links/${encodeURIComponent(args.id || '')}`];
           if (name === 'publish_post') route = ['POST', `/v1/posts/${encodeURIComponent(args.id || '')}/publish-now`]; if (name === 'schedule_post') route = ['POST', `/v1/posts/${encodeURIComponent(args.id || '')}/schedule`]; if (name === 'get_post_status') route = ['GET', `/v1/posts/${encodeURIComponent(args.id || '')}`]; if (name === 'cancel_scheduled') route = ['POST', `/v1/posts/${encodeURIComponent(args.id || '')}/cancel`]; if (name === 'get_post') route = ['GET', `/v1/posts/${encodeURIComponent(args.id || '')}`]; if (name === 'update_post') route = ['PATCH', `/v1/posts/${encodeURIComponent(args.id || '')}`]; if (name === 'retry_delivery') route = ['POST', `/v1/deliveries/${encodeURIComponent(args.id || '')}/retry`]; if (name === 'account_insights') route = ['GET', `/v1/accounts/${encodeURIComponent(args.id || '')}/insights`]; if (name === 'check_api_quota') route = ['GET', `/v1/accounts/${encodeURIComponent(args.id || '')}/quota`]; if (name === 'disconnect_account') route = ['DELETE', `/v1/accounts/${encodeURIComponent(args.id || '')}`]; if (name === 'delete_idea') route = ['DELETE', `/v1/ideas/${encodeURIComponent(args.id || '')}`]; if (name === 'update_idea') route = ['PATCH', `/v1/ideas/${encodeURIComponent(args.id || '')}`]; if (name === 'move_idea') route = ['POST', `/v1/ideas/${encodeURIComponent(args.id || '')}/move`]; if (name === 'idea_to_post') route = ['POST', `/v1/ideas/${encodeURIComponent(args.id || '')}/to-post`]; if (name === 'delete_link') route = ['DELETE', `/v1/links/${encodeURIComponent(args.id || '')}`]; if (name === 'update_link') route = ['PATCH', `/v1/links/${encodeURIComponent(args.id || '')}`]; if (name === 'link_stats') route = ['GET', `/v1/links/${encodeURIComponent(args.id || '')}/stats`]; if (name === 'update_automation') route = ['PATCH', `/v1/automations/${encodeURIComponent(args.id || '')}`]; if (name === 'delete_automation') route = ['DELETE', `/v1/automations/${encodeURIComponent(args.id || '')}`]; if (name === 'delete_webhook') route = ['DELETE', `/v1/webhooks/${encodeURIComponent(args.id || '')}`]; if (name === 'delete_post') route = ['DELETE', `/v1/posts/${encodeURIComponent(args.id || '')}`];
           if (name === 'delete_media') route = ['DELETE', `/v1/media/${encodeURIComponent(args.id || '')}`];
+          if (name === 'media_usage') route = ['GET', '/v1/media/usage'];
+          if (name === 'update_media') route = ['PATCH', `/v1/media/${encodeURIComponent(args.id || '')}`];
+          if (name === 'bulk_delete_media') route = ['POST', '/v1/media/bulk-delete'];
           if (name === 'revoke_api_key') route = ['DELETE', `/v1/api-keys/${encodeURIComponent(args.id || '')}`];
           if (name === 'create_qris_invoice') route = ['POST', '/v1/billing/qris-invoices'];
           if (name === 'list_qris_invoices') route = ['GET', '/v1/billing/qris-invoices'];
@@ -2358,9 +2367,9 @@ async function handleRequestInner(request, env) {
         await ensureIsolation(env).catch(() => {});
         if (!apiUserId) return fail(403, 'api_key_not_bound_to_user', 'API key ini belum terikat user. Buat API key baru dari dashboard agar data terisolasi per user');
       }
-      if (path === '/v1/media' && method === 'POST' && (request.headers.get('content-type') || '').includes('multipart/form-data')) {
-        try { const form=await request.formData(); const file=form.get('file'); if(!file||typeof file.arrayBuffer!=='function') return fail(400,'media_file_required','Field file wajib diisi'); const plan=await planForUser(env,apiUserId); return json({data:await uploadMedia(env,{userId:apiUserId,workspaceId:form.get('workspace_id')||null,workspaceIds:await accessibleWsIds(env,apiUserId),file,filename:file.name,contentType:file.type,altText:form.get('alt_text')||null,plan:plan.plan})},201); }
-        catch(err){return fail(err.status||400,err.code||'media_upload_failed',err.message);}
+      if ((path === '/v1/media' || path === '/v1/media/upload') && method === 'POST' && (request.headers.get('content-type') || '').includes('multipart/form-data')) {
+        try { const form=await request.formData(); const file=form.get('file'); if(!file||typeof file.arrayBuffer!=='function') return fail(400,'media_file_required','Field file wajib diisi'); const plan=await planForUser(env,apiUserId); return json({data:await uploadMedia(env,{userId:apiUserId,workspaceId:form.get('workspace_id')||null,workspaceIds:await accessibleWsIds(env,apiUserId),file,filename:file.name,contentType:file.type,altText:form.get('alt_text')||null,width:form.get('width')||undefined,height:form.get('height')||undefined,plan:plan.plan})},201); }
+        catch(err){return failErr(err,'media_upload_failed');}
       }
       const body = method === 'GET' || method === 'DELETE' ? {} : (path === '/v1/posts/import-csv' && (request.headers.get('content-type') || '').includes('csv') ? { csv: await request.text() } : await request.json().catch(() => ({})));
 
@@ -2743,9 +2752,37 @@ async function handleRequestInner(request, env) {
         return fail(405, 'method_not_allowed', 'Method tidak didukung untuk links');
       }
       if (path === '/v1/media' && method === 'GET') { const ws=await accessibleWsIds(env,apiUserId); return json(await listMedia(env,{userId:apiUserId,workspaceIds:ws,workspaceId:url.searchParams.get('workspace_id')||undefined,limit:Number(url.searchParams.get('limit'))||50,offset:Number(url.searchParams.get('offset'))||0})); }
+      if (path === '/v1/media/usage' && method === 'GET') {
+        try { const plan=await planForUser(env,apiUserId); return json({data:await mediaUsage(env,{userId:apiUserId,workspaceId:url.searchParams.get('workspace_id')||null,workspaceIds:await accessibleWsIds(env,apiUserId),plan:plan.plan})}); }
+        catch(err){return failErr(err,'media_usage_failed');}
+      }
+      if (path === '/v1/media/bulk-delete' && method === 'POST') {
+        try { return json({data:await bulkDeleteMedia(env,{userId:apiUserId,workspaceIds:await accessibleWsIds(env,apiUserId),ids:body.ids??body.media_ids})}); }
+        catch(err){return failErr(err,'media_bulk_delete_failed');}
+      }
+      // Kontrak presigned/chunked: rute ada, tetapi belum aktif tanpa
+      // kredensial S3 R2 + sesi multipart; jawab 503 jujur, tanpa URL/sesi
+      // karangan dan tanpa baris metadata yatim.
+      if (path === '/v1/media/uploads' && method === 'POST') {
+        try {
+          if (body.workspace_id) { const ws=await accessibleWsIds(env,apiUserId); if (!ws.includes(body.workspace_id)) return fail(403,'not_workspace_member','Kamu bukan anggota workspace ini'); }
+          assertChunkedUploadAvailable(env,{kind:'uploads',contentType:body.content_type,sizeBytes:body.size_bytes});
+        } catch(err){return failErr(err,'media_upload_session_failed');}
+      }
+      const mediaPartMatch=path.match(/^\/v1\/media\/([^/]+)\/parts\/([^/]+)$/);
+      if (mediaPartMatch && method === 'PUT') {
+        try { assertChunkedUploadAvailable(env,{kind:'part',id:decodeURIComponent(mediaPartMatch[1]),part:mediaPartMatch[2]}); }
+        catch(err){return failErr(err,'media_part_failed');}
+      }
+      const mediaCompleteMatch=path.match(/^\/v1\/media\/([^/]+)\/complete$/);
+      if (mediaCompleteMatch && method === 'POST') {
+        try { assertChunkedUploadAvailable(env,{kind:'complete',id:decodeURIComponent(mediaCompleteMatch[1])}); }
+        catch(err){return failErr(err,'media_complete_failed');}
+      }
       const mediaMatch=path.match(/^\/v1\/media\/([^/]+)$/);
       if(mediaMatch&&method==='GET'){const ws=await accessibleWsIds(env,apiUserId);const asset=await getMedia(env,{id:decodeURIComponent(mediaMatch[1]),userId:apiUserId,workspaceIds:ws});return asset?json({data:asset}):fail(404,'not_found','Media tidak ditemukan');}
-      if(mediaMatch&&method==='DELETE'){try{const ws=await accessibleWsIds(env,apiUserId);const ok=await deleteMedia(env,{id:decodeURIComponent(mediaMatch[1]),userId:apiUserId,workspaceIds:ws});return ok?json({ok:true}):fail(404,'not_found','Media tidak ditemukan');}catch(err){return fail(err.status||400,err.code||'media_delete_failed',err.message);}}
+      if(mediaMatch&&method==='PATCH'){try{const ws=await accessibleWsIds(env,apiUserId);const asset=await updateMedia(env,{id:decodeURIComponent(mediaMatch[1]),userId:apiUserId,workspaceIds:ws,patch:body});return asset?json({data:asset}):fail(404,'not_found','Media tidak ditemukan');}catch(err){return failErr(err,'media_update_failed');}}
+      if(mediaMatch&&method==='DELETE'){try{const ws=await accessibleWsIds(env,apiUserId);const ok=await deleteMedia(env,{id:decodeURIComponent(mediaMatch[1]),userId:apiUserId,workspaceIds:ws});return ok?json({ok:true,data:ok}):fail(404,'not_found','Media tidak ditemukan');}catch(err){return failErr(err,'media_delete_failed');}}
 
       if (path === '/v1/inbox' && method === 'GET') {
         const platform = (url.searchParams.get('platform') || 'facebook').toLowerCase();
@@ -2980,7 +3017,11 @@ async function handleRequestInner(request, env) {
         const listed = await listPostingTimes(env, apiUserId, url.searchParams.get('workspace_id') || 'main');
         return json({ data: listed.data.map((t) => t.time), posting_times: listed.data, timezone: listed.timezone, workspace_id: listed.workspace_id });
       }
-      if (path === '/v1/media/from-url' && method === 'POST') { try{return json({data:await registerMediaFromUrl(env,{userId:apiUserId,workspaceId:body.workspace_id||null,workspaceIds:await accessibleWsIds(env,apiUserId),url:body.url,filename:body.filename,contentType:body.content_type,sizeBytes:body.size_bytes,altText:body.alt_text})},201);}catch(err){return fail(err.status||400,err.code||'media_from_url_failed',err.message);} }
+      if ((path === '/v1/media/from-url' || path === '/v1/media') && method === 'POST') {
+        if (!body.url) return fail(400,'media_file_required','Kirim multipart field file ke POST /v1/media atau /v1/media/upload, atau JSON {url} untuk media dari URL publik');
+        try{return json({data:await registerMediaFromUrl(env,{userId:apiUserId,workspaceId:body.workspace_id||null,workspaceIds:await accessibleWsIds(env,apiUserId),url:body.url,filename:body.filename,contentType:body.content_type,sizeBytes:body.size_bytes,altText:body.alt_text,width:body.width,height:body.height})},201);}catch(err){return failErr(err,'media_from_url_failed');}
+      }
+      if (path === '/v1/media/upload' && method === 'POST') return fail(400,'media_file_required','POST /v1/media/upload wajib multipart/form-data field file; untuk URL pakai POST /v1/media/from-url');
       if (path === '/v1/comments/reply' && method === 'POST') {
         if (body.platform === 'youtube') return handleRequest(new Request(url.origin + '/v1/youtube/reply', { method: 'POST', headers: { authorization: request.headers.get('authorization') || '', 'content-type': 'application/json' }, body: JSON.stringify({ comment_id: body.comment_id || body.id, text: body.text, destination_id: body.destination_id || null }) }), env);
         if (body.platform === 'threads' || body.platform === 'instagram') {
