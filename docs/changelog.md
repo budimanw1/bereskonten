@@ -2,6 +2,14 @@
 
 ## 2 Januari 2027
 
+- Perbaikan callback TikTok: kegagalan menukar otorisasi, penyimpanan
+  aman token yang belum siap, tautan sambung yang sudah tidak tersedia,
+  dan kegagalan menyimpan koneksi kini menampilkan penyebab spesifik,
+  bukan kesalahan server generik. Penyambungan ulang akun TikTok yang
+  sama memperbarui koneksi lama milik pemilik/workspace yang sama,
+  bukan membuat duplikat. Kesiapan enkripsi token diperiksa sebelum
+  otorisasi dimulai dan format kuncinya divalidasi di health check.
+  Harga tidak berubah, review tidak diajukan, dan tidak ada pembayaran.
 - Dasbor Integrasi mendukung nama brand halaman sambung, origin HTTPS
   terdaftar dan tautan satu profil serta satu platform, sekali pakai selama
   30 menit. URL tujuan dan state bersifat opsional.

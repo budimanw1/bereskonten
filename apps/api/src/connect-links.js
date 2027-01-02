@@ -82,6 +82,13 @@ export async function ensureConnectLinkSchema(env) {
   const tables = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('connections','destinations')").all().catch(() => ({ results: [] }));
   const names = new Set((tables.results || []).map((r) => r.name));
   if (names.has('connections')) {
+    // Kolom inti callback juga ditambal: tabel warisan minimal tidak boleh
+    // membuat INSERT koneksi gagal generik setelah otorisasi selesai.
+    await addColumn(env, 'connections', 'platform', 'TEXT');
+    await addColumn(env, 'connections', 'access_token', 'TEXT');
+    await addColumn(env, 'connections', 'refresh_token', 'TEXT');
+    await addColumn(env, 'connections', 'expires_at', 'TEXT');
+    await addColumn(env, 'connections', 'created_at', 'TEXT');
     await addColumn(env, 'connections', 'user_id', 'TEXT');
     await addColumn(env, 'connections', 'workspace_id', 'TEXT');
     await addColumn(env, 'connections', 'connect_link_id', 'TEXT');
