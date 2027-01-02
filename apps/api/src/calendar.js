@@ -28,7 +28,8 @@ function fail(status, code, message) {
 async function addColumn(env, table, column, definition) {
   const { results } = await env.DB.prepare(`PRAGMA table_info(${table})`).all();
   if (!results.some((row) => row.name === column)) {
-    await env.DB.prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`).run();
+    await env.DB.prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`).run()
+      .catch((err) => { if (!/duplicate column/i.test(err.message || '')) throw err; });
   }
 }
 

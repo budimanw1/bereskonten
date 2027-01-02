@@ -66,7 +66,7 @@ export function compose({destinations=[], slot, times, queueMessage, error}) {
         </details>
         <div class="cp-between"><p class="bk-help" id="cp-tip"></p>
           <button class="bk-button" type="button" id="cp-reset" hidden>Gunakan caption utama</button></div>
-        <label class="bk-field">URL media<input class="bk-input" type="url" inputmode="url" id="cp-url" placeholder="https://" aria-describedby="cp-media"></label>
+        <label class="bk-field">URL media<textarea class="bk-input" rows="3" inputmode="url" id="cp-url" placeholder="Satu URL HTTPS per baris. TikTok carousel maksimal 35 foto berurutan." aria-describedby="cp-media"></textarea></label>
         <p class="bk-help" id="cp-media"></p>
       </section>
       <section class="bk-card cp-box cp-tiktok" id="cp-tiktok" aria-labelledby="cp-tiktok-title" hidden>

@@ -2,6 +2,12 @@
 
 ## 2 Januari 2027
 
+- Gelombang TikTok berikutnya: retry/schedule membersihkan receipt
+  provider lama, receipt TikTok telat masuk rekonsiliasi tanpa kirim
+  ulang, daftar delivery punya pagination dan filter platform, serta
+  compose dashboard bisa membuat carousel sampai 35 foto berurutan
+  dengan batas indeks cover mengikuti jumlah foto.
+
 - TikTok dibuat lebih unggul dari parity dasar: `platform-posts`,
   `history`, `posts`, satu post, dan media per post menandai asal
   eksternal atau BeresKonten, dedupe, engagement rate, serta filter
