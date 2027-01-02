@@ -152,3 +152,9 @@ Gunakan `tools/list` di `POST /mcp` untuk daftar tool BeresKonten terkini.
 - Tool pembayaran QRIS hanya membuat dan membaca invoice; aktivasi paket terjadi setelah webhook listener terverifikasi dan nominal cocok persis.
 - Tool Shopee tidak mengarang affiliate link dan tidak menampilkan secret OpenAPI.
 - Ketersediaan aksi platform tetap bergantung pada izin/review platform masing-masing.
+
+- `get_idea` — Ambil satu ide
+- `get_link` — Ambil satu tautan singkat
+- `get_automation` — Ambil satu aturan otomasi
+- `get_reply` — Status balasan keluar DM/otomasi dari state lokal
+- `get_instagram_contact` — Kontak Instagram dari percakapan DM tersinkronisasi

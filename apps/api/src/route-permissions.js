@@ -15,6 +15,7 @@ export function permissionForRoute(method, path) {
   if (/^\/v1\/connect-links/.test(path) || path.includes('/connect-link')) {
     return write ? 'accounts:connect' : 'accounts:read';
   }
+  if (/^\/v1\/replies\//.test(path) || /^\/v1\/accounts\/[^/]+\/contacts\//.test(path)) return 'inbox:read';
   if (/^\/v1\/accounts/.test(path) || /^\/v1\/destinations/.test(path) || path === '/dashboard/accounts' || path === '/dashboard/accounts/disconnect') {
     if (!write) return 'accounts:read';
     return m === 'DELETE' || path.includes('disconnect') ? 'accounts:disconnect' : 'accounts:connect';
@@ -51,10 +52,11 @@ export const RESOURCE_TABLES = [
   [/^\/dashboard\/accounts\/disconnect$/, 'destinations'],
   [/^\/v1\/posts\/(?!counts$|cancel-scheduled$|import-csv$)([^/]+)/, 'posts'],
   [/^\/v1\/destinations\/([^/]+)/, 'destinations'],
+  [/^\/v1\/accounts\/([^/]+)\/contacts\//, 'destinations'],
   [/^\/v1\/accounts\/([^/]+)/, 'destinations'],
-  [/^\/v1\/ideas\/([^/]+)/, 'ideas'],
+  [/^\/v1\/ideas\/(?!board$)([^/]+)/, 'ideas'],
   [/^\/v1\/links\/([^/]+)/, 'links'],
-  [/^\/v1\/automations\/([^/]+)/, 'automations'],
+  [/^\/v1\/automations\/(?!run$|status$|runs$|test$|subscribe-webhook$)([^/]+)/, 'automations'],
   // Segmen reserved media (usage/bulk-delete/uploads/upload/from-url)
   // bukan id aset; id hanya untuk /v1/media/{id} dan subpath-nya.
   [/^\/v1\/media\/(?!usage$|bulk-delete$|uploads$|upload$|from-url$)([^/]+)/, 'media_assets'],

@@ -179,21 +179,21 @@ function assertDestinationOwner(destination, ownerUserId) {
 // tanpa connection_id tidak memakai token koneksi terakhir milik user lain.
 export async function pinterestPost(env, destination, post, text, ownerUserId) {
   assertDestinationOwner(destination, ownerUserId);
-  const boardId = destination?.chat_id;
+  const boardId = post.options?.board_id || destination?.chat_id;
   if (!boardId || boardId.startsWith('account:')) {
     throw err('Tujuan Pinterest belum punya board. Buat board di Pinterest lalu sinkronkan ulang akunnya.', 'invalid', 400);
   }
   if (!post.media_url) throw err('Pinterest butuh media_url gambar publik; Pin teks saja tidak didukung Pinterest', 'invalid', 400);
   const token = await pinterestToken(env, destination.connection_id, ownerUserId || destination.user_id || null);
   const lines = String(text || '').split('\n').filter(Boolean);
-  const title = String(post.title || lines[0] || 'Pin BeresKonten').trim().slice(0, 100);
+  const title = String(post.options?.title || post.title || lines[0] || 'Pin BeresKonten').trim().slice(0, 100);
   const body = {
     board_id: boardId,
     title,
-    description: post.link_url ? addAffiliateDisclosure(text) : String(text || '').slice(0, 800),
+    description: (post.options?.link_url || post.link_url) ? addAffiliateDisclosure(text) : String(text || '').slice(0, 800),
     media_source: { source_type: 'image_url', url: post.media_url },
   };
-  const link = post.link_url || post.link;
+  const link = post.options?.link_url || post.link_url || post.link;
   if (link) { body.link = validateShopeeAffiliateUrl(link); assertNoFalseClaims(body.title, body.description, post.alt_text); }
   if (post.alt_text) body.alt_text = String(post.alt_text).slice(0, 500);
   const data = await pinterestFetch(env, token, 'pins', { method: 'POST', body: JSON.stringify(body) });
@@ -204,7 +204,7 @@ export async function pinterestPost(env, destination, post, text, ownerUserId) {
 export async function pinterestPins(env, destination, limit = 25, ownerUserId) {
   assertDestinationOwner(destination, ownerUserId);
   const token = await pinterestToken(env, destination?.connection_id, ownerUserId || destination?.user_id || null);
-  const boardId = destination?.chat_id;
+  const boardId = post.options?.board_id || destination?.chat_id;
   const q = new URLSearchParams({ page_size: String(Math.min(limit, 100)) });
   const path = boardId && !boardId.startsWith('account:')
     ? 'boards/' + encodeURIComponent(boardId) + '/pins?' + q

@@ -5,6 +5,8 @@
 // mengirim ke platform; pengiriman tetap lewat delivery di index.js
 // agar klaim atomik dan karantina unknown tidak terlewati.
 
+import { normalizeMediaItems, normalizeTargetMedia, normalizeTargetOptions, normalizeThreadParts } from './post-content.js';
+
 const err = (message, code, status = 400, details) =>
   Object.assign(new Error(message), { code, status, ...(details ? { details } : {}) });
 
@@ -60,6 +62,7 @@ export function normalizePostInput(body = {}) {
   const variants = { ...(body.caption_variants || {}) };
   const targetMediaIds = {};
   const targetMediaUrls = {};
+  const targetOptions = {};
   if (body.targets !== undefined) {
     if (!Array.isArray(body.targets) || !body.targets.length) {
       throw err('targets wajib array berisi minimal satu akun', 'invalid_targets');
@@ -88,14 +91,7 @@ export function normalizePostInput(body = {}) {
       }
       // Opsi per platform belum semua didukung adapter; yang tidak dikenal
       // ditolak jujur, bukan diabaikan diam-diam.
-      const knownOptions = new Set(['title', 'link_url', 'alt_text']);
-      const unknown = Object.keys(target.options || {}).filter((k) => !knownOptions.has(k));
-      if (unknown.length) {
-        throw err(
-          `Opsi target belum didukung: ${unknown.join(', ')}. Yang didukung: ${[...knownOptions].join(', ')}`,
-          'invalid_options', 400, { fields: unknown },
-        );
-      }
+      if (target.options && Object.keys(target.options).length) targetOptions[accountId] = target.options;
       if (target.options?.title && !out.title) out.title = String(target.options.title);
       if (target.options?.link_url && !out.link_url) out.link_url = String(target.options.link_url);
       if (target.options?.alt_text && !out.alt_text) out.alt_text = String(target.options.alt_text);
@@ -114,6 +110,13 @@ export function normalizePostInput(body = {}) {
   if (mediaUrls) out.media_urls = mediaUrls;
   if (Object.keys(targetMediaIds).length) out.target_media_ids = targetMediaIds;
   if (Object.keys(targetMediaUrls).length) out.target_media_urls = targetMediaUrls;
+  const directTargetMedia = normalizeTargetMedia(body.target_media);
+  if (Object.keys(directTargetMedia).length) out.target_media = directTargetMedia;
+  const mergedOptions = normalizeTargetOptions({ ...(body.target_options || {}), ...targetOptions });
+  if (Object.keys(mergedOptions).length) out.target_options = mergedOptions;
+  if (body.media_items !== undefined) out.media_items = normalizeMediaItems(body.media_items);
+  const threadParts = normalizeThreadParts(body.thread_parts ?? body.parts);
+  if (threadParts.length) out.thread_parts = threadParts;
   for (const field of ['title', 'media_url', 'link_url', 'alt_text', 'scheduled_at', 'expires_at']) {
     if (body[field] !== undefined && out[field] === undefined) out[field] = body[field];
   }

@@ -41,6 +41,7 @@ export async function ensurePostSchema(env) {
   await addColumn(env, 'posts', 'scheduled_at', 'TEXT');
   await addColumn(env, 'posts', 'user_id', 'TEXT');
   await addColumn(env, 'posts', 'workspace_id', 'TEXT');
+  for (const col of ['media_items', 'target_media', 'thread_parts', 'target_options']) await addColumn(env, 'posts', col, 'TEXT');
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS deliveries (
     id TEXT PRIMARY KEY, post_id TEXT, destination_id TEXT, status TEXT,
     scheduled_at TEXT, created_at TEXT, updated_at TEXT

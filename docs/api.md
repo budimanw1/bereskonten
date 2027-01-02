@@ -225,7 +225,7 @@ curl "localhost:3210/v1/shopee/products/<id>/stats?days=30" -H "Authorization: B
 
 ## MCP, role workspace, dan header keamanan
 
-- MCP menyediakan 149 tools; daftar lengkap ada di `docs/mcp-tools.md`.
+- MCP menyediakan 154 tools; daftar lengkap ada di `docs/mcp-tools.md`.
 - Role workspace: owner semua izin; admin operasional termasuk undang/hapus
   member dan otomasi, tetapi tidak billing, hapus workspace, atau kelola
   admin lain; member membaca serta membuat/mengubah/menerbitkan post, ide,
@@ -260,7 +260,7 @@ Pembuatan, daftar, dan penonaktifan voucher hanya untuk API key scope
 `admin`: `POST|GET /v1/billing/vouchers` dan
 `DELETE /v1/billing/vouchers/{code}`. MCP menyediakan
 `validate_voucher`, `create_billing_invoice`, `list_billing_invoices`,
-`get_billing_invoice`, dan `cancel_billing_invoice`; total 149 tools.
+`get_billing_invoice`, dan `cancel_billing_invoice`; total 154 tools.
 
 ## Monitoring error
 
@@ -442,3 +442,25 @@ State OAuth internal tetap terpisah. Tautan kedaluwarsa, pencabutan origin,
 cookie/state tidak valid dan hasil yang tidak pasti dapat berhenti di
 BeresKonten. Kegagalan callback TikTok tetap pada alur yang ada. Cocokkan
 akun melalui API atau webhook bertanda tangan sebelum mempercayai hasil.
+
+
+## Multi-media, carousel, thread parts, dan opsi target
+
+`POST /v1/posts` dan `PATCH /v1/posts/{id}` menerima `media_items`,
+`media_urls`, `media_ids`, `target_media`, `targets[].media_urls`,
+`targets[].media_ids`, `thread_parts`, `target_options`, dan
+`targets[].options`. Urutan media dipertahankan. Carousel multi-media
+didukung Facebook, Instagram, Threads, TikTok foto, dan LinkedIn;
+platform lain menolak lebih dari satu media untuk targetnya. Thread parts
+hanya untuk Threads. Opsi aman: title, link_url, alt_text, board_id,
+privacy, made_for_kids, disable_duet, disable_stitch, dan
+disable_comment, masing-masing hanya pada platform yang mendukungnya.
+Opsi atau kombinasi lain ditolak 422 sebelum dijadwalkan.
+
+Exact-path tambahan: `GET /v1/ideas/board`, `GET /v1/ideas/{id}`,
+`GET /v1/links/{id}`, `GET /v1/automations/{id}`,
+`GET /v1/automations/{id}/runs`, `GET /v1/replies/{id}`, dan
+`GET /v1/accounts/{id}/contacts/{platformId}`. Reply membaca state DM
+keluar atau run otomasi apa adanya dengan field `source`; kontak
+Instagram hanya berasal dari percakapan DM yang pernah tersinkronisasi,
+bukan daftar follower, dan preview pesan tidak disertakan.

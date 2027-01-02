@@ -245,9 +245,17 @@ export async function linkedinPost(env, destination, post, text, ownerUserId) {
     lifecycleState: 'PUBLISHED',
     isReshareDisabledByAuthor: false,
   };
-  if (post.media_url) {
-    const imageUrn = await uploadLinkedinImage(env, token, author, post.media_url);
-    body.content = { media: { id: imageUrn, altText: String(post.title || '').slice(0, 4086) } };
+  const media = post.media_items?.length ? post.media_items : (post.media_url ? [{ url: post.media_url }] : []);
+  if (media.length > 1) {
+    const images = [];
+    for (const item of media) {
+      images.push({ id: await uploadLinkedinImage(env, token, author, item.url),
+        altText: String(item.alt_text || post.options?.alt_text || post.title || '').slice(0, 4086) });
+    }
+    body.content = { multiImage: { images } };
+  } else if (media.length === 1) {
+    const imageUrn = await uploadLinkedinImage(env, token, author, media[0].url);
+    body.content = { media: { id: imageUrn, altText: String(media[0].alt_text || post.options?.alt_text || post.title || '').slice(0, 4086) } };
   }
   const { headers } = await linkedinFetch(env, token, 'rest/posts', { method: 'POST', body: JSON.stringify(body) });
   const id = headers.get('x-restli-id');
