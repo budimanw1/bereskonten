@@ -158,3 +158,11 @@ Gunakan `tools/list` di `POST /mcp` untuk daftar tool BeresKonten terkini.
 - `get_automation` — Ambil satu aturan otomasi
 - `get_reply` — Status balasan keluar DM/otomasi dari state lokal
 - `get_instagram_contact` — Kontak Instagram dari percakapan DM tersinkronisasi
+
+- `tiktok_creator_info` — Info kreator dan opsi privasi TikTok resmi
+- `tiktok_publishing_limit` — Batas durasi/privasi dan status audit TikTok
+- `tiktok_music` — Kemampuan musik TikTok resmi
+- `tiktok_videos` — Riwayat video TikTok resmi
+- `tiktok_video` — Satu video dan insight TikTok resmi
+- `tiktok_publish_status` — Status publish dan keamanan retry TikTok
+- `tiktok_audience` — Statistik akun TikTok resmi
